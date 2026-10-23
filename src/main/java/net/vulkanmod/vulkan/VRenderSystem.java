@@ -1,0 +1,559 @@
+package net.vulkanmod.vulkan;
+
+import net.vulkanmod.compat.blaze3d.buffers.GpuBufferSlice;
+import com.mojang.blaze3d.platform.Window;
+
+import net.minecraft.client.Minecraft;
+import net.vulkanmod.compat.opengl.GlCompatState;
+import net.vulkanmod.compat.minecraft.client.renderer.fog.FogData;
+import net.vulkanmod.render.engine.VkGpuBuffer;
+import net.vulkanmod.vulkan.device.DeviceManager;
+import net.vulkanmod.vulkan.shader.PipelineState;
+import net.vulkanmod.vulkan.util.ColorUtil;
+import net.vulkanmod.vulkan.util.MappedBuffer;
+import net.vulkanmod.vulkan.util.VUtil;
+import org.joml.Matrix4f;
+import org.joml.Vector3f;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL14;
+import org.lwjgl.system.MemoryUtil;
+
+import static org.lwjgl.vulkan.VK10.*;
+
+import java.nio.ByteBuffer;
+import java.nio.FloatBuffer;
+
+public abstract class VRenderSystem {
+    private static final float DEFAULT_DEPTH_VALUE = 1.0f;
+
+    private static long window;
+    private static final GlCompatState COMPAT_STATE = new GlCompatState();
+
+    public static boolean depthTest = true;
+    public static boolean depthMask = true;
+    public static int depthFun = 515;
+    public static int topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    public static int polygonMode = VK_POLYGON_MODE_FILL;
+    public static boolean canSetLineWidth = false;
+
+    public static int colorMask = PipelineState.ColorMask.getColorMask(true, true, true, true);
+
+    public static boolean cull = true;
+
+    public static boolean logicOp = false;
+    public static int logicOpFun = GL11.GL_COPY;
+
+    public static float clearDepthValue = DEFAULT_DEPTH_VALUE;
+    public static FloatBuffer clearColor = MemoryUtil.memCallocFloat(4);
+
+    public static MappedBuffer modelViewMatrix = new MappedBuffer(16 * 4);
+    public static MappedBuffer projectionMatrix = new MappedBuffer(16 * 4);
+    public static MappedBuffer TextureMatrix = new MappedBuffer(16 * 4);
+    public static MappedBuffer MVP = new MappedBuffer(16 * 4);
+
+    public static MappedBuffer modelOffset = new MappedBuffer(3 * 4);
+    public static MappedBuffer lightDirection0 = new MappedBuffer(3 * 4);
+    public static MappedBuffer lightDirection1 = new MappedBuffer(3 * 4);
+
+    public static MappedBuffer shaderColor = new MappedBuffer(4 * 4);
+    public static MappedBuffer shaderFogColor = new MappedBuffer(4 * 4);
+    public static FogData fogData;
+    public static float worldDarken = 1.0f;
+    public static boolean guiRenderPass = false;
+
+    public static MappedBuffer screenSize = new MappedBuffer(2 * 4);
+
+    public static float alphaCutout = 0.0f;
+
+    private static boolean depthBiasEnabled = false;
+    private static float depthBiasConstant = 0.0f;
+    private static float depthBiasSlope = 0.0f;
+
+    public static void initRenderer() {
+        Vulkan.initVulkan(window);
+
+        setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
+    }
+
+    public static MappedBuffer getScreenSize() {
+        updateScreenSize();
+        return screenSize;
+    }
+
+    public static void updateScreenSize() {
+        Window window = Minecraft.getInstance().getWindow();
+
+        screenSize.putFloat(0, (float) window.getWidth());
+        screenSize.putFloat(4, (float) window.getHeight());
+    }
+
+    public static void setWindow(long window) {
+        VRenderSystem.window = window;
+    }
+
+    public static long windowHandle() {
+        return window;
+    }
+
+    public static ByteBuffer getModelOffset() {
+        return modelOffset.buffer;
+    }
+
+    public static int maxSupportedTextureSize() {
+        return DeviceManager.deviceProperties.limits().maxImageDimension2D();
+    }
+
+    public static void applyMVP(Matrix4f MV, Matrix4f P) {
+        applyModelViewMatrix(MV);
+        applyProjectionMatrix(P);
+        calculateMVP();
+    }
+
+    public static void applyModelViewMatrix(Matrix4f mat) {
+        mat.get(modelViewMatrix.buffer.asFloatBuffer());
+    }
+
+    public static void applyProjectionMatrix(Matrix4f mat) {
+        mat.get(projectionMatrix.buffer.asFloatBuffer());
+    }
+
+    public static void applyProjectionMatrix(GpuBufferSlice bufferSlice) {
+        long ptr = ((VkGpuBuffer) bufferSlice.buffer()).getBuffer().getDataPtr();
+        ByteBuffer byteBuffer = MemoryUtil.memByteBuffer(ptr + bufferSlice.offset(), bufferSlice.length());
+        Matrix4f matrix4f = new Matrix4f().set(byteBuffer);
+
+        matrix4f.get(projectionMatrix.buffer.asFloatBuffer());
+    }
+
+    public static void calculateMVP() {
+        org.joml.Matrix4f MV = new org.joml.Matrix4f(modelViewMatrix.buffer.asFloatBuffer());
+        org.joml.Matrix4f P = new org.joml.Matrix4f(projectionMatrix.buffer.asFloatBuffer());
+
+        P.mul(MV).get(MVP.buffer);
+    }
+
+    public static void setTextureMatrix(Matrix4f mat) {
+        mat.get(TextureMatrix.buffer.asFloatBuffer());
+    }
+
+    public static MappedBuffer getTextureMatrix() {
+        return TextureMatrix;
+    }
+
+    public static MappedBuffer getModelViewMatrix() {
+        return modelViewMatrix;
+    }
+
+    public static MappedBuffer getProjectionMatrix() {
+        return projectionMatrix;
+    }
+
+    public static MappedBuffer getMVP() {
+        return MVP;
+    }
+
+    public static void setModelOffset(float x, float y, float z) {
+        long ptr = modelOffset.ptr;
+        VUtil.UNSAFE.putFloat(ptr, x);
+        VUtil.UNSAFE.putFloat(ptr + 4, y);
+        VUtil.UNSAFE.putFloat(ptr + 8, z);
+    }
+
+    public static void setShaderLights(Vector3f light0, Vector3f light1) {
+        setVec3(lightDirection0, light0);
+        setVec3(lightDirection1, light1);
+    }
+
+    private static void setVec3(MappedBuffer buffer, Vector3f value) {
+        long ptr = buffer.ptr;
+        VUtil.UNSAFE.putFloat(ptr, value.x());
+        VUtil.UNSAFE.putFloat(ptr + 4, value.y());
+        VUtil.UNSAFE.putFloat(ptr + 8, value.z());
+    }
+
+    public static void setShaderColor(float f1, float f2, float f3, float f4) {
+        ColorUtil.setRGBA_Buffer(shaderColor, f1, f2, f3, f4);
+    }
+
+    public static void setShaderFogColor(float f1, float f2, float f3, float f4) {
+        ColorUtil.setRGBA_Buffer(shaderFogColor, f1, f2, f3, f4);
+    }
+
+    public static MappedBuffer getShaderColor() {
+        return shaderColor;
+    }
+
+    public static MappedBuffer getShaderFogColor() {
+        return shaderFogColor;
+    }
+
+    public static FogData getFogData() {
+        return fogData;
+    }
+
+    public static float getWorldDarken() {
+        return worldDarken;
+    }
+
+    public static void setWorldDarken(float value) {
+        worldDarken = value;
+    }
+
+    public static boolean isGuiRenderPass() {
+        return guiRenderPass;
+    }
+
+    public static void setGuiRenderPass(boolean value) {
+        guiRenderPass = value;
+    }
+
+    public static void prepareGuiPipelineState() {
+        prepareGuiDrawPipelineState();
+        setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+    }
+
+    public static void prepareGuiDrawPipelineState() {
+        disableDepthTest();
+        depthMask(false);
+        depthFunc(GL11.GL_LEQUAL);
+        colorMask(true, true, true, true);
+        enableBlend();
+        blendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        blendOp(GL14.GL_FUNC_ADD);
+        disableCull();
+        disableColorLogicOp();
+
+        Renderer.resetViewport();
+        Renderer.resetScissor();
+    }
+
+    public static void setClearColor(float f1, float f2, float f3, float f4) {
+        ColorUtil.setRGBA_Buffer(clearColor, f1, f2, f3, f4);
+        COMPAT_STATE.setClearColor(f1, f2, f3, f4);
+    }
+
+    public static void clear(int mask) {
+        int supportedMask = GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT | GL11.GL_STENCIL_BUFFER_BIT;
+        if ((mask & ~supportedMask) != 0 || mask == 0) {
+            COMPAT_STATE.errors().record(net.vulkanmod.compat.opengl.GlCompatErrors.GL_INVALID_VALUE);
+            return;
+        }
+        Renderer renderer = Renderer.getInstance();
+        if (renderer == null) {
+            return;
+        }
+
+        // The swapchain render pass already clears via load ops. Issuing vkCmdClearAttachments
+        // against the main target during startup is what is currently crashing the Forge port.
+        if (renderer.getBoundFramebuffer() == renderer.getSwapChain()) {
+            return;
+        }
+
+        Renderer.clearAttachments(mask);
+    }
+
+    public static void clearDepth(double depth) {
+        if (COMPAT_STATE.setClearDepth(depth)) {
+            clearDepthValue = (float) depth;
+        }
+    }
+
+    public static GlCompatState getCompatState() {
+        return COMPAT_STATE;
+    }
+
+    public static boolean enableCapability(int cap) {
+        if (!COMPAT_STATE.enable(cap)) {
+            return false;
+        }
+        switch (cap) {
+            case GL11.GL_BLEND -> enableBlendBackend();
+            case GL11.GL_DEPTH_TEST -> enableDepthBackend();
+            case GL11.GL_STENCIL_TEST -> { }
+            case GL11.GL_CULL_FACE -> enableCullBackend();
+            case GL11.GL_SCISSOR_TEST -> { }
+            case GL11.GL_POLYGON_OFFSET_FILL -> enablePolygonOffsetBackend();
+            case GL11.GL_COLOR_LOGIC_OP -> enableColorLogicOpBackend();
+            default -> { return false; }
+        }
+        return true;
+    }
+
+    public static boolean disableCapability(int cap) {
+        if (!COMPAT_STATE.disable(cap)) {
+            return false;
+        }
+        switch (cap) {
+            case GL11.GL_BLEND -> disableBlendBackend();
+            case GL11.GL_DEPTH_TEST -> disableDepthBackend();
+            case GL11.GL_STENCIL_TEST -> { }
+            case GL11.GL_CULL_FACE -> disableCullBackend();
+            case GL11.GL_SCISSOR_TEST -> { }
+            case GL11.GL_POLYGON_OFFSET_FILL -> disablePolygonOffsetBackend();
+            case GL11.GL_COLOR_LOGIC_OP -> disableColorLogicOpBackend();
+            default -> { return false; }
+        }
+        return true;
+    }
+
+    // Pipeline state
+
+    public static void disableDepthTest() {
+        COMPAT_STATE.disable(GL11.GL_DEPTH_TEST);
+        disableDepthBackend();
+    }
+
+    public static void depthMask(boolean b) {
+        depthMask = b;
+        COMPAT_STATE.setDepthMask(b);
+    }
+
+    public static void setPrimitiveTopologyGL(final int mode) {
+        VRenderSystem.topology = switch (mode) {
+            case GL11.GL_LINES, GL11.GL_LINE_STRIP  -> VK_PRIMITIVE_TOPOLOGY_LINE_LIST;
+            case GL11.GL_TRIANGLE_FAN, GL11.GL_TRIANGLES, GL11.GL_TRIANGLE_STRIP -> VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+            default -> throw new RuntimeException(String.format("Unknown GL primitive topology: %s", mode));
+        };
+    }
+
+    /** Restore a previously captured backend topology without pretending it is a GL enum. */
+    public static void restorePrimitiveTopology(final int topology) {
+        VRenderSystem.topology = topology;
+    }
+
+    public static void setPolygonModeGL(final int mode) {
+        if (!COMPAT_STATE.setPolygonMode(mode)) {
+            return;
+        }
+        VRenderSystem.polygonMode = switch (mode) {
+            case GL11.GL_POINT -> VK_POLYGON_MODE_POINT;
+            case GL11.GL_LINE -> VK_POLYGON_MODE_LINE;
+            case GL11.GL_FILL -> VK_POLYGON_MODE_FILL;
+            default -> throw new RuntimeException(String.format("Unknown GL polygon mode: %s", mode));
+        };
+    }
+
+    public static void setLineWidth(final float width) {
+        if (canSetLineWidth) {
+            Renderer.setLineWidth(width);
+        }
+    }
+
+    public static void colorMask(boolean b, boolean b1, boolean b2, boolean b3) {
+        colorMask = PipelineState.ColorMask.getColorMask(b, b1, b2, b3);
+        COMPAT_STATE.setColorMask(b, b1, b2, b3);
+    }
+
+    public static int getColorMask() {
+        return PipelineState.ColorMask.getColorMask(
+                COMPAT_STATE.colorMaskRed(), COMPAT_STATE.colorMaskGreen(),
+                COMPAT_STATE.colorMaskBlue(), COMPAT_STATE.colorMaskAlpha());
+    }
+
+    public static void enableDepthTest() {
+        COMPAT_STATE.enable(GL11.GL_DEPTH_TEST);
+        enableDepthBackend();
+    }
+
+    public static void enableCull() {
+        COMPAT_STATE.enable(GL11.GL_CULL_FACE);
+        enableCullBackend();
+    }
+
+    public static void disableCull() {
+        COMPAT_STATE.disable(GL11.GL_CULL_FACE);
+        disableCullBackend();
+    }
+
+    public static void depthFunc(int depthFun) {
+        if (COMPAT_STATE.setDepthFunc(depthFun)) {
+            VRenderSystem.depthFun = depthFun;
+        }
+    }
+
+    public static void enableBlend() {
+        COMPAT_STATE.enable(GL11.GL_BLEND);
+        enableBlendBackend();
+    }
+
+    public static void disableBlend() {
+        COMPAT_STATE.disable(GL11.GL_BLEND);
+        disableBlendBackend();
+    }
+
+    public static void blendFunc(int srcFactor, int dstFactor) {
+        if (COMPAT_STATE.setBlendFunc(srcFactor, dstFactor)) {
+            PipelineState.blendInfo.setBlendFunction(srcFactor, dstFactor);
+        }
+    }
+
+    public static void blendFuncSeparate(int srcFactorRGB, int dstFactorRGB, int srcFactorAlpha, int dstFactorAlpha) {
+        if (COMPAT_STATE.setBlendFuncSeparate(srcFactorRGB, dstFactorRGB, srcFactorAlpha, dstFactorAlpha)) {
+            PipelineState.blendInfo.setBlendFuncSeparate(srcFactorRGB, dstFactorRGB, srcFactorAlpha, dstFactorAlpha);
+        }
+    }
+
+    public static void blendOp(int op) {
+        if (COMPAT_STATE.setBlendEquation(op, op)) {
+            PipelineState.blendInfo.setBlendOp(op);
+        }
+    }
+
+    public static void blendOpSeparate(int rgb, int alpha) {
+        if (COMPAT_STATE.setBlendEquation(rgb, alpha)) {
+            PipelineState.blendInfo.setBlendOpSeparate(rgb, alpha);
+        }
+    }
+
+    public static void setCullFace(int face) {
+        COMPAT_STATE.setCullFace(face);
+    }
+
+    public static void setFrontFace(int face) {
+        COMPAT_STATE.setFrontFace(face);
+    }
+
+    public static void setViewport(int x, int y, int width, int height) {
+        COMPAT_STATE.setViewport(x, y, width, height);
+        Renderer.setViewport(x, y, width, height);
+    }
+
+    public static void setScissorBox(int x, int y, int width, int height) {
+        COMPAT_STATE.setScissorBox(x, y, width, height);
+        Renderer.setScissor(x, y, width, height);
+    }
+
+    public static void enableScissor() {
+        enableCapability(GL11.GL_SCISSOR_TEST);
+    }
+
+    public static void disableScissor() {
+        disableCapability(GL11.GL_SCISSOR_TEST);
+        Renderer.resetScissor();
+    }
+
+    public static void enableColorLogicOp() {
+        logicOp = true;
+        COMPAT_STATE.enable(GL11.GL_COLOR_LOGIC_OP);
+    }
+
+    public static void disableColorLogicOp() {
+        logicOp = false;
+        COMPAT_STATE.disable(GL11.GL_COLOR_LOGIC_OP);
+    }
+
+    public static void logicOp(int glLogicOp) {
+        if (COMPAT_STATE.setLogicOp(glLogicOp)) {
+            logicOpFun = glLogicOp;
+        }
+    }
+
+    public static void stencilFunc(int function, int reference, int mask) {
+        COMPAT_STATE.setStencilFunc(function, reference, mask);
+    }
+
+    public static void stencilFuncSeparate(int face, int function, int reference, int mask) {
+        COMPAT_STATE.setStencilFuncSeparate(face, function, reference, mask);
+    }
+
+    public static void stencilMask(int mask) {
+        COMPAT_STATE.setStencilMask(mask);
+    }
+
+    public static void stencilMaskSeparate(int face, int mask) {
+        COMPAT_STATE.setStencilMaskSeparate(face, mask);
+    }
+
+    public static void stencilOp(int fail, int depthFail, int pass) {
+        COMPAT_STATE.setStencilOp(fail, depthFail, pass);
+    }
+
+    public static void stencilOpSeparate(int face, int fail, int depthFail, int pass) {
+        COMPAT_STATE.setStencilOpSeparate(face, fail, depthFail, pass);
+    }
+
+    public static void clearStencil(int value) {
+        COMPAT_STATE.setClearStencil(value);
+    }
+
+    public static void polygonOffset(float slope, float biasConstant) {
+        if (depthBiasConstant != biasConstant || depthBiasSlope != slope) {
+            depthBiasConstant = biasConstant;
+            depthBiasSlope = slope;
+
+            Renderer.setDepthBias(depthBiasConstant, depthBiasSlope);
+        }
+    }
+
+    public static void enablePolygonOffset() {
+        if (!depthBiasEnabled) {
+            Renderer.setDepthBias(depthBiasConstant, depthBiasSlope);
+            depthBiasEnabled = true;
+        }
+        COMPAT_STATE.enable(GL11.GL_POLYGON_OFFSET_FILL);
+    }
+
+    public static void disablePolygonOffset() {
+        if (depthBiasEnabled) {
+            Renderer.setDepthBias(0.0F, 0.0F);
+            depthBiasEnabled = false;
+        }
+        COMPAT_STATE.disable(GL11.GL_POLYGON_OFFSET_FILL);
+    }
+
+    public static float polygonOffsetSlope() {
+        return depthBiasSlope;
+    }
+
+    public static float polygonOffsetConstant() {
+        return depthBiasConstant;
+    }
+
+    private static void enableBlendBackend() {
+        PipelineState.blendInfo.enabled = true;
+    }
+
+    private static void disableBlendBackend() {
+        PipelineState.blendInfo.enabled = false;
+    }
+
+    private static void enableDepthBackend() {
+        depthTest = true;
+    }
+
+    private static void disableDepthBackend() {
+        depthTest = false;
+    }
+
+    private static void enableCullBackend() {
+        cull = true;
+    }
+
+    private static void disableCullBackend() {
+        cull = false;
+    }
+
+    private static void enablePolygonOffsetBackend() {
+        if (!depthBiasEnabled) {
+            Renderer.setDepthBias(depthBiasConstant, depthBiasSlope);
+            depthBiasEnabled = true;
+        }
+    }
+
+    private static void disablePolygonOffsetBackend() {
+        if (depthBiasEnabled) {
+            Renderer.setDepthBias(0.0F, 0.0F);
+            depthBiasEnabled = false;
+        }
+    }
+
+    private static void enableColorLogicOpBackend() {
+        logicOp = true;
+    }
+
+    private static void disableColorLogicOpBackend() {
+        logicOp = false;
+    }
+
+}
+

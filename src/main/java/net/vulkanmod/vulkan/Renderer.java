@@ -1,0 +1,1452 @@
+package net.vulkanmod.vulkan;
+
+import net.vulkanmod.compat.blaze3d.opengl.GlStateManager;
+import net.vulkanmod.compat.opengl.GlClearMask;
+import net.vulkanmod.compat.opengl.GlStencilClear;
+import com.mojang.blaze3d.systems.RenderSystem;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
+import net.minecraft.client.Minecraft;
+import com.mojang.blaze3d.platform.NativeImage;
+import net.vulkanmod.Initializer;
+import net.vulkanmod.config.Config;
+import net.vulkanmod.gl.VkGlFramebuffer;
+import net.vulkanmod.mixin.window.WindowAccessor;
+import net.vulkanmod.render.PipelineManager;
+import net.vulkanmod.render.chunk.WorldRenderer;
+import net.vulkanmod.render.chunk.buffer.UploadManager;
+import net.vulkanmod.render.profiling.Profiler;
+import net.vulkanmod.render.texture.ImageUploadHelper;
+import net.vulkanmod.vulkan.device.DeviceManager;
+import net.vulkanmod.vulkan.framebuffer.Framebuffer;
+import net.vulkanmod.vulkan.framebuffer.RenderPass;
+import net.vulkanmod.vulkan.framebuffer.SwapChain;
+import net.vulkanmod.vulkan.memory.MemoryManager;
+import net.vulkanmod.vulkan.memory.MemoryTypes;
+import net.vulkanmod.vulkan.memory.buffer.Buffer;
+import net.vulkanmod.internal.gpu.ManagedGpuResourceManager;
+import net.vulkanmod.internal.gpu.RayTracingManager;
+import net.vulkanmod.vulkan.pass.DefaultMainPass;
+import net.vulkanmod.vulkan.pass.MainPass;
+import net.vulkanmod.vulkan.queue.CommandPool;
+import net.vulkanmod.vulkan.shader.GraphicsPipeline;
+import net.vulkanmod.vulkan.shader.Pipeline;
+import net.vulkanmod.vulkan.shader.PipelineState;
+import net.vulkanmod.vulkan.shader.Uniforms;
+import net.vulkanmod.vulkan.shader.layout.PushConstants;
+import net.vulkanmod.vulkan.sync.SwapchainSyncState;
+import net.vulkanmod.vulkan.texture.VTextureSelector;
+import net.vulkanmod.vulkan.texture.ImageUtil;
+import net.vulkanmod.vulkan.texture.VulkanImage;
+import net.vulkanmod.vulkan.util.VUtil;
+import net.vulkanmod.vulkan.util.VkResult;
+import org.lwjgl.PointerBuffer;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.system.MemoryUtil;
+import org.lwjgl.vulkan.*;
+
+import java.nio.ByteBuffer;
+import java.nio.IntBuffer;
+import java.nio.LongBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+
+import static net.vulkanmod.vulkan.Vulkan.*;
+import static org.lwjgl.opengl.GL11.GL_COLOR_BUFFER_BIT;
+import static org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT;
+import static org.lwjgl.opengl.GL11.GL_STENCIL_BUFFER_BIT;
+import static org.lwjgl.system.MemoryStack.stackPush;
+import static org.lwjgl.vulkan.EXTDebugUtils.*;
+import static org.lwjgl.vulkan.KHRSwapchain.*;
+import static org.lwjgl.vulkan.VK10.*;
+
+public class Renderer {
+    private static Renderer INSTANCE;
+
+    private static VkDevice device;
+
+    private static boolean swapChainUpdate = false;
+    private static boolean suppressSwapChainUpdateRequests = false;
+    public static boolean skipRendering = false;
+
+    public static void initRenderer() {
+        INSTANCE = new Renderer();
+        INSTANCE.init();
+    }
+
+    public static Renderer getInstance() {
+        return INSTANCE;
+    }
+
+    public static Drawer getDrawer() {
+        return INSTANCE.drawer;
+    }
+
+    public static int getCurrentFrame() {
+        return currentFrame;
+    }
+
+    public static int getCurrentImage() {
+        return INSTANCE == null ? SwapchainSyncState.INVALID_IMAGE_INDEX : INSTANCE.acquiredImageState.imageIndex();
+    }
+
+    public static boolean hasAcquiredSwapchainImage() {
+        return INSTANCE != null && INSTANCE.acquiredImageState.isAcquired();
+    }
+
+    /** Queues a DEV camera capture; completion is emitted only after the pre-present copy. */
+    public long requestDevCameraCapture(Path outputDir, String fileName) {
+        long requestId = this.devCameraCaptureHandoff.request();
+        if (this.devCameraCaptureHandoff.status(requestId)
+                == net.vulkanmod.dev.DevCameraCaptureHandoff.Status.PENDING) {
+            this.devCaptureOutputDir = outputDir;
+            this.devCaptureFileName = fileName;
+        }
+        return requestId;
+    }
+
+    public net.vulkanmod.dev.DevCameraCaptureHandoff.Status devCameraCaptureStatus(long requestId) {
+        return this.devCameraCaptureHandoff.status(requestId);
+    }
+
+    public static long getCurrentSwapchainGeneration() {
+        return INSTANCE == null ? -1L : INSTANCE.swapChain.getGeneration();
+    }
+
+    private final Set<Pipeline> usedPipelines = new ObjectOpenHashSet<>();
+    private Pipeline boundPipeline;
+    private long boundPipelineHandle;
+
+    private Drawer drawer;
+
+    private SwapChain swapChain;
+
+    private int framesNum;
+    private List<VkCommandBuffer> mainCommandBuffers;
+    private ArrayList<Long> imageAvailableSemaphores;
+    private ArrayList<Long> presentReadySemaphores;
+    private ArrayList<Long> inFlightFences;
+    private List<CommandPool.CommandBuffer> transferCbs;
+    private long[] frameSubmissionSerials;
+
+    private Framebuffer boundFramebuffer;
+    private RenderPass boundRenderPass;
+
+    private static int currentFrame = 0;
+    private static int lastReset = -1;
+    private final SwapchainSyncState acquiredImageState = new SwapchainSyncState();
+    private long frameSerial;
+    private VkCommandBuffer currentCmdBuffer;
+    private final DynamicDepthBiasState depthBiasState = new DynamicDepthBiasState(
+            (constant, slope) -> vkCmdSetDepthBias(currentCmdBuffer, constant, 0.0F, slope));
+    private boolean recordingCmds = false;
+    private boolean recreatingSwapChain = false;
+    private boolean devPrePresentCaptureDone = false;
+    private int devPrePresentCaptureFrames = 0;
+    private boolean devCaptureRequestedForFrame = false;
+    private boolean devCaptureRecordedForFrame = false;
+    private final net.vulkanmod.dev.DevCameraCaptureHandoff devCameraCaptureHandoff =
+            new net.vulkanmod.dev.DevCameraCaptureHandoff();
+    private long devCaptureCameraRequestForFrame = 0L;
+    private long devCaptureLastCompletedSequence = -1L;
+    private long devCaptureSequenceForFrame = -1L;
+    private Buffer devCaptureBuffer;
+    private int devCaptureWidth;
+    private int devCaptureHeight;
+    private int devCaptureValidationErrorsBefore;
+    private String devCaptureScreenName;
+    private Path devCaptureOutputDir;
+    private String devCaptureFileName;
+    private boolean devCaptureExitAfterPresent;
+    int recursion = 0;
+
+    MainPass mainPass;
+
+    private final List<Runnable> onResizeCallbacks = new ObjectArrayList<>();
+
+    public Renderer() {
+        device = Vulkan.getVkDevice();
+        Config config = Initializer.CONFIG != null ? Initializer.CONFIG : new Config();
+        framesNum = config.frameQueueSize;
+    }
+
+    public static void setLineWidth(float width) {
+        if (INSTANCE.boundFramebuffer == null) {
+            return;
+        }
+        vkCmdSetLineWidth(INSTANCE.currentCmdBuffer, width);
+    }
+
+    private void init() {
+        MemoryManager.createInstance(Renderer.getFramesNum());
+        Vulkan.createStagingBuffers();
+
+        swapChain = new SwapChain();
+        mainPass = DefaultMainPass.create();
+
+        drawer = new Drawer();
+        drawer.createResources(framesNum);
+
+        Uniforms.setupDefaultUniforms();
+        PipelineManager.init();
+        UploadManager.createInstance();
+
+        allocateCommandBuffers();
+        createSyncObjects();
+        ManagedGpuResourceManager.activateRuntime();
+        net.vulkanmod.internal.overlay.OverlayManager.activateRuntime();
+    }
+
+    private void allocateCommandBuffers() {
+        if (mainCommandBuffers != null) {
+            mainCommandBuffers.forEach(commandBuffer -> vkFreeCommandBuffers(device, Vulkan.getCommandPool(), commandBuffer));
+        }
+
+        mainCommandBuffers = new ArrayList<>(framesNum);
+
+        try (MemoryStack stack = stackPush()) {
+            VkCommandBufferAllocateInfo allocInfo = VkCommandBufferAllocateInfo.calloc(stack);
+            allocInfo.sType(VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO);
+            allocInfo.commandPool(getCommandPool());
+            allocInfo.level(VK_COMMAND_BUFFER_LEVEL_PRIMARY);
+            allocInfo.commandBufferCount(framesNum);
+
+            PointerBuffer pCommandBuffers = stack.mallocPointer(framesNum);
+
+            int vkResult = vkAllocateCommandBuffers(device, allocInfo, pCommandBuffers);
+            if (vkResult != VK_SUCCESS) {
+                throw new RuntimeException("Failed to allocate command buffers: %s".formatted(VkResult.decode(vkResult)));
+            }
+
+            for (int i = 0; i < framesNum; i++) {
+                mainCommandBuffers.add(new VkCommandBuffer(pCommandBuffers.get(i), device));
+            }
+        }
+
+        if (transferCbs != null) {
+            transferCbs.forEach(commandBuffer -> {
+                vkResetCommandBuffer(commandBuffer.handle, 0);
+                commandBuffer.reset();
+            });
+        }
+
+        transferCbs = new ArrayList<>(framesNum);
+
+        for (int i = 0; i < framesNum; i++) {
+            transferCbs.add(DeviceManager.getTransferQueue().getCommandPool().getCommandBuffer());
+        }
+    }
+
+    private void createSyncObjects() {
+        createFrameSyncObjects();
+        createPresentSyncObjects();
+    }
+
+    private void createFrameSyncObjects() {
+        imageAvailableSemaphores = new ArrayList<>(framesNum);
+        inFlightFences = new ArrayList<>(framesNum);
+        frameSubmissionSerials = new long[framesNum];
+
+        try (MemoryStack stack = stackPush()) {
+
+            VkSemaphoreCreateInfo semaphoreInfo = VkSemaphoreCreateInfo.calloc(stack);
+            semaphoreInfo.sType(VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO);
+
+            VkFenceCreateInfo fenceInfo = VkFenceCreateInfo.calloc(stack);
+            fenceInfo.sType(VK_STRUCTURE_TYPE_FENCE_CREATE_INFO);
+            fenceInfo.flags(VK_FENCE_CREATE_SIGNALED_BIT);
+
+            LongBuffer pImageAvailableSemaphore = stack.mallocLong(1);
+            LongBuffer pFence = stack.mallocLong(1);
+
+            for (int i = 0; i < framesNum; i++) {
+
+                if (vkCreateSemaphore(device, semaphoreInfo, null, pImageAvailableSemaphore) != VK_SUCCESS
+                    || vkCreateFence(device, fenceInfo, null, pFence) != VK_SUCCESS) {
+
+                    throw new RuntimeException("Failed to create synchronization objects for the frame: " + i);
+                }
+
+                imageAvailableSemaphores.add(pImageAvailableSemaphore.get(0));
+                inFlightFences.add(pFence.get(0));
+
+                Vulkan.setDebugLabel(stack, VK_OBJECT_TYPE_SEMAPHORE, pImageAvailableSemaphore.get(0),
+                        "AcquireSemaphore[frame=" + i + "]");
+                Vulkan.setDebugLabel(stack, VK_OBJECT_TYPE_FENCE, pFence.get(0),
+                        "FrameFence[frame=" + i + "]");
+
+            }
+
+        }
+    }
+
+    private void createPresentSyncObjects() {
+        int imageCount = swapChain.getImagesNum();
+        presentReadySemaphores = new ArrayList<>(imageCount);
+
+        try (MemoryStack stack = stackPush()) {
+            VkSemaphoreCreateInfo semaphoreInfo = VkSemaphoreCreateInfo.calloc(stack);
+            semaphoreInfo.sType(VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO);
+            LongBuffer pSemaphore = stack.mallocLong(1);
+
+            for (int i = 0; i < imageCount; i++) {
+                if (vkCreateSemaphore(device, semaphoreInfo, null, pSemaphore) != VK_SUCCESS) {
+                    throw new RuntimeException("Failed to create presentation semaphore for swapchain image: " + i);
+                }
+                presentReadySemaphores.add(pSemaphore.get(0));
+                Vulkan.setDebugLabel(stack, VK_OBJECT_TYPE_SEMAPHORE, pSemaphore.get(0),
+                        "PresentSemaphore[generation=" + swapChain.getGeneration() + ",image=" + i + "]");
+            }
+        }
+    }
+
+    public void preInitFrame() {
+        Profiler p = Profiler.getMainProfiler();
+        p.pop();
+        p.round();
+        p.push("Frame_ops");
+
+        // runTick might be called recursively,
+        // this check forces sync to avoid upload corruption
+        if (lastReset == currentFrame) {
+            submitUploads();
+            waitFences();
+        }
+        lastReset = currentFrame;
+
+        drawer.resetBuffers(currentFrame);
+
+        WorldRenderer worldRenderer = WorldRenderer.getInstance();
+        if (worldRenderer != null) {
+            worldRenderer.uploadSections();
+        }
+        if (UploadManager.INSTANCE.submitUploads()) {
+            Synchronization.INSTANCE.waitFences();
+        }
+    }
+
+    public void beginFrame() {
+        if (Vulkan.isShuttingDown()) {
+            skipRendering = true;
+            return;
+        }
+
+        if (swapChainUpdate) {
+            recreateSwapChain();
+            swapChainUpdate = false;
+
+            if (getSwapChain().getWidth() == 0 && getSwapChain().getHeight() == 0) {
+                skipRendering = true;
+                Minecraft.getInstance().noRender = true;
+            } else {
+                skipRendering = false;
+                Minecraft.getInstance().noRender = false;
+            }
+        }
+
+        if (skipRendering) {
+            return;
+        }
+
+        net.vulkanmod.dev.PerformanceProbe.cpuBegin();
+        this.recursion++;
+
+        // In case this is a recursive call end prev frame
+        if (this.recursion > 1) {
+            this.endFrame();
+        }
+
+        this.preInitFrame();
+
+        Profiler p = Profiler.getMainProfiler();
+        p.pop();
+        p.push("Frame_fence");
+
+        int frameFenceResult = vkWaitForFences(device, inFlightFences.get(currentFrame), true, VUtil.UINT64_MAX);
+        if (frameFenceResult == VkResult.VK_ERROR_DEVICE_LOST) {
+            RayTracingManager.recordDeviceLost("frame-fence-wait");
+            throw new RuntimeException("Frame fence wait failed: VK_ERROR_DEVICE_LOST");
+        }
+
+        if (frameSubmissionSerials[currentFrame] > 0L) {
+            MemoryManager.getInstance().drainCompletedSubmission(frameSubmissionSerials[currentFrame]);
+        }
+
+        net.vulkanmod.dev.PerformanceProbe.retire(currentFrame);
+
+        p.pop();
+        p.push("Begin_rendering");
+
+        MemoryManager.getInstance().initFrame(currentFrame);
+        drawer.setCurrentFrame(currentFrame);
+
+        resetDescriptors();
+
+        currentCmdBuffer = mainCommandBuffers.get(currentFrame);
+        vkResetCommandBuffer(currentCmdBuffer, 0);
+
+        try (MemoryStack stack = stackPush()) {
+            IntBuffer pImageIndex = stack.mallocInt(1);
+
+            int vkResult = vkAcquireNextImageKHR(device, swapChain.getId(), VUtil.UINT64_MAX,
+                                                 imageAvailableSemaphores.get(currentFrame), VK_NULL_HANDLE, pImageIndex);
+
+            if (vkResult == VK_ERROR_OUT_OF_DATE_KHR) {
+                swapChainUpdate = true;
+                skipRendering = true;
+                return;
+            } else if (vkResult == VK_SUBOPTIMAL_KHR || vkResult == VK_SUCCESS) {
+                int acquiredImageIndex = pImageIndex.get(0);
+                acquiredImageState.acquire(acquiredImageIndex, swapChain.getGeneration(), swapChain.getImagesNum());
+                if (vkResult == VK_SUBOPTIMAL_KHR) {
+                    // The acquisition succeeded and must be submitted/presented;
+                    // recreate only after this acquired image is released.
+                    swapChainUpdate = true;
+                }
+            } else {
+                throw new RuntimeException("Cannot acquire next swap chain image: %s".formatted(VkResult.decode(vkResult)));
+            }
+
+            this.beginMainRenderPass(stack);
+        }
+
+        p.pop();
+    }
+
+    private void beginMainRenderPass(MemoryStack stack) {
+        VkCommandBufferBeginInfo beginInfo = VkCommandBufferBeginInfo.calloc(stack);
+        beginInfo.sType(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);
+        beginInfo.flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
+
+        VkCommandBuffer commandBuffer = currentCmdBuffer;
+
+        int vkResult = vkBeginCommandBuffer(commandBuffer, beginInfo);
+        if (vkResult != VK_SUCCESS) {
+            throw new RuntimeException("Failed to begin recording command buffer: %s".formatted(VkResult.decode(vkResult)));
+        }
+
+        recordingCmds = true;
+        frameSerial++;
+        net.vulkanmod.dev.PerformanceProbe.gpuBegin(commandBuffer, currentFrame);
+        // Pass startup may already draw; initialize the new command buffer first.
+        resetDynamicState(commandBuffer);
+        mainPass.begin(commandBuffer, stack);
+    }
+
+    public void endFrame() {
+        if (skipRendering || !recordingCmds)
+            return;
+
+        if (this.recursion == 0) {
+            return;
+        }
+        this.recursion--;
+
+        Profiler p = Profiler.getMainProfiler();
+        p.push("End_rendering");
+
+        prepareSafeDevCaptureForFrame();
+        mainPass.end(currentCmdBuffer);
+        this.boundRenderPass = null;
+        this.boundFramebuffer = null;
+        VkGlFramebuffer.resetBoundFramebuffer();
+
+        submitUploads();
+        waitFences();
+
+        submitFrame();
+        recordingCmds = false;
+
+        p.pop();
+        p.push("Post_rendering");
+        net.vulkanmod.dev.PerformanceProbe.cpuEnd();
+    }
+
+    private void submitFrame() {
+        if (Vulkan.isShuttingDown()) {
+            throw new IllegalStateException("frame submission attempted after Vulkan shutdown began");
+        }
+
+        if (!acquiredImageState.isUsable(swapChain.getGeneration(), swapChain.getImagesNum())) {
+            throw new IllegalStateException("attempted to submit without an acquired swapchain image");
+        }
+
+        try (MemoryStack stack = stackPush()) {
+            int vkResult;
+
+            VkSubmitInfo submitInfo = VkSubmitInfo.calloc(stack);
+            submitInfo.sType(VK_STRUCTURE_TYPE_SUBMIT_INFO);
+
+            int acquiredWaitImage = acquiredImageState.consumeAcquireWait(swapChain.getGeneration());
+            boolean acquireWaitAdded = acquiredWaitImage != SwapchainSyncState.INVALID_IMAGE_INDEX;
+            if (acquireWaitAdded) {
+                Synchronization.INSTANCE.addWaitSemaphore(imageAvailableSemaphores.get(currentFrame));
+            }
+            var waitSemaphores = Synchronization.INSTANCE.getWaitSemaphores(stack);
+            int waitSemaphoreCount = waitSemaphores.limit();
+
+            submitInfo.pWaitSemaphores(waitSemaphores);
+            submitInfo.waitSemaphoreCount(waitSemaphores.limit());
+            if (waitSemaphoreCount > 0) {
+                IntBuffer waitDstStageMask = stack.mallocInt(waitSemaphoreCount);
+                for (int i = 0; i < waitSemaphoreCount; i++) {
+                    waitDstStageMask.put(i, acquireWaitAdded && i == waitSemaphoreCount - 1
+                            ? VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+                            : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT);
+                }
+                submitInfo.pWaitDstStageMask(waitDstStageMask);
+            }
+            submitInfo.pSignalSemaphores(stack.longs(presentReadySemaphores.get(acquiredImageState.imageIndex())));
+            submitInfo.pCommandBuffers(stack.pointers(currentCmdBuffer));
+
+            vkResetFences(device, inFlightFences.get(currentFrame));
+
+            if ((vkResult = vkQueueSubmit(DeviceManager.getGraphicsQueue().vkQueue(), submitInfo, inFlightFences.get(currentFrame))) != VK_SUCCESS) {
+                if (vkResult == VkResult.VK_ERROR_DEVICE_LOST) RayTracingManager.recordDeviceLost("frame-submit");
+                vkResetFences(device, inFlightFences.get(currentFrame));
+                throw new RuntimeException("Failed to submit draw command buffer: %s".formatted(VkResult.decode(vkResult)));
+            }
+            frameSubmissionSerials[currentFrame] = frameSerial;
+
+            finishSafeDevCaptureAfterSubmit(stack);
+
+            VkPresentInfoKHR presentInfo = VkPresentInfoKHR.calloc(stack);
+            presentInfo.sType(VK_STRUCTURE_TYPE_PRESENT_INFO_KHR);
+
+            presentInfo.pWaitSemaphores(stack.longs(presentReadySemaphores.get(acquiredImageState.imageIndex())));
+
+            presentInfo.swapchainCount(1);
+            presentInfo.pSwapchains(stack.longs(swapChain.getId()));
+
+            presentInfo.pImageIndices(stack.ints(acquiredImageState.imageIndex()));
+
+            vkResult = vkQueuePresentKHR(DeviceManager.getPresentQueue().vkQueue(), presentInfo);
+
+            if (vkResult == VK_ERROR_OUT_OF_DATE_KHR || vkResult == VK_SUBOPTIMAL_KHR || swapChainUpdate) {
+                swapChainUpdate = true;
+            } else if (vkResult != VK_SUCCESS) {
+                throw new RuntimeException("Failed to present rendered frame: %s".formatted(VkResult.decode(vkResult)));
+            }
+
+            acquiredImageState.markPresented(swapChain.getGeneration());
+
+            if (this.devCaptureExitAfterPresent) {
+                this.devCaptureExitAfterPresent = false;
+                Minecraft.getInstance().stop();
+                System.exit(0);
+            }
+
+            // Semaphore waited command buffers will be reset right after waiting this command buffer's fence
+            Synchronization.INSTANCE.scheduleCbReset();
+
+            currentFrame = (currentFrame + 1) % framesNum;
+        }
+    }
+
+    private void prepareSafeDevCaptureForFrame() {
+        this.devCaptureRequestedForFrame = false;
+        this.devCaptureRecordedForFrame = false;
+        this.devCaptureCameraRequestForFrame = 0L;
+        long cameraRequestId = this.devCameraCaptureHandoff.pendingRequestId();
+        boolean cameraRequest = cameraRequestId != 0L;
+        if (cameraRequest && !Boolean.getBoolean("vulkanmod.devMode")) {
+            this.devCameraCaptureHandoff.fail(cameraRequestId);
+            Initializer.LOGGER.warn("VULKANMOD_SAFE_CAPTURE_FAIL cameraRequestId={} reason=dev_mode_disabled",
+                    cameraRequestId);
+            return;
+        }
+        boolean multiShot = Boolean.getBoolean("vulkanmod.devScreenCaptureMultiShot");
+        long requestedSequence = Long.getLong("vulkanmod.devScreenCaptureSequence", 0L);
+        if (!cameraRequest && ((!multiShot && this.devPrePresentCaptureDone)
+                || (multiShot && (requestedSequence <= 0L || requestedSequence <= this.devCaptureLastCompletedSequence))
+                || !Boolean.getBoolean("vulkanmod.devMode")
+                || !Boolean.getBoolean("vulkanmod.devScreenCapture"))) {
+            return;
+        }
+
+        Minecraft minecraft = Minecraft.getInstance();
+        if (!cameraRequest && minecraft == null) {
+            this.devPrePresentCaptureFrames = 0;
+            return;
+        }
+
+        boolean loadingOverlayTarget = false;
+        if (!cameraRequest) {
+            String target = System.getProperty("vulkanmod.devScreenCaptureTarget", "").trim();
+            boolean worldTarget = "WORLD".equalsIgnoreCase(target)
+                    || "CLOUDS".equalsIgnoreCase(target);
+            loadingOverlayTarget = "LOADING".equalsIgnoreCase(target)
+                    || "LoadingOverlay".equalsIgnoreCase(target);
+            boolean phase6Target = worldTarget || "SchematicEditScreen".equalsIgnoreCase(target) || "PonderUI".equalsIgnoreCase(target);
+            if (phase6Target && !Boolean.getBoolean("vulkanmod.devScreenCaptureReady")) {
+                this.devPrePresentCaptureFrames = 0;
+                return;
+            }
+            if (worldTarget && minecraft.level == null) {
+                this.devPrePresentCaptureFrames = 0;
+                return;
+            }
+            if (minecraft.screen == null && !worldTarget && !loadingOverlayTarget) {
+                this.devPrePresentCaptureFrames = 0;
+                return;
+            }
+            if (loadingOverlayTarget && minecraft.getOverlay() == null) {
+                this.devPrePresentCaptureFrames = 0;
+                return;
+            }
+            if (!target.isEmpty() && !worldTarget && !loadingOverlayTarget && (minecraft.screen == null
+                    || (!minecraft.screen.getClass().getSimpleName().equals(target)
+                    && !minecraft.screen.getClass().getName().equals(target)))) {
+                this.devPrePresentCaptureFrames = 0;
+                return;
+            }
+
+            this.devPrePresentCaptureFrames++;
+            int requiredFrames = Integer.getInteger("vulkanmod.devScreenCaptureFrameDelay", 5);
+            if (this.devPrePresentCaptureFrames < requiredFrames) {
+                return;
+            }
+        }
+
+        if (!this.swapChain.isTransferSourceUsageEnabled()) {
+            if (cameraRequest) {
+                this.devCameraCaptureHandoff.fail(cameraRequestId);
+                Initializer.LOGGER.warn("VULKANMOD_SAFE_CAPTURE_FAIL cameraRequestId={} reason=swapchain_transfer_src_usage_disabled",
+                        cameraRequestId);
+            } else {
+                this.devPrePresentCaptureDone = true;
+            }
+            Initializer.LOGGER.warn("VULKANMOD_SAFE_CAPTURE_BLOCKED reason=swapchain_transfer_src_usage_disabled generation={} imageIndex={}",
+                    this.swapChain.getGeneration(), this.acquiredImageState.imageIndex());
+            return;
+        }
+
+        this.devCaptureWidth = this.swapChain.getWidth();
+        this.devCaptureHeight = this.swapChain.getHeight();
+        this.devCaptureScreenName = cameraRequest ? "WORLD" : loadingOverlayTarget ? "LoadingOverlay"
+                : minecraft.screen == null ? "WORLD" : minecraft.screen.getClass().getName();
+        this.devCaptureSequenceForFrame = cameraRequest ? -1L : multiShot ? requestedSequence : -1L;
+        this.devCaptureCameraRequestForFrame = cameraRequest ? cameraRequestId : 0L;
+        if (!cameraRequest) {
+            this.devCaptureOutputDir = Path.of(System.getProperty("vulkanmod.devScreenCaptureDir",
+                    "run/runtime_validation/render_state_visual"));
+            this.devCaptureFileName = System.getProperty("vulkanmod.devScreenCaptureName",
+                    minecraft.screen == null ? "world" : minecraft.screen.getClass().getSimpleName().toLowerCase(java.util.Locale.ROOT));
+        }
+        long byteSize = (long) this.devCaptureWidth * this.devCaptureHeight * 4L;
+        this.devCaptureBuffer = new Buffer(VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryTypes.HOST_MEM);
+        this.devCaptureBuffer.createBuffer(byteSize);
+        this.devCaptureValidationErrorsBefore = net.vulkanmod.dev.VulkanValidationProbe.errorCount();
+        this.devCaptureRequestedForFrame = true;
+        Initializer.LOGGER.info("VULKANMOD_SAFE_CAPTURE_REQUEST screen={} source=swapchain cameraRequestId={} generation={} imageIndex={}",
+                this.devCaptureScreenName, this.devCaptureCameraRequestForFrame,
+                this.swapChain.getGeneration(), this.acquiredImageState.imageIndex());
+    }
+
+    /** Records the capture copy inside the already-acquired frame submission, before present. */
+    public void recordSafeDevCaptureBeforePresent(VkCommandBuffer commandBuffer) {
+        if (!this.devCaptureRequestedForFrame) {
+            return;
+        }
+        if (!this.acquiredImageState.isAcquired()
+                || !this.acquiredImageState.isUsable(this.swapChain.getGeneration(), this.swapChain.getImagesNum())) {
+            throw new IllegalStateException("safe capture requested without a usable acquired swapchain image");
+        }
+
+        VulkanImage image = this.swapChain.getColorAttachment();
+        try (MemoryStack stack = stackPush()) {
+            int previousLayout = image.getCurrentLayout();
+            image.transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            ImageUtil.copyImageToBufferCmd(stack, commandBuffer, this.devCaptureBuffer.getId(), image.getId(),
+                    0, this.devCaptureWidth, this.devCaptureHeight, 0, 0, 0, 0, 0);
+            image.transitionImageLayout(stack, commandBuffer, previousLayout);
+        }
+        this.devCaptureRecordedForFrame = true;
+    }
+
+    private void finishSafeDevCaptureAfterSubmit(MemoryStack stack) {
+        if (!this.devCaptureRequestedForFrame) {
+            return;
+        }
+
+        Minecraft minecraft = Minecraft.getInstance();
+        try {
+            if (!this.devCaptureRecordedForFrame) {
+                throw new IllegalStateException("safe capture was requested but no in-command-buffer copy was recorded");
+            }
+            int waitResult = vkWaitForFences(device, stack.longs(inFlightFences.get(currentFrame)), true, VUtil.UINT64_MAX);
+            if (waitResult != VK_SUCCESS) {
+                throw new IllegalStateException("safe capture fence wait failed: " + VkResult.decode(waitResult));
+            }
+
+            boolean cameraRequest = this.devCaptureCameraRequestForFrame != 0L;
+            Path outputDir = cameraRequest ? this.devCaptureOutputDir : Path.of(System.getProperty("vulkanmod.devScreenCaptureDir",
+                    "run/runtime_validation/render_state_visual"));
+            String fileName = cameraRequest ? this.devCaptureFileName : System.getProperty("vulkanmod.devScreenCaptureName",
+                    minecraft == null || minecraft.screen == null ? "world" : minecraft.screen.getClass().getSimpleName().toLowerCase(java.util.Locale.ROOT));
+            if (outputDir == null || fileName == null || fileName.isBlank()) {
+                throw new IllegalStateException("safe capture output was not configured");
+            }
+            Files.createDirectories(outputDir);
+            Path file = outputDir.resolve(fileName + ".png");
+            try (NativeImage image = new NativeImage(this.devCaptureWidth, this.devCaptureHeight, false)) {
+                ByteBuffer data = MemoryUtil.memByteBuffer(this.devCaptureBuffer.getDataPtr(),
+                        this.devCaptureWidth * this.devCaptureHeight * 4);
+                for (int y = 0; y < this.devCaptureHeight; y++) {
+                    for (int x = 0; x < this.devCaptureWidth; x++) {
+                        int color = data.getInt((x + y * this.devCaptureWidth) * 4);
+                        if (this.swapChain.isBGRAformat) {
+                            color = net.vulkanmod.vulkan.util.ColorUtil.BGRAtoRGBA(color);
+                        }
+                        image.setPixelRGBA(x, y, color | 0xFF000000);
+                    }
+                }
+                image.writeToFile(file);
+            }
+            int validationDeltaErrors = net.vulkanmod.dev.VulkanValidationProbe.errorCountAtLeast(
+                    this.devCaptureValidationErrorsBefore);
+            Initializer.LOGGER.info("VULKANMOD_SAFE_CAPTURE_PASS file={} screen={} source=swapchain swapchainGeneration={} imageIndex={} validationDeltaErrors={}",
+                    file, this.devCaptureScreenName, this.swapChain.getGeneration(),
+                    this.acquiredImageState.imageIndex(), validationDeltaErrors);
+            this.devPrePresentCaptureDone = true;
+            if (cameraRequest) {
+                this.devCameraCaptureHandoff.completeAtSafeFrame(this.devCaptureCameraRequestForFrame, true);
+                Initializer.LOGGER.info("VULKANMOD_SAFE_CAPTURE_ACK cameraRequestId={} name={}",
+                        this.devCaptureCameraRequestForFrame, file.getFileName());
+            } else if (Boolean.getBoolean("vulkanmod.devScreenCaptureMultiShot")) {
+                this.devCaptureLastCompletedSequence = this.devCaptureSequenceForFrame;
+                System.setProperty("vulkanmod.devScreenCaptureCompletedSequence",
+                        Long.toString(this.devCaptureSequenceForFrame));
+                System.setProperty("vulkanmod.devScreenCaptureCompletedName", file.getFileName().toString());
+                Initializer.LOGGER.info("VULKANMOD_SAFE_CAPTURE_ACK sequence={} name={}",
+                        this.devCaptureSequenceForFrame, file.getFileName());
+            }
+        } catch (Exception exception) {
+            Initializer.LOGGER.warn("VULKANMOD_SAFE_CAPTURE_FAIL screen={} source=swapchain", this.devCaptureScreenName, exception);
+            if (this.devCaptureCameraRequestForFrame != 0L) {
+                this.devCameraCaptureHandoff.fail(this.devCaptureCameraRequestForFrame);
+                Initializer.LOGGER.warn("VULKANMOD_SAFE_CAPTURE_FAIL cameraRequestId={}",
+                        this.devCaptureCameraRequestForFrame, exception);
+            }
+        } finally {
+            if (this.devCaptureBuffer != null) {
+                this.devCaptureBuffer.scheduleFree();
+                this.devCaptureBuffer = null;
+            }
+            this.devCaptureRequestedForFrame = false;
+            this.devCaptureRecordedForFrame = false;
+            this.devCaptureCameraRequestForFrame = 0L;
+        }
+
+        boolean multiShot = Boolean.getBoolean("vulkanmod.devScreenCaptureMultiShot");
+        boolean exitForSequence = multiShot
+                && Long.toString(this.devCaptureSequenceForFrame).equals(
+                System.getProperty("vulkanmod.devScreenCaptureExitSequence", ""));
+        this.devCaptureExitAfterPresent = this.devPrePresentCaptureDone
+                && (Boolean.getBoolean("vulkanmod.devScreenCaptureExit") || exitForSequence);
+    }
+
+    /**
+     * Called in case draw results are needed before the end of the frame
+     */
+    public void flushCmds() {
+        if (!this.recordingCmds)
+            return;
+
+        try (MemoryStack stack = stackPush()) {
+            int vkResult;
+
+            this.endRenderPass(currentCmdBuffer);
+            vkEndCommandBuffer(currentCmdBuffer);
+
+            VkSubmitInfo submitInfo = VkSubmitInfo.calloc(stack);
+            submitInfo.sType(VK_STRUCTURE_TYPE_SUBMIT_INFO);
+
+            submitInfo.pCommandBuffers(stack.pointers(currentCmdBuffer));
+
+            vkResetFences(device, inFlightFences.get(currentFrame));
+
+            submitUploads();
+            waitFences();
+
+            int acquiredWaitImage = acquiredImageState.consumeAcquireWait(swapChain.getGeneration());
+            boolean acquireWaitAdded = acquiredWaitImage != SwapchainSyncState.INVALID_IMAGE_INDEX;
+            if (acquireWaitAdded) {
+                Synchronization.INSTANCE.addWaitSemaphore(imageAvailableSemaphores.get(currentFrame));
+            }
+            var waitSemaphores = Synchronization.INSTANCE.getWaitSemaphores(stack);
+            int waitSemaphoreCount = waitSemaphores.limit();
+            submitInfo.pWaitSemaphores(waitSemaphores);
+            submitInfo.waitSemaphoreCount(waitSemaphoreCount);
+            if (waitSemaphoreCount > 0) {
+                IntBuffer waitDstStageMask = stack.mallocInt(waitSemaphoreCount);
+                for (int i = 0; i < waitSemaphoreCount; i++) {
+                    waitDstStageMask.put(i, acquireWaitAdded && i == waitSemaphoreCount - 1
+                            ? VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+                            : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT);
+                }
+                submitInfo.pWaitDstStageMask(waitDstStageMask);
+            }
+
+            if ((vkResult = vkQueueSubmit(DeviceManager.getGraphicsQueue().vkQueue(), submitInfo, inFlightFences.get(currentFrame))) != VK_SUCCESS) {
+                if (vkResult == VkResult.VK_ERROR_DEVICE_LOST) RayTracingManager.recordDeviceLost("frame-submit");
+                vkResetFences(device, inFlightFences.get(currentFrame));
+                throw new RuntimeException("Failed to submit draw command buffer: %s".formatted(VkResult.decode(vkResult)));
+            }
+            frameSubmissionSerials[currentFrame] = frameSerial;
+
+            int frameFenceResult = vkWaitForFences(device, inFlightFences.get(currentFrame), true, VUtil.UINT64_MAX);
+            if (frameFenceResult == VkResult.VK_ERROR_DEVICE_LOST) {
+                RayTracingManager.recordDeviceLost("frame-fence-wait");
+                throw new RuntimeException("Frame fence wait failed: VK_ERROR_DEVICE_LOST");
+            }
+            MemoryManager.getInstance().drainCompletedSubmission(frameSerial);
+
+            this.beginMainRenderPass(stack);
+        }
+    }
+
+    public void submitUploads() {
+        if (Vulkan.isShuttingDown()) {
+            return;
+        }
+
+        var transferCb = transferCbs.get(currentFrame);
+
+        if (transferCb.isRecording()) {
+            final var transferQueue = DeviceManager.getTransferQueue();
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                transferCb.submitCommands(stack, transferQueue.vkQueue(), true);
+            }
+
+            Synchronization.INSTANCE.addCommandBuffer(transferCb, true);
+
+            transferCbs.set(currentFrame, transferQueue.getCommandPool().getCommandBuffer());
+        }
+
+        ImageUploadHelper.INSTANCE.submitCommands();
+    }
+
+    public void endRenderPass() {
+        endRenderPass(currentCmdBuffer);
+    }
+
+    public void endRenderPass(VkCommandBuffer commandBuffer) {
+        if (skipRendering || !recordingCmds)
+            return;
+
+        if (this.boundRenderPass == null || this.boundFramebuffer == null || !this.boundRenderPass.isActive()) {
+            this.boundRenderPass = null;
+            this.boundFramebuffer = null;
+            VkGlFramebuffer.resetBoundFramebuffer();
+            return;
+        }
+
+        this.boundRenderPass.endRenderPass(commandBuffer);
+
+        this.boundRenderPass = null;
+        this.boundFramebuffer = null;
+
+        VkGlFramebuffer.resetBoundFramebuffer();
+    }
+
+    public boolean beginRenderPass(RenderPass renderPass, Framebuffer framebuffer) {
+        net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.TARGET_SWITCHES);
+        // NOTE: minimizing can still block rendering here, including texture atlas uploads
+        if (skipRendering || recreatingSwapChain || renderPass == null || framebuffer == null)
+            return false;
+
+        if (!recordingCmds) {
+            this.beginFrame();
+
+            if (!acquiredImageState.isUsable(swapChain.getGeneration(), swapChain.getImagesNum())) {
+                return false;
+            }
+
+            recordingCmds = true;
+        }
+
+        if (this.boundFramebuffer != framebuffer || this.boundRenderPass != renderPass) {
+            this.endRenderPass(currentCmdBuffer);
+
+            try (MemoryStack stack = stackPush()) {
+                framebuffer.beginRenderPass(currentCmdBuffer, renderPass, stack);
+            }
+
+            this.boundFramebuffer = framebuffer;
+            this.boundRenderPass = renderPass;
+            this.boundPipeline = null;
+            this.boundPipelineHandle = 0;
+            depthBiasState.invalidate();
+
+            Renderer.setViewportState(0, 0, framebuffer.getWidth(), framebuffer.getHeight());
+            Renderer.setScissor(0, 0, framebuffer.getWidth(), framebuffer.getHeight());
+        }
+
+        return true;
+    }
+
+    public void addUsedPipeline(Pipeline pipeline) {
+        usedPipelines.add(pipeline);
+        pipeline.markUsed(frameSerial);
+    }
+
+    public void removeUsedPipeline(Pipeline pipeline) {
+        usedPipelines.remove(pipeline);
+    }
+
+    private void waitFences() {
+        // Make sure there are no uploads/transitions scheduled
+        Synchronization.INSTANCE.waitFences();
+        Vulkan.getStagingBuffer().reset();
+    }
+
+    private void resetDescriptors() {
+        for (Pipeline pipeline : usedPipelines) {
+            pipeline.resetDescriptorPool(currentFrame);
+        }
+
+        usedPipelines.clear();
+        boundPipeline = null;
+        boundPipelineHandle = 0;
+    }
+
+    void waitForSwapChain() {
+        int acquiredWaitImage = acquiredImageState.consumeAcquireWait(swapChain.getGeneration());
+        if (acquiredWaitImage == SwapchainSyncState.INVALID_IMAGE_INDEX) {
+            return;
+        }
+        vkResetFences(device, inFlightFences.get(currentFrame));
+
+//        constexpr VkPipelineStageFlags t=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            //Empty Submit
+            VkSubmitInfo info = VkSubmitInfo.calloc(stack)
+                                            .sType$Default()
+                                            .pWaitSemaphores(stack.longs(imageAvailableSemaphores.get(currentFrame)))
+                                            .pWaitDstStageMask(stack.ints(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT));
+
+            vkQueueSubmit(DeviceManager.getGraphicsQueue().vkQueue(), info, inFlightFences.get(currentFrame));
+            int uploadFenceResult = vkWaitForFences(device, inFlightFences.get(currentFrame), true, -1);
+            if (uploadFenceResult == VkResult.VK_ERROR_DEVICE_LOST) {
+                RayTracingManager.recordDeviceLost("upload-fence-wait");
+                throw new RuntimeException("Upload fence wait failed: VK_ERROR_DEVICE_LOST");
+            }
+        }
+    }
+
+    @SuppressWarnings("UnreachableCode")
+    private void recreateSwapChain() {
+        recreatingSwapChain = true;
+        try {
+            swapChainUpdate = false;
+            submitUploads();
+            waitFences();
+            Vulkan.waitIdle();
+
+            acquiredImageState.invalidate();
+            destroySyncObjects();
+
+            mainCommandBuffers.forEach(commandBuffer -> vkResetCommandBuffer(commandBuffer, 0));
+            recordingCmds = false;
+
+            swapChain.recreate();
+
+            int newFramesNum = Initializer.CONFIG.frameQueueSize;
+
+            if (framesNum != newFramesNum) {
+                UploadManager.INSTANCE.submitUploads();
+                RayTracingManager.invalidateForMemoryManagerReset();
+                net.vulkanmod.internal.gpu.WorldCompositorManager.INSTANCE.invalidateForMemoryManagerReset();
+                ManagedGpuResourceManager.invalidateRuntimeForMemoryManagerReset();
+                net.vulkanmod.internal.overlay.OverlayRenderer.INSTANCE.invalidateForDeviceReset();
+                net.vulkanmod.compat.create.CreateDynamicObjectContract.onDeviceResourcesRecreated();
+
+                framesNum = newFramesNum;
+                MemoryManager.getInstance().freeAllBuffers();
+                MemoryManager.createInstance(newFramesNum);
+                createStagingBuffers();
+                allocateCommandBuffers();
+
+                net.vulkanmod.compat.create.CreateKineticBatchRenderer.recreateAfterDeviceResources();
+                net.vulkanmod.internal.overlay.OverlayRenderer.INSTANCE.recreateAfterDeviceResources();
+
+                Pipeline.recreateDescriptorSets(framesNum);
+
+                drawer.createResources(framesNum);
+            }
+
+            createSyncObjects();
+            this.mainPass.onResize();
+
+            suppressSwapChainUpdateRequests = true;
+            try {
+                this.onResizeCallbacks.forEach(Runnable::run);
+                ((WindowAccessor) (Object) Minecraft.getInstance().getWindow()).getEventHandler().resizeDisplay();
+            } finally {
+                suppressSwapChainUpdateRequests = false;
+            }
+
+            currentFrame = 0;
+        } finally {
+            recreatingSwapChain = false;
+        }
+    }
+
+    public boolean isRecreatingSwapChain() {
+        return recreatingSwapChain;
+    }
+
+    public void cleanUpResources() {
+        WorldRenderer worldRenderer = WorldRenderer.getInstance();
+        if (worldRenderer != null) {
+            worldRenderer.cleanUp();
+        }
+        destroySyncObjects();
+
+        drawer.cleanUpResources();
+        mainPass.cleanUp();
+        swapChain.cleanUp();
+
+        net.vulkanmod.compat.create.CreateDynamicObjectContract.shutdownPersistentResources();
+        net.vulkanmod.internal.overlay.OverlayRenderer.INSTANCE.shutdown();
+        PipelineManager.destroyPipelines();
+        VTextureSelector.getWhiteTexture().free();
+    }
+
+    private void destroySyncObjects() {
+        net.vulkanmod.dev.PerformanceProbe.destroy();
+        if (inFlightFences != null) {
+            for (int i = 0; i < framesNum; ++i) {
+                vkDestroyFence(device, inFlightFences.get(i), null);
+                vkDestroySemaphore(device, imageAvailableSemaphores.get(i), null);
+            }
+        }
+        if (presentReadySemaphores != null) {
+            for (long semaphore : presentReadySemaphores) {
+                vkDestroySemaphore(device, semaphore, null);
+            }
+        }
+        imageAvailableSemaphores = null;
+        inFlightFences = null;
+        presentReadySemaphores = null;
+    }
+
+    public void addOnResizeCallback(Runnable runnable) {
+        this.onResizeCallbacks.add(runnable);
+    }
+
+    public void bindGraphicsPipeline(GraphicsPipeline pipeline) {
+        String phase4PreviousProgram = net.vulkanmod.dev.PerformanceProbe.enterBindingProgram(pipeline.name);
+        long phase4EntityPipeline = net.vulkanmod.dev.PerformanceProbe.entityStart(pipeline.name, net.vulkanmod.dev.PerformanceProbe.Cpu.ENTITY_PIPELINE);
+        try {
+        VkCommandBuffer commandBuffer = currentCmdBuffer;
+
+        // Vanilla's 2D GUI and text render pipelines declare culling in their
+        // RenderPipeline metadata, but their screen quads are not a culling
+        // surface. Preserve the screen/item/entity semantic boundary before
+        // deriving the static Vulkan pipeline key. Item/entity pipelines are
+        // intentionally left untouched and keep their scoped canonical state.
+        if (VRenderSystem.isGuiRenderPass()
+                && ("rendertype_gui".equals(pipeline.name) || "rendertype_text".equals(pipeline.name))) {
+            VRenderSystem.disableCull();
+        }
+        PipelineState currentState = PipelineState.getCurrentPipelineState(boundRenderPass);
+        final long handle = pipeline.getHandle(currentState);
+
+        if (boundPipelineHandle == handle) {
+            depthBiasState.emitIfNeeded();
+            return;
+        }
+
+        net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.PIPELINE_BINDS);
+        { long commandStart = net.vulkanmod.dev.PerformanceProbe.start(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_PIPELINE);
+        try { if (net.vulkanmod.dev.Phase4Commands.ENABLED) net.vulkanmod.dev.Phase4Commands.vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, handle); else vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, handle); }
+        finally { net.vulkanmod.dev.PerformanceProbe.stop(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_PIPELINE, commandStart); } }
+        boundPipelineHandle = handle;
+        boundPipeline = pipeline;
+        // All GraphicsPipeline variants enable dynamic depth bias. Conservatively
+        // restore it after every actual bind, independently of logical state changes
+        // in VRenderSystem (VUID-vkCmdDraw-None-07834).
+        depthBiasState.invalidate();
+        depthBiasState.emitIfNeeded();
+        addUsedPipeline(pipeline);
+    
+        } finally { net.vulkanmod.dev.PerformanceProbe.stop(net.vulkanmod.dev.PerformanceProbe.Cpu.ENTITY_PIPELINE, phase4EntityPipeline); net.vulkanmod.dev.PerformanceProbe.leaveBindingProgram(phase4PreviousProgram); }
+    }
+
+    public void uploadAndBindUBOs(Pipeline pipeline) {
+        uploadAndBindUBOs(pipeline,
+                boundRenderPass != null && boundRenderPass.isActive() ? boundFramebuffer : null);
+    }
+
+    public void uploadAndBindUBOs(Pipeline pipeline, Framebuffer intendedFramebuffer) {
+        VkCommandBuffer commandBuffer = currentCmdBuffer;
+        pipeline.bindDescriptorSets(commandBuffer, currentFrame, intendedFramebuffer);
+    }
+
+    public void pushConstants(Pipeline pipeline) {
+        VkCommandBuffer commandBuffer = currentCmdBuffer;
+
+        PushConstants pushConstants = pipeline.getPushConstants();
+
+        try (MemoryStack stack = stackPush()) {
+            ByteBuffer buffer = stack.malloc(pushConstants.getSize());
+            long ptr = MemoryUtil.memAddress0(buffer);
+            pushConstants.update(ptr);
+
+            { long commandStart = net.vulkanmod.dev.PerformanceProbe.start(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_PUSH);
+
+            try { if (net.vulkanmod.dev.Phase4Commands.ENABLED) net.vulkanmod.dev.Phase4Commands.nvkCmdPushConstants(commandBuffer, pipeline.getLayout(), VK_SHADER_STAGE_VERTEX_BIT, 0, pushConstants.getSize(), ptr); else nvkCmdPushConstants(commandBuffer, pipeline.getLayout(), VK_SHADER_STAGE_VERTEX_BIT, 0, pushConstants.getSize(), ptr); }
+
+            finally { net.vulkanmod.dev.PerformanceProbe.stop(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_PUSH, commandStart); } }
+        }
+
+    }
+
+    public Pipeline getBoundPipeline() {
+        return boundPipeline;
+    }
+
+    public void setBoundFramebuffer(Framebuffer framebuffer) {
+        this.boundFramebuffer = framebuffer;
+    }
+
+    public Framebuffer getBoundFramebuffer() {
+        return boundFramebuffer;
+    }
+
+    public void setBoundRenderPass(RenderPass boundRenderPass) {
+        this.boundRenderPass = boundRenderPass;
+    }
+
+    public RenderPass getBoundRenderPass() {
+        return boundRenderPass;
+    }
+
+    /**
+     * Returns the layout owned by the active legacy render pass for this physical image,
+     * or {@link VK10#VK_IMAGE_LAYOUT_UNDEFINED} when the image is not an active attachment.
+     */
+    public int getActiveAttachmentLayout(VulkanImage image) {
+        if (image == null || boundFramebuffer == null || boundRenderPass == null || !boundRenderPass.isActive()) {
+            return VK_IMAGE_LAYOUT_UNDEFINED;
+        }
+
+        if (boundFramebuffer.getDepthAttachment() == image || boundFramebuffer.getStencilAttachment() == image) {
+            return VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        }
+        for (VulkanImage colorAttachment : boundFramebuffer.getColorAttachments()) {
+            if (colorAttachment == image) {
+                return VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            }
+        }
+        return VK_IMAGE_LAYOUT_UNDEFINED;
+    }
+
+    public void setMainPass(MainPass mainPass) {
+        this.mainPass = mainPass;
+    }
+
+    public MainPass getMainPass() {
+        return this.mainPass;
+    }
+
+    /** Explicit per-draw push-constant upload for internal dynamic objects. */
+    public void pushConstantsExplicit(Pipeline pipeline, ByteBuffer values) {
+        RenderSystem.assertOnRenderThread();
+        if (pipeline == null || values == null) {
+            throw new IllegalArgumentException("pipeline and push-constant values are required");
+        }
+
+        PushConstants pushConstants = pipeline.getPushConstants();
+        if (pushConstants == null) {
+            throw new IllegalArgumentException("pipeline has no push-constant range: " + pipeline.name);
+        }
+        if (!values.isDirect()) {
+            throw new IllegalArgumentException("explicit push constants must use a direct ByteBuffer");
+        }
+        if (values.position() != 0 || values.remaining() != pushConstants.getSize()) {
+            throw new IllegalArgumentException("push-constant payload size/position mismatch: remaining="
+                    + values.remaining() + " declared=" + pushConstants.getSize()
+                    + " position=" + values.position());
+        }
+        if (DeviceManager.deviceProperties == null) {
+            throw new IllegalStateException("Vulkan device properties are not available");
+        }
+        int maxPushConstants = DeviceManager.deviceProperties.limits().maxPushConstantsSize();
+        if (pushConstants.getSize() > maxPushConstants) {
+            throw new IllegalArgumentException("push-constant payload exceeds device limit: size="
+                    + pushConstants.getSize() + " max=" + maxPushConstants);
+        }
+        if (currentCmdBuffer == null) {
+            throw new IllegalStateException("no active Vulkan command buffer");
+        }
+
+        ByteBuffer payload = values.slice();
+        long ptr = MemoryUtil.memAddress0(payload);
+        long commandStart = net.vulkanmod.dev.PerformanceProbe.start(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_PUSH);
+        try {
+            if (net.vulkanmod.dev.Phase4Commands.ENABLED) {
+                net.vulkanmod.dev.Phase4Commands.nvkCmdPushConstants(currentCmdBuffer, pipeline.getLayout(),
+                        VK_SHADER_STAGE_VERTEX_BIT, 0, payload.remaining(), ptr);
+            } else {
+                nvkCmdPushConstants(currentCmdBuffer, pipeline.getLayout(), VK_SHADER_STAGE_VERTEX_BIT,
+                        0, payload.remaining(), ptr);
+            }
+        } finally {
+            net.vulkanmod.dev.PerformanceProbe.stop(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_PUSH, commandStart);
+        }
+    }
+
+    /** Internal monotonically increasing identity for exactly-once frame services. */
+    public long getFrameSerial() {
+        return frameSerial;
+    }
+
+    public SwapChain getSwapChain() {
+        return swapChain;
+    }
+
+    public CommandPool.CommandBuffer getTransferCb() {
+        return transferCbs.get(currentFrame);
+    }
+
+    private static void resetDynamicState(VkCommandBuffer commandBuffer) {
+        INSTANCE.depthBiasState.reset();
+        INSTANCE.depthBiasState.emitIfNeeded();
+
+        vkCmdSetLineWidth(commandBuffer, 1.0F);
+    }
+
+    public static void setDepthBias(float constant, float slope) {
+        INSTANCE.depthBiasState.set(constant, slope);
+        INSTANCE.depthBiasState.emitIfNeeded();
+    }
+
+    public static void clearAttachments(int attachments) {
+        clearAttachments(INSTANCE.currentCmdBuffer, attachments);
+    }
+
+    public static void clearAttachments(VkCommandBuffer commandBuffer, int attachments) {
+        Framebuffer framebuffer = Renderer.getInstance().boundFramebuffer;
+        if (framebuffer == null)
+            return;
+
+        clearAttachments(commandBuffer, attachments, framebuffer.getWidth(), framebuffer.getHeight());
+    }
+
+    public static void clearAttachments(int attachments, int width, int height) {
+        clearAttachments(INSTANCE.currentCmdBuffer, attachments, width , height);
+    }
+
+    public static void clearAttachments(int attachments, int x, int y, int width, int height) {
+        clearAttachments(INSTANCE.currentCmdBuffer, attachments, x, y, width , height);
+    }
+
+    public static void clearAttachments(VkCommandBuffer commandBuffer, int attachments, int width, int height) {
+        clearAttachments(commandBuffer, attachments, 0, 0, width, height);
+    }
+
+    public static void clearAttachments(VkCommandBuffer commandBuffer, int attachments, int x, int y, int width, int height) {
+        if (skipRendering)
+            return;
+
+        try (MemoryStack stack = stackPush()) {
+            Framebuffer framebuffer = Renderer.getInstance().boundFramebuffer;
+            //ClearValues have to be different for each attachment to clear,
+            //it seems it uses the same buffer: color and depth values override themselves
+            VkClearValue colorValue = VkClearValue.calloc(stack);
+            colorValue.color().float32(VRenderSystem.clearColor);
+
+            VkClearValue depthValue = VkClearValue.calloc(stack);
+            depthValue.depthStencil().set(VRenderSystem.getCompatState().clearDepth(),
+                    VRenderSystem.getCompatState().clearStencil());
+
+            boolean clearDepth = (attachments & GL_DEPTH_BUFFER_BIT) != 0;
+            boolean clearStencil = (attachments & GL_STENCIL_BUFFER_BIT) != 0;
+            if (clearStencil) {
+                GlStencilClear.Mode stencilMode = GlStencilClear.mode(
+                        VRenderSystem.getCompatState().frontStencil().writeMask(), 8);
+                if (stencilMode == GlStencilClear.Mode.MASKED_UNSUPPORTED) {
+                    GlStencilClear.recordMaskedUnsupported(
+                            VRenderSystem.getCompatState().frontStencil().writeMask(),
+                            VRenderSystem.getCompatState().clearStencil());
+                    VRenderSystem.getCompatState().errors().record(
+                            net.vulkanmod.compat.opengl.GlCompatErrors.GL_INVALID_OPERATION);
+                    attachments &= ~GL_STENCIL_BUFFER_BIT;
+                    clearStencil = false;
+                }
+                else if (stencilMode == GlStencilClear.Mode.NO_OP) {
+                    attachments &= ~GL_STENCIL_BUFFER_BIT;
+                    clearStencil = false;
+                }
+            }
+            if (attachments == 0) {
+                return;
+            }
+            if ((clearDepth && (framebuffer == null || framebuffer.getDepthAttachment() == null))
+                    || (clearStencil && (framebuffer == null || framebuffer.getStencilAttachment() == null))) {
+                VRenderSystem.getCompatState().errors().record(
+                        net.vulkanmod.compat.opengl.GlCompatErrors.GL_INVALID_OPERATION);
+                return;
+            }
+            boolean combinedDepthStencil = clearDepth && clearStencil
+                    && framebuffer != null
+                    && framebuffer.getDepthAttachment() != null
+                    && framebuffer.getDepthAttachment() == framebuffer.getStencilAttachment();
+            final int[] aspectMasks;
+            try {
+                aspectMasks = GlClearMask.vulkanAspectMasks(attachments, combinedDepthStencil);
+            }
+            catch (IllegalArgumentException ignored) {
+                VRenderSystem.getCompatState().errors().record(
+                        net.vulkanmod.compat.opengl.GlCompatErrors.GL_INVALID_VALUE);
+                return;
+            }
+            int attachmentsCount = aspectMasks.length;
+            final VkClearAttachment.Buffer pAttachments = VkClearAttachment.malloc(attachmentsCount, stack);
+            for (int i = 0; i < aspectMasks.length; i++) {
+                VkClearAttachment clear = pAttachments.get(i);
+                clear.aspectMask(aspectMasks[i]).colorAttachment(0)
+                        .clearValue(aspectMasks[i] == VK_IMAGE_ASPECT_COLOR_BIT ? colorValue : depthValue);
+            }
+
+            //Rect to clear
+            VkRect2D renderArea = VkRect2D.malloc(stack);
+            renderArea.offset().set(x, y);
+            renderArea.extent().set(width, height);
+
+            VkClearRect.Buffer pRect = VkClearRect.malloc(1, stack);
+            pRect.rect(renderArea);
+            pRect.baseArrayLayer(0);
+            pRect.layerCount(1);
+
+            vkCmdClearAttachments(commandBuffer, pAttachments, pRect);
+        }
+    }
+
+
+    public static void setInvertedViewport(int x, int y, int width, int height) {
+        setViewportState(x, y + height, width, -height);
+    }
+
+    public static void resetViewport() {
+        int width = INSTANCE.getSwapChain().getWidth();
+        int height = INSTANCE.getSwapChain().getHeight();
+
+        setViewportState(0, 0, width, height);
+    }
+
+    public static void setViewportState(int x, int y, int width, int height) {
+        GlStateManager._viewport(x, y, width, height);
+    }
+
+    public static void setViewport(int x, int y, int width, int height) {
+        try (MemoryStack stack = stackPush()) {
+            setViewport(x, y, width, height, stack);
+        }
+    }
+
+    public static void setViewport(int x, int y, int width, int height, MemoryStack stack) {
+        if (!INSTANCE.recordingCmds)
+            return;
+
+        VkViewport.Buffer viewport = VkViewport.malloc(1, stack);
+        viewport.x(x);
+        viewport.y(height + y);
+        viewport.width(width);
+        viewport.height(-height);
+        viewport.minDepth(0.0f);
+        viewport.maxDepth(1.0f);
+
+        { long commandStart = net.vulkanmod.dev.PerformanceProbe.start(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_VIEWPORT);
+
+        try { if (net.vulkanmod.dev.Phase4Commands.ENABLED) net.vulkanmod.dev.Phase4Commands.vkCmdSetViewport(INSTANCE.currentCmdBuffer, 0, viewport); else vkCmdSetViewport(INSTANCE.currentCmdBuffer, 0, viewport); }
+
+        finally { net.vulkanmod.dev.PerformanceProbe.stop(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_VIEWPORT, commandStart); } }
+    }
+
+    public static void setScissor(int x, int y, int width, int height) {
+        if (!INSTANCE.recordingCmds || INSTANCE.boundFramebuffer == null)
+            return;
+
+        try (MemoryStack stack = stackPush()) {
+            int framebufferHeight = INSTANCE.boundFramebuffer.getHeight();
+
+            x = Math.max(0, x);
+
+            VkRect2D.Buffer scissor = VkRect2D.malloc(1, stack);
+            scissor.offset().set(x, framebufferHeight - (y + height));
+            scissor.extent().set(width, height);
+
+            { long commandStart = net.vulkanmod.dev.PerformanceProbe.start(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_SCISSOR);
+
+            try { if (net.vulkanmod.dev.Phase4Commands.ENABLED) net.vulkanmod.dev.Phase4Commands.vkCmdSetScissor(INSTANCE.currentCmdBuffer, 0, scissor); else vkCmdSetScissor(INSTANCE.currentCmdBuffer, 0, scissor); }
+
+            finally { net.vulkanmod.dev.PerformanceProbe.stop(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_SCISSOR, commandStart); } }
+        }
+    }
+
+    public static void resetScissor() {
+        if (INSTANCE.boundFramebuffer == null)
+            return;
+
+        try (MemoryStack stack = stackPush()) {
+            VkRect2D.Buffer scissor = INSTANCE.boundFramebuffer.scissor(stack);
+            { long commandStart = net.vulkanmod.dev.PerformanceProbe.start(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_SCISSOR);
+            try { if (net.vulkanmod.dev.Phase4Commands.ENABLED) net.vulkanmod.dev.Phase4Commands.vkCmdSetScissor(INSTANCE.currentCmdBuffer, 0, scissor); else vkCmdSetScissor(INSTANCE.currentCmdBuffer, 0, scissor); }
+            finally { net.vulkanmod.dev.PerformanceProbe.stop(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_SCISSOR, commandStart); } }
+        }
+    }
+
+    public static void pushDebugSection(String s) {
+        if (Vulkan.ENABLE_VALIDATION_LAYERS) {
+            VkCommandBuffer commandBuffer = INSTANCE.currentCmdBuffer;
+
+            try (MemoryStack stack = stackPush()) {
+                VkDebugUtilsLabelEXT markerInfo = VkDebugUtilsLabelEXT.calloc(stack);
+                markerInfo.sType(VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT);
+                ByteBuffer string = stack.UTF8(s);
+                markerInfo.pLabelName(string);
+                vkCmdBeginDebugUtilsLabelEXT(commandBuffer, markerInfo);
+            }
+        }
+    }
+
+    public static void popDebugSection() {
+        if (Vulkan.ENABLE_VALIDATION_LAYERS) {
+            VkCommandBuffer commandBuffer = INSTANCE.currentCmdBuffer;
+
+            vkCmdEndDebugUtilsLabelEXT(commandBuffer);
+        }
+    }
+
+    public static void popPushDebugSection(String s) {
+        popDebugSection();
+        pushDebugSection(s);
+    }
+
+    public static int getFramesNum() {
+        return INSTANCE.framesNum;
+    }
+
+    public static VkCommandBuffer getCommandBuffer() {
+        return INSTANCE.currentCmdBuffer;
+    }
+
+    public static boolean isRecording() {
+        return INSTANCE.recordingCmds;
+    }
+
+    public static void scheduleSwapChainUpdate() {
+        if (suppressSwapChainUpdateRequests || (INSTANCE != null && INSTANCE.recreatingSwapChain)) {
+            return;
+        }
+
+        swapChainUpdate = true;
+    }
+}

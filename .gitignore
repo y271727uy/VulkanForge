@@ -1,0 +1,59 @@
+# Gradle and build outputs
+.gradle/
+/build/
+/out/
+/classes/
+*.class
+
+# Minecraft development runtime and generated diagnostics
+/run/
+/logs/
+/crash-reports/
+hs_err_pid*.log
+/screenshots/
+*.log
+
+# IDE and editor metadata
+.idea/
+.vscode/
+.settings/
+*.iml
+*.ipr
+*.iws
+*.launch
+.classpath
+.project
+
+# Local operating-system metadata
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Temporary and local material
+/.tmp_shaderprops/
+/tmp/
+/tmp-*/
+/tmp_*/
+/assets/minecraft/
+/bin/
+/forge-1.20.1/
+/refs/
+/release-candidates/
+/upstream-xCollateral/
+/.agents/
+/.codex/
+/.dream-loop/
+/tasks/
+/skills-lock.json
+
+# Local runtime control files and generated source snapshots
+/bliss-*.properties.json
+/ice-userlike-*.properties.json
+/recover-aborted.properties.json
+/vulkanmod.refmap.json
+/src*.zip
+
+# Archives and editor backups created at the repository root
+*.orig
+*.rej
+*~

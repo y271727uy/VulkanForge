@@ -1,0 +1,140 @@
+package net.vulkanmod.vulkan.shader.parser;
+
+import net.vulkanmod.vulkan.shader.descriptor.ImageDescriptor;
+import net.vulkanmod.vulkan.shader.descriptor.UBO;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.StringTokenizer;
+
+public class GlslConverter {
+    ShaderStage shaderStage;
+    private State state;
+
+    private UniformParser uniformParser;
+    private InputOutputParser inOutParser;
+
+    private String vshConverted;
+    private String fshConverted;
+
+    public void process(String vertShader, String fragShader) {
+        this.uniformParser = new UniformParser(this);
+        this.inOutParser = new InputOutputParser(this);
+
+        StringBuilder vshOut = new StringBuilder();
+        StringBuilder fshOut = new StringBuilder();
+
+        this.setShaderStage(ShaderStage.Vertex);
+        var iterator = Arrays.stream(vertShader.split("\n")).iterator();
+        while (iterator.hasNext()) {
+            String parsedLine = this.parseLine(iterator.next());
+            if (parsedLine != null) {
+                vshOut.append(parsedLine).append("\n");
+            }
+        }
+
+        vshOut.insert(0, this.inOutParser.createInOutCode());
+
+        this.setShaderStage(ShaderStage.Fragment);
+        iterator = Arrays.stream(fragShader.split("\n")).iterator();
+        while (iterator.hasNext()) {
+            String parsedLine = this.parseLine(iterator.next());
+            if (parsedLine != null) {
+                fshOut.append(parsedLine).append("\n");
+            }
+        }
+
+        fshOut.insert(0, this.inOutParser.createInOutCode());
+
+        String uniformBlock = this.uniformParser.createUniformsCode();
+        vshOut.insert(0, uniformBlock);
+        fshOut.insert(0, uniformBlock);
+
+        vshOut.insert(0, this.uniformParser.createSamplersCode(ShaderStage.Vertex));
+        fshOut.insert(0, this.uniformParser.createSamplersCode(ShaderStage.Fragment));
+
+        vshOut.insert(0, "#version 450\n\n");
+        fshOut.insert(0, "#version 450\n\n");
+
+        this.vshConverted = vshOut.toString();
+        this.fshConverted = fshOut.toString();
+    }
+
+    private String parseLine(String line) {
+        StringTokenizer tokenizer = new StringTokenizer(line);
+        if (!tokenizer.hasMoreTokens()) {
+            return "\n";
+        }
+
+        String token = tokenizer.nextToken();
+
+        switch (token) {
+            case "uniform" -> this.state = State.MATCHING_UNIFORM;
+            case "in", "out" -> this.state = State.MATCHING_IN_OUT;
+            case "#version" -> {
+                return null;
+            }
+            case "#moj_import" -> {
+                if (tokenizer.countTokens() != 1) {
+                    throw new IllegalArgumentException("Token count != 1");
+                }
+                String include = tokenizer.nextToken();
+                include = include.replace("<", "").replace(">", "").replace("\"", "");
+                return String.format("#include \"%s\"", include);
+            }
+            default -> {
+                return CodeParser.parseCodeLine(line);
+            }
+        }
+
+        if (tokenizer.countTokens() < 2) {
+            throw new IllegalArgumentException("Less than 3 tokens present");
+        }
+
+        feedToken(token);
+        while (tokenizer.hasMoreTokens()) {
+            feedToken(tokenizer.nextToken());
+        }
+
+        return null;
+    }
+
+    private void feedToken(String token) {
+        switch (this.state) {
+            case MATCHING_UNIFORM -> this.uniformParser.parseToken(token);
+            case MATCHING_IN_OUT -> this.inOutParser.parseToken(token);
+        }
+    }
+
+    private void setShaderStage(ShaderStage shaderStage) {
+        this.shaderStage = shaderStage;
+        this.uniformParser.setCurrentUniforms(shaderStage);
+        this.inOutParser.setShaderStage(shaderStage);
+    }
+
+    public UBO getUBO() {
+        return this.uniformParser.getUbo();
+    }
+
+    public List<ImageDescriptor> getSamplerList() {
+        return this.uniformParser.getSamplers();
+    }
+
+    public String getVshConverted() {
+        return this.vshConverted;
+    }
+
+    public String getFshConverted() {
+        return this.fshConverted;
+    }
+
+    enum ShaderStage {
+        Vertex,
+        Fragment
+    }
+
+    enum State {
+        MATCHING_UNIFORM,
+        MATCHING_IN_OUT
+    }
+}

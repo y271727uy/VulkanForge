@@ -1,0 +1,952 @@
+package net.vulkanmod.vulkan.texture;
+
+import net.vulkanmod.dev.PerformanceProbe;
+import net.vulkanmod.render.texture.ImageUploadHelper;
+import net.vulkanmod.vulkan.Renderer;
+import net.vulkanmod.vulkan.Vulkan;
+import net.vulkanmod.vulkan.memory.MemoryManager;
+import net.vulkanmod.vulkan.memory.buffer.StagingBuffer;
+import org.lwjgl.PointerBuffer;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.system.MemoryUtil;
+import org.lwjgl.vulkan.*;
+
+import java.nio.ByteBuffer;
+import java.nio.LongBuffer;
+import java.util.Arrays;
+
+import static org.lwjgl.system.MemoryStack.stackPush;
+import static org.lwjgl.vulkan.KHRSwapchain.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+import static org.lwjgl.vulkan.VK10.*;
+
+public class VulkanImage {
+    public static int DefaultFormat = VK_FORMAT_R8G8B8A8_UNORM;
+
+    private static final VkDevice DEVICE = Vulkan.getVkDevice();
+
+    public final String name;
+    public final int format;
+    public final int aspect;
+    public final int arrayLayers;
+    public final int mipLevels;
+    public final int width;
+    public final int height;
+    public final int depth;
+    public final int formatSize;
+    public final int usage;
+    public final int viewType;
+    public final long size;
+
+    private long id;
+    private long allocation;
+    private long mainImageView;
+    private long depthSampleImageView;
+
+    private final long[] levelImageViews;
+
+    private long sampler;
+    private long depthCompareSampler;
+    private boolean samplerClamp;
+    private boolean samplerLinearFiltering;
+    private boolean depthCompareLinearFiltering;
+
+    private final int[] mipLayouts;
+    private int uploadCount;
+    private int lastUploadCommandBufferIdentity;
+    private long lastUploadSubmissionSerial = -1L;
+    private int lastTransitionCommandBufferIdentity;
+    private int lastTransitionFromLayout;
+    private int lastTransitionToLayout;
+    private String lifecycleSourceKind = "unknown";
+    private String lifecycleSource = "<unknown>";
+
+    // Used for already allocated images e.g. swap chain images
+    public VulkanImage(String name, long id, int format, int mipLevels, int width, int height, int formatSize, int usage, long imageView) {
+        this.id = id;
+        this.mainImageView = imageView;
+
+        this.name = name;
+        this.arrayLayers = 1;
+        this.mipLevels = mipLevels;
+        this.width = width;
+        this.height = height;
+        this.depth = 1;
+        this.formatSize = formatSize;
+        this.format = format;
+        this.usage = usage;
+        this.aspect = getAspect(this.format);
+        this.viewType = VK_IMAGE_VIEW_TYPE_2D;
+
+        this.size = (long) width * height * formatSize;
+        this.levelImageViews = new long[mipLevels];
+        this.mipLayouts = new int[mipLevels]; // VK_IMAGE_LAYOUT_UNDEFINED
+
+        this.sampler = SamplerManager.getDefaultSampler();
+        this.depthCompareSampler = SamplerManager.getDepthCompareSampler(false, false, mipLevels - 1);
+    }
+
+    private VulkanImage(Builder builder) {
+        this.name = builder.name;
+        this.mipLevels = builder.mipLevels;
+        this.width = builder.width;
+        this.height = builder.height;
+        this.depth = builder.depth;
+        this.arrayLayers = builder.arrayLayers;
+        this.formatSize = builder.formatSize;
+        this.format = builder.format;
+        this.usage = builder.usage;
+        this.aspect = getAspect(this.format);
+        this.viewType = builder.viewType;
+
+        this.size = (long) width * height * depth * Math.max(1, this.arrayLayers) * formatSize;
+        this.levelImageViews = new long[builder.mipLevels];
+        this.mipLayouts = new int[builder.mipLevels];
+    }
+
+    public static VulkanImage createTextureImage(Builder builder) {
+        VulkanImage image = new VulkanImage(builder);
+
+        image.createImage();
+        image.mainImageView = createImageView(image.id, image.viewType, image.format, image.aspect, image.arrayLayers, 0, image.mipLevels);
+
+        image.samplerClamp = builder.clamp;
+        // Vulkan does not support linear filtering for integer sampled images.
+        // Keep the pack's requested filtering for normalized/float formats, but
+        // normalize the sampler contract at the physical image boundary.
+        boolean linearFiltering = usesLinearFiltering(builder.format, builder.linearFiltering);
+        image.samplerLinearFiltering = linearFiltering;
+        image.depthCompareLinearFiltering = builder.depthCompareLinearFiltering;
+        image.sampler = SamplerManager.getSampler(builder.clamp, linearFiltering, builder.mipLevels - 1);
+
+        return image;
+    }
+
+    public static VulkanImage createDepthImage(int format, int width, int height, int usage, boolean blur, boolean clamp) {
+        VulkanImage image = VulkanImage.builder(width, height)
+                                       .setFormat(format)
+                                       .setUsage(usage)
+                                       .setLinearFiltering(blur)
+                                       .setClamp(clamp)
+                                       .createVulkanImage();
+
+        return image;
+    }
+
+    public static VulkanImage createWhiteTexture() {
+        return createWhiteTexture(1, 1);
+    }
+
+    public static VulkanImage createWhiteTexture(int width, int height) {
+        try (MemoryStack stack = stackPush()) {
+            int i = 0xFFFFFFFF;
+            ByteBuffer buffer = stack.malloc(width * height * 4);
+            for (int pixel = 0; pixel < width * height; pixel++) {
+                buffer.putInt(pixel * 4, i);
+            }
+
+            VulkanImage image = VulkanImage.builder(width, height)
+                                           .setFormat(DefaultFormat)
+                                           .setUsage(VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)
+                                           .setLinearFiltering(false)
+                                           .setClamp(false)
+                                           .createVulkanImage();
+            image.uploadSubTextureAsync(0, 0, image.width, image.height, 0, 0, 0, 0, 0, buffer);
+            return image;
+        }
+    }
+
+    private void createImage() {
+        try (MemoryStack stack = stackPush()) {
+            LongBuffer pTextureImage = stack.mallocLong(1);
+            PointerBuffer pAllocation = stack.pointers(0L);
+
+            int flags = viewType == VK_IMAGE_VIEW_TYPE_CUBE ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0;
+            int imageType = switch (viewType) {
+                case VK_IMAGE_VIEW_TYPE_1D, VK_IMAGE_VIEW_TYPE_1D_ARRAY -> VK_IMAGE_TYPE_1D;
+                case VK_IMAGE_VIEW_TYPE_3D -> VK_IMAGE_TYPE_3D;
+                default -> VK_IMAGE_TYPE_2D;
+            };
+
+            MemoryManager.getInstance()
+                         .createImage(width, height, depth, imageType, arrayLayers, mipLevels,
+                                      format, VK_IMAGE_TILING_OPTIMAL,
+                                      usage, flags,
+                                      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+                                      pTextureImage,
+                                      pAllocation);
+
+            id = pTextureImage.get(0);
+            allocation = pAllocation.get(0);
+
+            MemoryManager.addImage(this);
+
+            if (this.name != null) {
+                Vulkan.setDebugLabel(stack, VK_OBJECT_TYPE_IMAGE, pTextureImage.get(), this.name);
+            }
+        }
+    }
+
+    public static int getAspect(int format) {
+        return switch (format) {
+            case VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_D32_SFLOAT_S8_UINT ->
+                    VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+
+            case VK_FORMAT_S8_UINT -> VK_IMAGE_ASPECT_STENCIL_BIT;
+
+            case VK_FORMAT_X8_D24_UNORM_PACK32, VK_FORMAT_D32_SFLOAT,
+                 VK_FORMAT_D16_UNORM -> VK_IMAGE_ASPECT_DEPTH_BIT;
+
+            default -> VK_IMAGE_ASPECT_COLOR_BIT;
+        };
+    }
+
+    public static boolean isDepthFormat(int format) {
+        return switch (format) {
+            case VK_FORMAT_X8_D24_UNORM_PACK32, VK_FORMAT_D24_UNORM_S8_UINT,
+                 VK_FORMAT_D32_SFLOAT, VK_FORMAT_D32_SFLOAT_S8_UINT,
+                 VK_FORMAT_D16_UNORM -> true;
+            default -> false;
+        };
+    }
+
+    public static boolean isStencilFormat(int format) {
+        return switch (format) {
+            case VK_FORMAT_S8_UINT, VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_D32_SFLOAT_S8_UINT -> true;
+            default -> false;
+        };
+    }
+
+    public static boolean isDepthStencilFormat(int format) {
+        return switch (format) {
+            case VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_D32_SFLOAT_S8_UINT -> true;
+            default -> false;
+        };
+    }
+
+    public static boolean isDepthOrStencilFormat(int format) {
+        return isDepthFormat(format) || isStencilFormat(format);
+    }
+
+    /** Whether a color format has integer texels and therefore cannot use linear filtering or blending. */
+    public static boolean isIntegerFormat(int format) {
+        return switch (format) {
+            case VK_FORMAT_R8_UINT, VK_FORMAT_R8_SINT,
+                    VK_FORMAT_R8G8_UINT, VK_FORMAT_R8G8_SINT,
+                    VK_FORMAT_R8G8B8_UINT, VK_FORMAT_R8G8B8_SINT,
+                    VK_FORMAT_B8G8R8_UINT, VK_FORMAT_B8G8R8_SINT,
+                    VK_FORMAT_R8G8B8A8_UINT, VK_FORMAT_R8G8B8A8_SINT,
+                    VK_FORMAT_B8G8R8A8_UINT, VK_FORMAT_B8G8R8A8_SINT,
+                    VK_FORMAT_A8B8G8R8_UINT_PACK32, VK_FORMAT_A8B8G8R8_SINT_PACK32,
+                    VK_FORMAT_A2R10G10B10_UINT_PACK32, VK_FORMAT_A2R10G10B10_SINT_PACK32,
+                    VK_FORMAT_A2B10G10R10_UINT_PACK32, VK_FORMAT_A2B10G10R10_SINT_PACK32,
+                    VK_FORMAT_R16_UINT, VK_FORMAT_R16_SINT,
+                    VK_FORMAT_R16G16_UINT, VK_FORMAT_R16G16_SINT,
+                    VK_FORMAT_R16G16B16_UINT, VK_FORMAT_R16G16B16_SINT,
+                    VK_FORMAT_R16G16B16A16_UINT, VK_FORMAT_R16G16B16A16_SINT,
+                    VK_FORMAT_R32_UINT, VK_FORMAT_R32_SINT,
+                    VK_FORMAT_R32G32_UINT, VK_FORMAT_R32G32_SINT,
+                    VK_FORMAT_R32G32B32_UINT, VK_FORMAT_R32G32B32_SINT,
+                    VK_FORMAT_R32G32B32A32_UINT, VK_FORMAT_R32G32B32A32_SINT,
+                    VK_FORMAT_R64_UINT, VK_FORMAT_R64_SINT,
+                    VK_FORMAT_R64G64_UINT, VK_FORMAT_R64G64_SINT,
+                    VK_FORMAT_R64G64B64_UINT, VK_FORMAT_R64G64B64_SINT,
+                    VK_FORMAT_R64G64B64A64_UINT, VK_FORMAT_R64G64B64A64_SINT -> true;
+            default -> false;
+        };
+    }
+
+    /** Applies Vulkan's sampled-integer filtering restriction to pack intent. */
+    public static boolean usesLinearFiltering(int format, boolean requested) {
+        return requested && !isIntegerFormat(format);
+    }
+
+    public static long createImageView(long image, int format, int aspectFlags, int arrayLayers, int mipLevels) {
+        return createImageView(image, VK_IMAGE_VIEW_TYPE_2D, format, aspectFlags, arrayLayers, 0, mipLevels);
+    }
+
+    public static long createImageView(long image, int viewType, int format, int aspectFlags, int arrayLayers, int baseMipLevel, int mipLevels) {
+        try (MemoryStack stack = stackPush()) {
+            VkImageViewCreateInfo viewInfo = VkImageViewCreateInfo.calloc(stack);
+            viewInfo.sType(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO);
+            viewInfo.image(image);
+            viewInfo.viewType(viewType);
+            viewInfo.format(format);
+            viewInfo.subresourceRange().aspectMask(aspectFlags);
+            viewInfo.subresourceRange().baseMipLevel(baseMipLevel);
+            viewInfo.subresourceRange().levelCount(mipLevels);
+            viewInfo.subresourceRange().baseArrayLayer(0);
+            viewInfo.subresourceRange().layerCount(arrayLayers);
+
+            LongBuffer pImageView = stack.mallocLong(1);
+
+            PerformanceProbe.count(PerformanceProbe.Count.IMAGE_VIEW_CREATE);
+            if (vkCreateImageView(DEVICE, viewInfo, null, pImageView) != VK_SUCCESS) {
+                throw new RuntimeException("Failed to create texture image view");
+            }
+
+            return pImageView.get(0);
+        }
+    }
+
+    public void uploadSubTextureAsync(int mipLevel,
+                                      int width, int height,
+                                      int xOffset, int yOffset,
+                                      int unpackSkipRows, int unpackSkipPixels, int unpackRowLength,
+                                      ByteBuffer buffer)
+    {
+        UploadSourceRange.requireAvailable(buffer, width, height,
+                unpackSkipRows, unpackSkipPixels, unpackRowLength, this.formatSize);
+        if (!buffer.isDirect()) {
+            ByteBuffer nativeBuffer = copyToNativeBuffer(buffer);
+            try {
+                this.uploadSubTextureAsync(mipLevel, width, height,
+                        xOffset, yOffset, unpackSkipRows, unpackSkipPixels, unpackRowLength, nativeBuffer);
+            } finally {
+                MemoryUtil.memFree(nativeBuffer);
+            }
+            return;
+        }
+
+        this.uploadSubTextureAsync(mipLevel, 0, width, height,
+                                   xOffset, yOffset,
+                                   unpackSkipRows, unpackSkipPixels, unpackRowLength,
+                                   MemoryUtil.memAddress(buffer));
+    }
+
+    public void uploadSubTextureAsync(int mipLevel, int arrayLayer,
+                                      int width, int height,
+                                      int xOffset, int yOffset,
+                                      int unpackSkipRows, int unpackSkipPixels, int unpackRowLength,
+                                      ByteBuffer buffer)
+    {
+        UploadSourceRange.requireAvailable(buffer, width, height,
+                unpackSkipRows, unpackSkipPixels, unpackRowLength, this.formatSize);
+        if (!buffer.isDirect()) {
+            ByteBuffer nativeBuffer = copyToNativeBuffer(buffer);
+            try {
+                this.uploadSubTextureAsync(mipLevel, arrayLayer, width, height,
+                        xOffset, yOffset, unpackSkipRows, unpackSkipPixels, unpackRowLength, nativeBuffer);
+            } finally {
+                MemoryUtil.memFree(nativeBuffer);
+            }
+            return;
+        }
+
+        this.uploadSubTextureAsync(mipLevel, arrayLayer, width, height,
+                                   xOffset, yOffset,
+                                   unpackSkipRows, unpackSkipPixels, unpackRowLength,
+                                   MemoryUtil.memAddress(buffer));
+    }
+
+    public void uploadSubTextureAsync(int mipLevel, int arrayLayer,
+                                      int width, int height,
+                                      int xOffset, int yOffset,
+                                      int unpackSkipRows, int unpackSkipPixels, int unpackRowLength,
+                                      long srcPtr)
+    {
+        int rowLength = unpackRowLength != 0 ? unpackRowLength : width;
+        long uploadSize = ((long) rowLength * Math.max(height - 1, 0) + width) * this.formatSize;
+
+        StagingBuffer stagingBuffer = Vulkan.getStagingBuffer();
+
+        // Use a temporary staging buffer if the upload size is greater than
+        // the default staging buffer
+        if (uploadSize > stagingBuffer.getBufferSize()) {
+            stagingBuffer = new StagingBuffer(uploadSize);
+            stagingBuffer.scheduleFree();
+        }
+
+        srcPtr += ((long) rowLength * unpackSkipRows + unpackSkipPixels) * this.formatSize;
+
+        stagingBuffer.align(this.formatSize);
+        stagingBuffer.copyBuffer((int) uploadSize, srcPtr);
+
+        long bufferId = stagingBuffer.getId();
+
+        VkCommandBuffer commandBuffer = ImageUploadHelper.INSTANCE.getOrStartCommandBuffer().getHandle();
+        try (MemoryStack stack = stackPush()) {
+            transferDstLayout(stack, commandBuffer);
+
+            final int srcOffset = (int) (stagingBuffer.getOffset());
+
+            ImageUtil.copyBufferToImageCmd(stack, commandBuffer, bufferId, this.id,
+                                           arrayLayer, mipLevel, width, height, xOffset, yOffset,
+                                           srcOffset, unpackRowLength, height);
+            ImageUploadHelper.INSTANCE.recordUpload(this);
+        }
+    }
+
+    /** Uploads a tightly packed base level, including every depth slice of a 3D texture. */
+    public void uploadTextureAsync(ByteBuffer buffer) {
+        if (this.arrayLayers != 1 || this.size > buffer.remaining()) {
+            throw new IllegalArgumentException("Whole texture upload requires one layer and sufficient data");
+        }
+
+        if (!buffer.isDirect()) {
+            ByteBuffer nativeBuffer = copyToNativeBuffer(buffer);
+            try {
+                this.uploadTextureAsync(nativeBuffer);
+            } finally {
+                MemoryUtil.memFree(nativeBuffer);
+            }
+            return;
+        }
+
+        int uploadSize = Math.toIntExact(this.size);
+        StagingBuffer stagingBuffer = Vulkan.getStagingBuffer();
+        if (uploadSize > stagingBuffer.getBufferSize()) {
+            stagingBuffer = new StagingBuffer(uploadSize);
+            stagingBuffer.scheduleFree();
+        }
+        stagingBuffer.align(Math.max(4, this.formatSize));
+        stagingBuffer.copyBuffer(uploadSize, MemoryUtil.memAddress(buffer));
+        VkCommandBuffer commandBuffer = ImageUploadHelper.INSTANCE.getOrStartCommandBuffer().getHandle();
+        try (MemoryStack stack = stackPush()) {
+            transferDstLayout(stack, commandBuffer);
+            VkBufferImageCopy.Buffer region = VkBufferImageCopy.calloc(1, stack);
+            region.bufferOffset(stagingBuffer.getOffset());
+            region.imageSubresource().aspectMask(this.aspect).mipLevel(0).baseArrayLayer(0).layerCount(1);
+            region.imageExtent().set(this.width, this.height, this.depth);
+            vkCmdCopyBufferToImage(commandBuffer, stagingBuffer.getId(), this.id,
+                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region);
+            ImageUploadHelper.INSTANCE.recordUpload(this);
+        }
+    }
+
+    /** Copies a Java-heap buffer to native memory before an API uses MemoryUtil.memAddress. */
+    private static ByteBuffer copyToNativeBuffer(ByteBuffer source) {
+        ByteBuffer nativeBuffer = MemoryUtil.memAlloc(source.remaining());
+        try {
+            nativeBuffer.put(source.duplicate()).flip();
+            return nativeBuffer;
+        } catch (RuntimeException | Error exception) {
+            MemoryUtil.memFree(nativeBuffer);
+            throw exception;
+        }
+    }
+
+    private void transferDstLayout(MemoryStack stack, VkCommandBuffer commandBuffer) {
+        transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    }
+
+    /** Clears every color subresource to zero outside a render pass, then makes it shader-accessible. */
+    public void clearToZero(MemoryStack stack, VkCommandBuffer commandBuffer) {
+        if (this.aspect != VK_IMAGE_ASPECT_COLOR_BIT || (this.usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0) {
+            throw new IllegalStateException("Color clear requires a transfer-destination color image");
+        }
+        transferDstLayout(stack, commandBuffer);
+
+        // Zero has the same representation for float, signed integer and unsigned integer clears.
+        VkClearColorValue color = VkClearColorValue.calloc(stack);
+        VkImageSubresourceRange.Buffer range = VkImageSubresourceRange.calloc(1, stack);
+        range.aspectMask(VK_IMAGE_ASPECT_COLOR_BIT);
+        range.baseMipLevel(0);
+        range.levelCount(this.mipLevels);
+        range.baseArrayLayer(0);
+        range.layerCount(this.arrayLayers);
+        vkCmdClearColorImage(commandBuffer, this.id, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, color, range);
+
+        transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_GENERAL);
+    }
+
+    public void readOnlyLayout() {
+        readOnlyLayout(readOnlyLayoutForFormat());
+    }
+
+    public void readOnlyLayout(int layout) {
+        if (hasLayout(layout))
+            return;
+
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            // During a render pass, finish legacy texture uploads on the upload command buffer.
+            VkCommandBuffer commandBuffer = Renderer.isRecording()
+                    && Renderer.getInstance().getBoundRenderPass() == null
+                    ? Renderer.getCommandBuffer()
+                    : ImageUploadHelper.INSTANCE.getOrStartCommandBuffer().getHandle();
+            readOnlyLayout(stack, commandBuffer, layout);
+        }
+    }
+
+    public void readOnlyLayout(MemoryStack stack, VkCommandBuffer commandBuffer) {
+        readOnlyLayout(stack, commandBuffer, readOnlyLayoutForFormat());
+    }
+
+    public void readOnlyLayout(MemoryStack stack, VkCommandBuffer commandBuffer, int layout) {
+        transitionImageLayout(stack, commandBuffer, layout);
+    }
+
+    private int readOnlyLayoutForFormat() {
+        return isDepthOrStencilFormat(this.format)
+                ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    }
+
+    public void setSampler(long sampler) {
+        this.sampler = sampler;
+    }
+
+    public void transitionImageLayout(MemoryStack stack, VkCommandBuffer commandBuffer, int newLayout) {
+        transitionImageLayout(stack, commandBuffer, this, newLayout);
+    }
+
+    public static void transitionImageLayout(MemoryStack stack, VkCommandBuffer commandBuffer, VulkanImage image, int newLayout) {
+        for (int level = 0; level < image.mipLevels; level++) {
+            image.transitionImageLayout(stack, commandBuffer, level, newLayout);
+        }
+    }
+
+    /** Transitions only the selected mip, across all array layers. */
+    public void transitionImageLayout(MemoryStack stack, VkCommandBuffer commandBuffer, int level, int newLayout) {
+        VulkanImage image = this;
+        int oldLayout = image.getCurrentLayout(level);
+        long perfStart = PerformanceProbe.start(PerformanceProbe.Cpu.TRANSITIONS);
+        try {
+
+        PerformanceProbe.count(PerformanceProbe.Count.TRANSITION_REQUESTS);
+        PerformanceProbe.transition(image,newLayout);
+        if (oldLayout == newLayout) {
+            return;
+        }
+
+        int sourceStage, srcAccessMask, destinationStage, dstAccessMask = 0;
+
+        switch (oldLayout) {
+            case VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR -> {
+                srcAccessMask = 0;
+                sourceStage = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+            }
+            case VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL -> {
+                srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                sourceStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+            }
+            case VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL -> {
+                srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+                sourceStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+            }
+            case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL -> {
+                srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+                sourceStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+            }
+            case VK_IMAGE_LAYOUT_GENERAL -> {
+                srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+                sourceStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+            }
+            case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL -> {
+                srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+                sourceStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+            }
+            case VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL -> {
+                srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+                sourceStage = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+            }
+            case VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL -> {
+                srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+                sourceStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+            }
+            default -> throw new RuntimeException("Unexpected value:" + oldLayout);
+        }
+
+        switch (newLayout) {
+            case VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL -> {
+                dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                destinationStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+            }
+            case VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL -> {
+                dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+                destinationStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+            }
+            case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL -> {
+                dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+                destinationStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+            }
+            case VK_IMAGE_LAYOUT_GENERAL -> {
+                dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+                destinationStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+            }
+            case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL -> {
+                dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT;
+                destinationStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+            }
+            case VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL -> {
+                dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+                destinationStage = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+            }
+            case VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL -> {
+                dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+                destinationStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+            }
+            case VK_IMAGE_LAYOUT_PRESENT_SRC_KHR -> {
+                destinationStage = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+            }
+            default -> throw new RuntimeException("Unexpected value:" + newLayout);
+        }
+
+        transitionMipLayout(stack, commandBuffer, image, level, oldLayout, newLayout,
+                         sourceStage, srcAccessMask, destinationStage, dstAccessMask);
+    
+        } finally {
+            PerformanceProbe.stop(PerformanceProbe.Cpu.TRANSITIONS, perfStart);
+        }
+    }
+
+    public static void transitionLayout(MemoryStack stack, VkCommandBuffer commandBuffer, VulkanImage image, int oldLayout, int newLayout,
+                                        int sourceStage, int srcAccessMask, int destinationStage, int dstAccessMask) {
+        transitionLayout(stack, commandBuffer, image, 0, oldLayout, newLayout,
+                         sourceStage, srcAccessMask, destinationStage, dstAccessMask);
+    }
+
+    public static void transitionLayout(MemoryStack stack, VkCommandBuffer commandBuffer, VulkanImage image, int baseLevel, int oldLayout, int newLayout,
+                                        int sourceStage, int srcAccessMask, int destinationStage, int dstAccessMask) {
+
+        // Explicit masks remain useful for callers synchronizing GENERAL accesses.
+        // A different tracked old layout requires that mip's own source dependency.
+        for (int level = baseLevel; level < image.mipLevels; level++) {
+            if (image.getCurrentLayout(level) == oldLayout) {
+                transitionMipLayout(stack, commandBuffer, image, level, oldLayout, newLayout,
+                        sourceStage, srcAccessMask, destinationStage, dstAccessMask);
+            } else {
+                image.transitionImageLayout(stack, commandBuffer, level, newLayout);
+            }
+        }
+    }
+
+    private static void transitionMipLayout(MemoryStack stack, VkCommandBuffer commandBuffer, VulkanImage image,
+                                            int level, int oldLayout, int newLayout,
+                                            int sourceStage, int srcAccessMask, int destinationStage, int dstAccessMask) {
+
+        VkImageMemoryBarrier.Buffer barrier = VkImageMemoryBarrier.calloc(1, stack);
+        barrier.sType(VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER);
+        barrier.oldLayout(oldLayout);
+        barrier.newLayout(newLayout);
+        barrier.srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+        barrier.dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+        barrier.image(image.getId());
+
+        barrier.subresourceRange().baseMipLevel(level);
+        barrier.subresourceRange().levelCount(1);
+        barrier.subresourceRange().baseArrayLayer(0);
+        barrier.subresourceRange().layerCount(VK_REMAINING_ARRAY_LAYERS);
+
+        barrier.subresourceRange().aspectMask(image.aspect);
+
+        barrier.srcAccessMask(srcAccessMask);
+        barrier.dstAccessMask(dstAccessMask);
+
+        net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.BARRIERS);
+        { long commandStart = net.vulkanmod.dev.PerformanceProbe.start(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_BARRIER);
+        try { vkCmdPipelineBarrier(commandBuffer,
+                             sourceStage, destinationStage,
+                             0,
+                             null,
+                             null,
+                             barrier); }
+        finally { net.vulkanmod.dev.PerformanceProbe.stop(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_BARRIER, commandStart); } }
+
+        image.setCurrentLayout(level, newLayout);
+        image.lastTransitionCommandBufferIdentity = System.identityHashCode(commandBuffer);
+        image.lastTransitionFromLayout = oldLayout;
+        image.lastTransitionToLayout = newLayout;
+    }
+
+    public void free() {
+        MemoryManager.getInstance().addToFreeable(this);
+    }
+
+    public void doFree() {
+        if (this.id == 0L)
+            return;
+
+        vkDestroyImageView(Vulkan.getVkDevice(), this.mainImageView, null);
+        this.mainImageView = 0L;
+
+        if (this.levelImageViews != null)
+            for (int i = 0; i < this.levelImageViews.length; i++) {
+                long imageView = this.levelImageViews[i];
+                if (imageView != 0L) {
+                    vkDestroyImageView(Vulkan.getVkDevice(), imageView, null);
+                    this.levelImageViews[i] = 0L;
+                }
+            }
+
+        if (this.depthSampleImageView != 0L) {
+            vkDestroyImageView(Vulkan.getVkDevice(), this.depthSampleImageView, null);
+            this.depthSampleImageView = 0L;
+        }
+
+        MemoryManager.freeImage(this.id, this.allocation);
+
+        this.id = 0L;
+        this.allocation = 0L;
+    }
+
+    /** Legacy callers inspect the base mip; this does not imply uniform mip layouts. */
+    public int getCurrentLayout() {
+        return getCurrentLayout(0);
+    }
+
+    public int getCurrentLayout(int level) {
+        return this.mipLayouts[level];
+    }
+
+    public boolean isSampledOnly() {
+        return (this.usage & VK_IMAGE_USAGE_SAMPLED_BIT) != 0
+                && (this.usage & VK_IMAGE_USAGE_STORAGE_BIT) == 0;
+    }
+
+    public void markUploadRecorded(int commandBufferIdentity) {
+        this.uploadCount++;
+        this.lastUploadCommandBufferIdentity = commandBufferIdentity;
+        this.lastUploadSubmissionSerial = -1L;
+    }
+
+    public void markUploadSubmitted(long submissionSerial, int commandBufferIdentity) {
+        this.lastUploadSubmissionSerial = submissionSerial;
+        this.lastUploadCommandBufferIdentity = commandBufferIdentity;
+    }
+
+    public int getUploadCount() {
+        return this.uploadCount;
+    }
+
+    public int getLastUploadCommandBufferIdentity() {
+        return this.lastUploadCommandBufferIdentity;
+    }
+
+    public long getLastUploadSubmissionSerial() {
+        return this.lastUploadSubmissionSerial;
+    }
+
+    public int getLastTransitionCommandBufferIdentity() {
+        return this.lastTransitionCommandBufferIdentity;
+    }
+
+    public int getLastTransitionFromLayout() {
+        return this.lastTransitionFromLayout;
+    }
+
+    public int getLastTransitionToLayout() {
+        return this.lastTransitionToLayout;
+    }
+
+    public void setLifecycleSource(String sourceKind, String source) {
+        this.lifecycleSourceKind = sourceKind == null ? "unknown" : sourceKind;
+        this.lifecycleSource = source == null ? "<unknown>" : source;
+    }
+
+    public String getLifecycleSourceKind() {
+        return this.lifecycleSourceKind;
+    }
+
+    public String getLifecycleSource() {
+        return this.lifecycleSource;
+    }
+
+    /** Records an externally performed whole-image transition. */
+    public void setCurrentLayout(int currentLayout) {
+        Arrays.fill(this.mipLayouts, currentLayout);
+    }
+
+    public void setCurrentLayout(int level, int currentLayout) {
+        this.mipLayouts[level] = currentLayout;
+    }
+
+    private boolean hasLayout(int layout) {
+        for (int mipLayout : this.mipLayouts) {
+            if (mipLayout != layout) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public long getId() {
+        return id;
+    }
+
+    public long getAllocation() {
+        return allocation;
+    }
+
+    public long getImageView() {
+        return mainImageView;
+    }
+
+    public long getLevelImageView(int i) {
+        if (this.levelImageViews[i] == 0L) {
+            this.levelImageViews[i] = createImageView(this.id, this.viewType, this.format, this.aspect, this.arrayLayers, i, 1);
+        }
+        return levelImageViews[i];
+    }
+
+    public long getDepthSampleImageView() {
+        if (!isDepthFormat(this.format)) {
+            return getImageView();
+        }
+        if (this.depthSampleImageView == 0L) {
+            this.depthSampleImageView = createImageView(this.id, this.viewType, this.format,
+                    VK_IMAGE_ASPECT_DEPTH_BIT, this.arrayLayers, 0, this.mipLevels);
+        }
+        return this.depthSampleImageView;
+    }
+
+    public long[] getLevelImageViews() {
+        return levelImageViews;
+    }
+
+    public long getSampler() {
+        return sampler;
+    }
+
+    /** DEV post-pass diagnostics only. */
+    public boolean isSamplerClamp() {
+        return samplerClamp;
+    }
+
+    /** DEV post-pass diagnostics only. */
+    public boolean isSamplerLinearFiltering() {
+        return samplerLinearFiltering;
+    }
+
+    public long getDepthCompareSampler() {
+        if (this.depthCompareSampler == 0L) {
+            this.depthCompareSampler = SamplerManager.getDepthCompareSampler(this.samplerClamp,
+                    this.depthCompareLinearFiltering, this.mipLevels - 1);
+        }
+        return this.depthCompareSampler;
+    }
+
+    public static Builder builder(int width, int height) {
+        return new Builder(width, height);
+    }
+
+    public static class Builder {
+        final int width;
+        final int height;
+        int depth = 1;
+
+        String name;
+        int format = VulkanImage.DefaultFormat;
+        int formatSize;
+        int arrayLayers = 1;
+        int mipLevels = 1;
+        int usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        int viewType = VK_IMAGE_VIEW_TYPE_2D;
+
+        // Sampler settings
+        boolean linearFiltering = false;
+        boolean depthCompareLinearFiltering = false;
+        boolean clamp = false;
+        int reductionMode = -1;
+
+        public Builder(int width, int height) {
+            this.width = width;
+            this.height = height;
+        }
+
+        public Builder setDepth(int depth) {
+            this.depth = depth;
+            return this;
+        }
+
+        public Builder setName(String name) {
+            this.name = name;
+            return this;
+        }
+
+        public Builder setFormat(int format) {
+            this.format = format;
+            return this;
+        }
+
+        public Builder setArrayLayers(int n) {
+            this.arrayLayers = n;
+            return this;
+        }
+
+        public Builder setMipLevels(int n) {
+            this.mipLevels = n;
+            return this;
+        }
+
+        public Builder setUsage(int usage) {
+            this.usage = usage;
+            return this;
+        }
+
+        public Builder addUsage(int usage) {
+            this.usage |= usage;
+            return this;
+        }
+
+        public Builder setViewType(int viewType) {
+            this.viewType = viewType;
+            return this;
+        }
+
+        public Builder setLinearFiltering(boolean b) {
+            this.linearFiltering = b;
+            return this;
+        }
+
+        public Builder setDepthCompareLinearFiltering(boolean b) {
+            this.depthCompareLinearFiltering = b;
+            return this;
+        }
+
+        public Builder setClamp(boolean b) {
+            this.clamp = b;
+            return this;
+        }
+
+        public Builder setSamplerReductionMode(int reductionMode) {
+            this.reductionMode = reductionMode;
+            return this;
+        }
+
+        public VulkanImage createVulkanImage() {
+            if (this.depth < 1 || (this.viewType != VK_IMAGE_VIEW_TYPE_3D && this.depth != 1)
+                    || (this.viewType == VK_IMAGE_VIEW_TYPE_3D && this.arrayLayers != 1)
+                    || ((this.viewType == VK_IMAGE_VIEW_TYPE_1D || this.viewType == VK_IMAGE_VIEW_TYPE_1D_ARRAY)
+                        && this.height != 1)) {
+                throw new IllegalArgumentException("Image dimensions do not match the image view type");
+            }
+            this.formatSize = formatSize(this.format);
+
+            return VulkanImage.createTextureImage(this);
+        }
+
+        private static int formatSize(int format) {
+            return switch (format) {
+                case VK_FORMAT_R8_UNORM, VK_FORMAT_R8_SNORM,
+                     VK_FORMAT_R8_UINT, VK_FORMAT_R8_SINT,
+                     VK_FORMAT_S8_UINT -> 1;
+                case VK_FORMAT_R8G8_UNORM, VK_FORMAT_R8G8_SNORM,
+                     VK_FORMAT_R8G8_UINT, VK_FORMAT_R8G8_SINT,
+                     VK_FORMAT_R16_UNORM, VK_FORMAT_R16_SNORM,
+                     VK_FORMAT_R16_UINT, VK_FORMAT_R16_SINT,
+                     VK_FORMAT_R16_SFLOAT, VK_FORMAT_D16_UNORM -> 2;
+                case VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SNORM, VK_FORMAT_R8G8B8A8_SRGB,
+                     VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UINT,
+                     VK_FORMAT_R8G8B8A8_SINT, VK_FORMAT_R16G16_UNORM,
+                     VK_FORMAT_R16G16_SNORM, VK_FORMAT_R16G16_UINT,
+                     VK_FORMAT_R16G16_SINT, VK_FORMAT_R16G16_SFLOAT,
+                     VK_FORMAT_R32_UINT, VK_FORMAT_R32_SINT,
+                     VK_FORMAT_R32_SFLOAT, VK_FORMAT_D32_SFLOAT,
+                      VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_X8_D24_UNORM_PACK32,
+                      VK_FORMAT_B10G11R11_UFLOAT_PACK32,
+                     VK_FORMAT_A2B10G10R10_UNORM_PACK32,
+                     VK_FORMAT_A2B10G10R10_UINT_PACK32 -> 4;
+                case VK_FORMAT_R16G16B16_SFLOAT -> 6;
+                case VK_FORMAT_R16G16B16A16_UNORM, VK_FORMAT_R16G16B16A16_SNORM,
+                     VK_FORMAT_R16G16B16A16_UINT, VK_FORMAT_R16G16B16A16_SINT,
+                     VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R32G32_UINT,
+                     VK_FORMAT_R32G32_SINT, VK_FORMAT_R32G32_SFLOAT,
+                     VK_FORMAT_D32_SFLOAT_S8_UINT -> 8;
+                case VK_FORMAT_R32G32B32A32_UINT, VK_FORMAT_R32G32B32A32_SINT,
+                     VK_FORMAT_R32G32B32A32_SFLOAT -> 16;
+
+                default -> throw new IllegalArgumentException(String.format("Unexpected format: %s", format));
+            };
+        }
+    }
+}

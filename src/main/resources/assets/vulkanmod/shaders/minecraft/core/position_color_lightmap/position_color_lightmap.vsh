@@ -1,0 +1,19 @@
+#version 450
+
+#include "light.glsl"
+
+layout(location = 0) in vec3 Position;
+layout(location = 1) in vec4 Color;
+layout(location = 2) in ivec2 UV2;
+
+layout(binding = 0) uniform UniformBufferObject {
+    mat4 MVP;
+};
+
+layout(binding = 2) uniform sampler2D Sampler2;
+
+layout(location = 0) out vec4 vertexColor;
+void main() {
+    gl_Position = MVP * vec4(Position, 1.0);
+    vertexColor = Color * minecraft_sample_lightmap(Sampler2, UV2);
+}

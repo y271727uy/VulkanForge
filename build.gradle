@@ -1,0 +1,496 @@
+plugins {
+    id 'eclipse'
+    id 'idea'
+    id 'maven-publish'
+    id 'net.minecraftforge.gradle' version '[6.0.24,6.2)'
+    id 'org.spongepowered.mixin' version '0.7.+'
+}
+
+version = project.mod_version
+group = project.maven_group
+
+base {
+    archivesName = project.archives_base_name
+}
+
+jarJar.enable()
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(17)
+    }
+    withSourcesJar()
+}
+
+project.ext.lwjglVersion = "3.3.1"
+project.ext.winNatives = "natives-windows"
+project.ext.linuxNatives = "natives-linux"
+project.ext.macosNatives = "natives-macos"
+project.ext.macosArmNatives = "natives-macos-arm64"
+
+minecraft {
+    mappings channel: 'official', version: project.minecraft_version
+    copyIdeResources = true
+
+    runs {
+        configureEach {
+            workingDirectory project.file('run')
+            property 'forge.logging.markers', 'REGISTRIES'
+            property 'forge.logging.console.level', 'info'
+            property 'mixin.env.remapRefMap', 'true'
+            property 'mixin.env.refMapRemappingFile', "${projectDir}/build/createSrgToMcp/output.srg"
+            gradle.startParameter.systemPropertiesArgs.findAll { key, value ->
+                key.startsWith('vulkanmod.')
+            }.each { key, value ->
+                property key, value
+            }
+
+            mods {
+                vulkanmod {
+                    source sourceSets.main
+                }
+            }
+        }
+
+        client {
+            property 'forge.enabledGameTestNamespaces', 'vulkanmod'
+        }
+    }
+}
+
+sourceSets.main.resources {
+    srcDir 'src/generated/resources'
+    exclude 'fabric.mod.json'
+    exclude '**/*.accesswidener'
+}
+
+sourceSets.main.java {
+    exclude 'com/mojang/blaze3d/**'
+    exclude 'net/minecraft/**'
+    exclude 'net/minecraft/client/input/KeyEvent.java'
+    exclude 'net/minecraft/client/renderer/SubmitNodeStorage.java'
+    exclude 'net/minecraft/client/renderer/blockentity/state/BlockEntityRenderState.java'
+    exclude 'net/minecraft/client/renderer/feature/FeatureRenderDispatcher.java'
+    exclude 'net/minecraft/client/renderer/feature/ModelFeatureRenderer.java'
+    exclude 'net/minecraft/client/renderer/state/LevelRenderState.java'
+    exclude 'net/vulkanmod/render/chunk/build/frapi/accessor/AccessBatchingRenderCommandQueue.java'
+    exclude 'net/vulkanmod/render/chunk/build/frapi/accessor/AccessLayerRenderState.java'
+    exclude 'net/vulkanmod/render/chunk/build/frapi/accessor/AccessRenderCommandQueue.java'
+    exclude 'net/vulkanmod/render/chunk/build/frapi/render/ItemRenderContext.java'
+    exclude 'net/vulkanmod/render/chunk/build/frapi/render/MeshItemCommand.java'
+    exclude 'net/vulkanmod/mixin/debug/DebugEntryMemoryM.java'
+    exclude 'net/vulkanmod/mixin/debug/DebugEntrySystemSpecsM.java'
+    exclude 'net/vulkanmod/mixin/debug/DebugScreenEntriesM.java'
+    exclude 'net/vulkanmod/render/profiling/DebugEntryMemoryStats.java'
+    exclude 'net/vulkanmod/mixin/matrix/PoseAccessor.java'
+    // Upstream render-system hooks below target 1.21-era APIs that do not exist on Forge/Minecraft 1.20.1
+    // (GuiRenderer, PictureInPictureRenderer, ShaderManager, QuadParticleRenderState, FRAPI submit-node queues).
+    // Keep them excluded until each one is retargeted to a real 1.20.1 equivalent instead of force-porting it.
+    exclude 'net/vulkanmod/mixin/render/GuiRendererMixin.java'
+    exclude 'net/vulkanmod/mixin/render/PictureInPictureRendererM.java'
+    exclude 'net/vulkanmod/mixin/render/particle/QuadParticleGroupM.java'
+    exclude 'net/vulkanmod/mixin/render/particle/QuadParticleRenderStateM.java'
+    exclude 'net/vulkanmod/mixin/render/shader/ShaderManagerM.java'
+    exclude 'net/vulkanmod/mixin/render/frapi/BatchingRenderCommandQueueM.java'
+    exclude 'net/vulkanmod/mixin/render/frapi/ItemFeatureRendererM.java'
+    exclude 'net/vulkanmod/mixin/render/frapi/ItemRendererAccessor.java'
+    exclude 'net/vulkanmod/mixin/render/frapi/ItemRenderStateLayerRenderStateM.java'
+    exclude 'net/vulkanmod/mixin/render/frapi/ItemRenderStateM.java'
+    exclude 'net/vulkanmod/mixin/render/frapi/OrderedRenderCommandQueueImplM.java'
+    exclude 'net/vulkanmod/render/util/DrawUtil.java'
+}
+
+def mixinSourceExcludes = [
+        'net/vulkanmod/mixin/debug/DebugEntryMemoryM.java',
+        'net/vulkanmod/mixin/debug/DebugEntrySystemSpecsM.java',
+        'net/vulkanmod/mixin/debug/DebugScreenEntriesM.java',
+        'net/vulkanmod/mixin/matrix/PoseAccessor.java',
+        // These staged render mixins still depend on 1.21-only targets or mixinextras-only local capture.
+        'net/vulkanmod/mixin/render/GuiRendererMixin.java',
+        'net/vulkanmod/mixin/render/PictureInPictureRendererM.java',
+        'net/vulkanmod/mixin/render/particle/QuadParticleGroupM.java',
+        'net/vulkanmod/mixin/render/particle/QuadParticleRenderStateM.java',
+        'net/vulkanmod/mixin/render/shader/ShaderManagerM.java',
+        'net/vulkanmod/mixin/render/frapi/BatchingRenderCommandQueueM.java',
+        'net/vulkanmod/mixin/render/frapi/ItemFeatureRendererM.java',
+        'net/vulkanmod/mixin/render/frapi/ItemRendererAccessor.java',
+        'net/vulkanmod/mixin/render/frapi/ItemRenderStateLayerRenderStateM.java',
+        'net/vulkanmod/mixin/render/frapi/ItemRenderStateM.java',
+        'net/vulkanmod/mixin/render/frapi/OrderedRenderCommandQueueImplM.java'
+]
+
+tasks.register('validateMixinConfig') {
+    group = 'verification'
+    description = 'Checks that compiled top-level mixins are registered in vulkanmod.mixins.json.'
+
+    doLast {
+        def mixinConfig = new groovy.json.JsonSlurper().parse(file('src/main/resources/vulkanmod.mixins.json'))
+        def registeredMixins = ((mixinConfig.mixins ?: []) + (mixinConfig.client ?: []) + (mixinConfig.server ?: [])).toSet()
+
+        def mixinRoot = file('src/main/java/net/vulkanmod/mixin')
+        if (!mixinRoot.exists()) {
+            return
+        }
+
+        def excludedMixinFiles = mixinSourceExcludes.collect { it.replace('\\', '/') }.toSet()
+        def helperOnlyFiles = [
+                'net/vulkanmod/mixin/MixinPlugin.java',
+                'net/vulkanmod/mixin/render/frapi/DummyBlockAndTintGetter.java'
+        ].toSet()
+        def nestedMixinRegistrations = [
+                'src/main/java/net/vulkanmod/mixin/vertex/VertexMultiConsumersM.java': [
+                        'vertex.VertexMultiConsumersM$DoubleM',
+                        'vertex.VertexMultiConsumersM$MultipleM',
+                        'vertex.VertexMultiConsumersM$SheetDecalM'
+                ]
+        ]
+
+        def discoveredMixins = [] as Set
+        fileTree(mixinRoot).matching { include '**/*.java' }.files.each { mixinFile ->
+            def relativePath = project.relativePath(mixinFile).replace('\\', '/')
+            if (excludedMixinFiles.contains(relativePath) || helperOnlyFiles.contains(relativePath)) {
+                return
+            }
+
+            if (nestedMixinRegistrations.containsKey(relativePath)) {
+                discoveredMixins.addAll(nestedMixinRegistrations.get(relativePath))
+                return
+            }
+
+            def text = mixinFile.getText('UTF-8')
+            if (!text.contains('@Mixin(')) {
+                return
+            }
+
+            def className = mixinFile.name.substring(0, mixinFile.name.length() - '.java'.length())
+            if (className.contains('$')) {
+                return
+            }
+
+            def relativeMixinName = relativePath.substring('src/main/java/net/vulkanmod/mixin/'.length(), relativePath.length() - '.java'.length()).replace('/', '.')
+            discoveredMixins.add(relativeMixinName)
+        }
+
+        def missing = (discoveredMixins - registeredMixins).sort()
+        if (!missing.isEmpty()) {
+            throw new GradleException("Missing mixins in vulkanmod.mixins.json: ${missing.join(', ')}")
+        }
+    }
+}
+
+mixin {
+    add sourceSets.main, 'vulkanmod.refmap.json'
+    config 'vulkanmod.mixins.json'
+}
+
+repositories {
+    mavenCentral()
+}
+
+configurations {
+    bundledLwjglLibraries
+    bundledNativeLibraries
+}
+
+dependencies {
+    minecraft "net.minecraftforge:forge:${project.minecraft_version}-${project.forge_version}"
+
+    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+
+    def bundleLibrary = { String fixedNotation ->
+        implementation(fixedNotation) {
+            transitive = false
+        }
+        minecraftLibrary(fixedNotation) {
+            transitive = false
+        }
+        bundledLwjglLibraries(fixedNotation) {
+            transitive = false
+        }
+    }
+
+    def includeNativeArtifact = { String name, String classifier ->
+        runtimeOnly("$name:$lwjglVersion:$classifier") {
+            transitive = false
+        }
+        minecraftLibrary("$name:$lwjglVersion:$classifier") {
+            transitive = false
+        }
+        bundledNativeLibraries("$name:$lwjglVersion:$classifier") {
+            transitive = false
+        }
+    }
+
+    bundleLibrary("org.lwjgl:lwjgl-vulkan:$lwjglVersion")
+    [macosNatives, macosArmNatives].each { classifier ->
+        includeNativeArtifact("org.lwjgl:lwjgl-vulkan", classifier)
+    }
+
+    def includeNatives = { String name ->
+        bundleLibrary("$name:$lwjglVersion")
+        [winNatives, linuxNatives, macosNatives, macosArmNatives].each { classifier ->
+            includeNativeArtifact(name, classifier)
+        }
+    }
+
+    includeNatives("org.lwjgl:lwjgl-vma")
+    includeNatives("org.lwjgl:lwjgl-shaderc")
+}
+
+tasks.named('processResources', ProcessResources).configure {
+    var replaceProperties = [
+            minecraft_version: project.minecraft_version,
+            forge_version    : project.forge_version,
+            forge_min_version: project.forge_min_version,
+            mod_id           : project.mod_id,
+            mod_name         : project.mod_name,
+            mod_version      : project.mod_version,
+            mod_license      : project.mod_license,
+            mod_authors      : project.mod_authors,
+            mod_description  : project.mod_description
+    ]
+
+    inputs.properties replaceProperties
+
+    filesMatching(['META-INF/mods.toml', 'pack.mcmeta']) {
+        expand replaceProperties
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 17
+    options.compilerArgs += [
+            '-AdisableTargetValidator=true'
+    ]
+}
+
+tasks.named('compileJava').configure {
+    dependsOn(tasks.named('validateMixinConfig'))
+}
+
+jar {
+    exclude 'fabric.mod.json'
+    exclude '**/*.accesswidener'
+
+    manifest {
+        attributes([
+                'Specification-Title'     : project.mod_name,
+                'Specification-Vendor'    : project.mod_authors,
+                'Specification-Version'   : '1',
+                'Implementation-Title'    : project.name,
+                'Implementation-Version'  : project.version,
+                'Implementation-Vendor'   : project.mod_authors,
+                'MixinConfigs'            : 'vulkanmod.mixins.json'
+        ])
+    }
+    from('LICENSE') {
+        rename { "${it}_${project.base.archivesName.get()}" }
+    }
+}
+
+tasks.named('jarJar', net.minecraftforge.gradle.userdev.tasks.JarJar).configure {
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    // JarJar's reobfuscated input contains only classes with remapping work.
+    // Keep the complete main artifact as the fallback so mixins, public API,
+    // and other unmapped stock/addon classes are not silently dropped.
+    from(tasks.named('jar'))
+    from({
+        project.configurations.bundledLwjglLibraries.collect { zipTree(it) }
+    }) {
+        exclude 'META-INF/**'
+    }
+    from({
+        project.configurations.bundledNativeLibraries.collect { zipTree(it) }
+    }) {
+        exclude 'META-INF/**'
+    }
+}
+
+tasks.register('publishReobfuscatedForgeArtifact', Copy) {
+    group = 'build'
+    description = 'Publishes the reobfuscated JarJar output as the external Forge runtime artifact.'
+    dependsOn(tasks.named('reobfJarJar'))
+    from(layout.buildDirectory.file('reobfJarJar/output.jar'))
+    into(layout.buildDirectory.dir('libs'))
+    rename { "${project.archives_base_name}-${project.mod_version}-all.jar" }
+}
+
+tasks.matching { it.name == 'reobfJar' }.configureEach {
+    dependsOn(tasks.named('publishReobfuscatedForgeArtifact'))
+}
+
+tasks.named('assemble').configure {
+    dependsOn(tasks.named('publishReobfuscatedForgeArtifact'))
+}
+
+tasks.register('verifyExternalArtifactPackaging') {
+    group = 'verification'
+    description = 'Verifies the reobfuscated Forge artifact is self-consistent for normal runtime distribution and documented userdev deobfuscation.'
+    dependsOn(tasks.named('publishReobfuscatedForgeArtifact'))
+
+    doLast {
+        def outputJar = layout.buildDirectory.file("libs/${project.archives_base_name}-${project.mod_version}-all.jar").get().asFile
+        if (!outputJar.isFile()) {
+            throw new GradleException("Missing external Forge artifact: ${outputJar}")
+        }
+
+        def requiredEntries = [
+                'META-INF/mods.toml',
+                'vulkanmod.mixins.json',
+                'vulkanmod.refmap.json',
+                'net/vulkanmod/mixin/fix/LoadingOverlayM.class',
+                'net/vulkanmod/mixin/fix/ForgeLoadingOverlayM.class'
+        ]
+
+        new java.util.zip.ZipFile(outputJar).withCloseable { zip ->
+            def entries = [] as Set
+            zip.entries().each { entries.add(it.name) }
+
+            def missing = requiredEntries.findAll { !entries.contains(it) }
+            if (!missing.isEmpty()) {
+                throw new GradleException("External Forge artifact is missing required entries: ${missing.join(', ')}")
+            }
+
+            def readText = { String path ->
+                zip.getInputStream(zip.getEntry(path)).getText('UTF-8')
+            }
+
+            def mixinConfig = new groovy.json.JsonSlurper().parseText(readText('vulkanmod.mixins.json'))
+            def refmapName = mixinConfig.refmap?.toString()
+            if (refmapName != 'vulkanmod.refmap.json') {
+                throw new GradleException("vulkanmod.mixins.json must reference vulkanmod.refmap.json, found: ${refmapName}")
+            }
+
+            def refmap = new groovy.json.JsonSlurper().parseText(readText(refmapName))
+            def screenMappings = refmap.mappings?.get('net/vulkanmod/mixin/screen/ScreenM')
+            if (screenMappings == null || !screenMappings.values().any { it.toString().contains('m_280264_') }) {
+                throw new GradleException('vulkanmod.refmap.json is missing the generated ScreenM renderWithTooltip mapping')
+            }
+
+            def loadingOverlayClass = new String(
+                    zip.getInputStream(zip.getEntry('net/vulkanmod/mixin/fix/LoadingOverlayM.class')).bytes,
+                    java.nio.charset.StandardCharsets.ISO_8859_1)
+            def expectedLoadingOverlayFields = [
+                    'f_96163_', 'f_96164_', 'f_96165_', 'f_96166_', 'f_96167_', 'f_96168_', 'f_96169_'
+            ]
+            def missingLoadingOverlayFields = expectedLoadingOverlayFields.findAll { !loadingOverlayClass.contains(it) }
+            if (!missingLoadingOverlayFields.isEmpty()) {
+                throw new GradleException("LoadingOverlayM is not fully reobfuscated for 1.20.1: ${missingLoadingOverlayFields.join(', ')}")
+            }
+        }
+    }
+}
+
+tasks.register('verifyLwjglRuntimePackaging') {
+    group = 'verification'
+    description = 'Verifies the distributable jar carries LWJGL Vulkan classes and does not call GLFWVulkan wrappers that require launcher-classpath Vulkan.'
+    dependsOn(tasks.named('publishReobfuscatedForgeArtifact'))
+
+    doLast {
+        def outputJar = layout.buildDirectory.file("libs/${project.archives_base_name}-${project.mod_version}-all.jar").get().asFile
+        if (!outputJar.exists()) {
+            throw new GradleException("Missing distributable jar: ${outputJar}")
+        }
+
+        def requiredEntries = [
+                'org/lwjgl/vulkan/VkInstance.class',
+                'org/lwjgl/vulkan/VK10.class',
+                'org/lwjgl/util/vma/Vma.class',
+                'org/lwjgl/util/shaderc/Shaderc.class',
+                'net/vulkanmod/vulkan/Vulkan.class'
+        ]
+
+        def entries = [] as Set
+        new java.util.zip.ZipFile(outputJar).withCloseable { zip ->
+            zip.entries().each { entries.add(it.name) }
+
+            def missing = requiredEntries.findAll { !entries.contains(it) }
+            if (!missing.isEmpty()) {
+                throw new GradleException("Missing runtime LWJGL entries from ${outputJar.name}: ${missing.join(', ')}")
+            }
+
+            def nestedLwjglJars = entries.findAll { it.startsWith('META-INF/jarjar/lwjgl') && it.endsWith('.jar') }
+            if (!nestedLwjglJars.isEmpty()) {
+                throw new GradleException("LWJGL must be directly packaged, not hidden behind JarJar for this port: ${nestedLwjglJars.join(', ')}")
+            }
+
+            def vulkanClass = zip.getInputStream(zip.getEntry('net/vulkanmod/vulkan/Vulkan.class')).bytes
+            def classText = new String(vulkanClass, java.nio.charset.StandardCharsets.ISO_8859_1)
+            if (classText.contains('org/lwjgl/glfw/GLFWVulkan')) {
+                throw new GradleException("Vulkan.class still references GLFWVulkan; this can force launcher-classpath resolution of org.lwjgl.vulkan.VkInstance")
+            }
+        }
+    }
+}
+
+tasks.named('check').configure {
+    dependsOn(tasks.named('verifyLwjglRuntimePackaging'))
+    dependsOn(tasks.named('verifyExternalArtifactPackaging'))
+}
+
+tasks.register('verifyConnectorPackaging') {
+    group = 'verification'
+    description = 'Verifies the Forge artifact does not expose Fabric loader metadata or bundled Fabric API packages to Connector.'
+    dependsOn(tasks.named('publishReobfuscatedForgeArtifact'))
+
+    doLast {
+        def outputJar = layout.buildDirectory.file("libs/${project.archives_base_name}-${project.mod_version}-all.jar").get().asFile
+        if (!outputJar.exists()) {
+            throw new GradleException("Missing distributable jar: ${outputJar}")
+        }
+
+        def forbiddenEntries = []
+        new java.util.zip.ZipFile(outputJar).withCloseable { zip ->
+            zip.entries().each { entry ->
+                def name = entry.name
+                if (name == 'fabric.mod.json'
+                        || name.endsWith('.accesswidener')
+                        || name.startsWith('META-INF/jars/')
+                        || name.startsWith('net/fabricmc/')) {
+                    forbiddenEntries.add(name)
+                }
+            }
+        }
+
+        if (!forbiddenEntries.isEmpty()) {
+            throw new GradleException("Connector-visible Fabric metadata/classes leaked into Forge jar: ${forbiddenEntries.take(20).join(', ')}")
+        }
+    }
+}
+
+tasks.named('check').configure {
+    dependsOn(tasks.named('verifyConnectorPackaging'))
+}
+
+tasks.register('pruneRuntimeJar', Delete) {
+    delete layout.buildDirectory.file("libs/${project.archives_base_name}-${project.mod_version}.jar")
+}
+
+tasks.register('compileAddonExamples', JavaCompile) {
+    group = 'verification'
+    description = 'Compile-checks the documentation addon examples against the public API.'
+    source = fileTree('docs/addons/examples') {
+        include '**/*.java'
+    }
+    classpath = sourceSets.main.output + sourceSets.main.compileClasspath
+    destinationDirectory = layout.buildDirectory.dir('addon-examples/classes')
+    options.encoding = 'UTF-8'
+    options.release = 17
+}
+
+tasks.named('assemble').configure {
+    finalizedBy(tasks.named('pruneRuntimeJar'))
+}
+
+publishing {
+    publications {
+        register('mavenJava', MavenPublication) {
+            artifactId = project.archives_base_name
+            from components.java
+        }
+    }
+
+    repositories {
+    }
+}

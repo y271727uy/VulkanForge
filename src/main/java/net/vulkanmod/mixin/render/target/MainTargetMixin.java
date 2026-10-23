@@ -1,0 +1,34 @@
+package net.vulkanmod.mixin.render.target;
+
+import com.mojang.blaze3d.pipeline.MainTarget;
+import com.mojang.blaze3d.pipeline.RenderTarget;
+import org.lwjgl.opengl.GL11;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Overwrite;
+
+@Mixin(MainTarget.class)
+public abstract class MainTargetMixin extends RenderTarget {
+    protected MainTargetMixin(boolean useDepth) {
+        super(useDepth);
+    }
+
+    /**
+     * @author
+     * @reason Backport MainTarget setup to 1.20.1's FBO-style RenderTarget while sourcing attachments from Vulkan swapchain images.
+     */
+    @Overwrite
+    private void createFrameBuffer(int width, int height) {
+        this.vulkanmod$setMainTargetState(width, height);
+    }
+
+    private void vulkanmod$setMainTargetState(int width, int height) {
+        this.width = width;
+        this.height = height;
+        this.viewWidth = width;
+        this.viewHeight = height;
+        this.filterMode = GL11.GL_NEAREST;
+        this.frameBufferId = -1;
+        this.colorTextureId = -1;
+        this.depthBufferId = -1;
+    }
+}

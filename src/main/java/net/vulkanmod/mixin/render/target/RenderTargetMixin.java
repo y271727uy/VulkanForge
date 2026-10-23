@@ -1,0 +1,279 @@
+package net.vulkanmod.mixin.render.target;
+
+import net.vulkanmod.compat.blaze3d.opengl.GlStateManager;
+import com.mojang.blaze3d.pipeline.MainTarget;
+import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.systems.RenderSystem;
+import net.vulkanmod.gl.VkGlFramebuffer;
+import net.vulkanmod.gl.VkGlTexture;
+import net.vulkanmod.render.engine.VkGpuTexture;
+import net.vulkanmod.vulkan.Renderer;
+import net.vulkanmod.vulkan.pass.MainPass;
+import net.vulkanmod.vulkan.texture.ImageUtil;
+import net.vulkanmod.vulkan.util.DrawUtil;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL30;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Overwrite;
+import org.spongepowered.asm.mixin.Final;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+@Mixin(RenderTarget.class)
+public abstract class RenderTargetMixin {
+    @Shadow public int width;
+    @Shadow public int height;
+    @Shadow public int viewWidth;
+    @Shadow public int viewHeight;
+    @Shadow public int frameBufferId;
+    @Shadow public int colorTextureId;
+    @Shadow public int depthBufferId;
+    @Shadow public int filterMode;
+    @Shadow @Final public boolean useDepth;
+    @Shadow @Final private float[] clearChannels;
+
+    @Inject(method = "createBuffers", at = @At("HEAD"), cancellable = true)
+    private void vulkanmod$skipMainTargetCreateBuffers(int width, int height, boolean onMac, CallbackInfo ci) {
+        if (!((Object) this instanceof MainTarget)) {
+            return;
+        }
+
+        RenderSystem.assertOnRenderThreadOrInit();
+        this.width = width;
+        this.height = height;
+        this.viewWidth = width;
+        this.viewHeight = height;
+        this.filterMode = GL11.GL_NEAREST;
+        this.frameBufferId = -1;
+        this.colorTextureId = -1;
+        this.depthBufferId = -1;
+        ci.cancel();
+    }
+
+    @Inject(method = "destroyBuffers", at = @At("HEAD"), cancellable = true)
+    private void vulkanmod$skipMainTargetDestroyBuffers(CallbackInfo ci) {
+        if (!((Object) this instanceof MainTarget)) {
+            return;
+        }
+
+        RenderSystem.assertOnRenderThreadOrInit();
+        this.frameBufferId = -1;
+        this.colorTextureId = -1;
+        this.depthBufferId = -1;
+        ci.cancel();
+    }
+
+    /**
+     * @author
+     * @reason Transition offscreen targets into a shader-readable layout before post/gui sampling.
+     */
+    @Overwrite
+    public void bindRead() {
+        RenderSystem.assertOnRenderThread();
+
+        if ((Object) this instanceof MainTarget) {
+            Renderer.getInstance().getMainPass().bindAsTexture();
+            return;
+        }
+
+        VkGlTexture.bindTexture(this.colorTextureId);
+        VkGlTexture texture = VkGlTexture.getTexture(this.colorTextureId);
+        if (texture != null && texture.getVulkanImage() != null) {
+            texture.getVulkanImage().readOnlyLayout();
+        }
+    }
+
+    /**
+     * @author
+     * @reason Clear the sampled texture binding after post/gui reads.
+     */
+    @Overwrite
+    public void unbindRead() {
+        RenderSystem.assertOnRenderThreadOrInit();
+        VkGlTexture.bindTexture(0);
+    }
+
+    /**
+     * @author
+     * @reason 1.20.1 copies depth from MainTarget into transparency/post targets through GL framebuffer ids.
+     * The Vulkan MainTarget has no stable GL framebuffer id, so copy the backing Vulkan depth images directly.
+     */
+    @Overwrite
+    public void copyDepthFrom(RenderTarget renderTarget) {
+        RenderSystem.assertOnRenderThreadOrInit();
+
+        VkGlTexture srcTexture = VkGlTexture.getTexture(renderTarget.getDepthTextureId());
+        VkGlTexture dstTexture = VkGlTexture.getTexture(this.depthBufferId);
+        if (srcTexture == null || dstTexture == null ||
+            srcTexture.getVulkanImage() == null || dstTexture.getVulkanImage() == null) {
+            return;
+        }
+
+        ImageUtil.copyImage(srcTexture.getVulkanImage(), dstTexture.getVulkanImage(),
+                            0,
+                            0, 0,
+                            0, 0,
+                            Math.min(renderTarget.width, this.width),
+                            Math.min(renderTarget.height, this.height));
+    }
+
+    /**
+     * @author
+     * @reason Route default-framebuffer writes back into the Vulkan main pass and let offscreen targets bind their
+     * own Vulkan-backed framebuffers normally so vanilla GUI/post-processing passes keep their expected render target.
+     */
+    @Overwrite
+    public void bindWrite(boolean setViewport) {
+        RenderSystem.assertOnRenderThreadOrInit();
+
+        if ((Object) this instanceof MainTarget) {
+            if (Renderer.getInstance().isRecreatingSwapChain()) {
+                if (setViewport) {
+                    GlStateManager._viewport(0, 0, this.viewWidth, this.viewHeight);
+                }
+                return;
+            }
+
+            if (!Renderer.isRecording()) {
+                Renderer.getInstance().beginFrame();
+            }
+            Renderer.getInstance().getMainPass().rebindMainTarget();
+            Renderer.resetViewport();
+            Renderer.resetScissor();
+        } else {
+            VkGlFramebuffer.bindFramebuffer(GL30.GL_FRAMEBUFFER, this.frameBufferId);
+        }
+
+        if (setViewport) {
+            GlStateManager._viewport(0, 0, this.viewWidth, this.viewHeight);
+        }
+    }
+
+    /**
+     * @author
+     * @reason Unbinding an offscreen target should restore the Vulkan main pass rather than relying on GL default framebuffer semantics.
+     */
+    @Overwrite
+    public void unbindWrite() {
+        RenderSystem.assertOnRenderThreadOrInit();
+
+        if ((Object) this instanceof MainTarget) {
+            return;
+        }
+
+        VkGlFramebuffer.bindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
+    }
+
+    /**
+     * @author
+     * @reason Preserve vanilla RenderTarget clearing semantics for offscreen GUI/post targets while still avoiding
+     * the main-target clear path that conflicts with the swapchain load-op handling.
+     */
+    @Overwrite
+    public void clear(boolean getError) {
+        RenderSystem.assertOnRenderThreadOrInit();
+
+        if ((Object) this instanceof MainTarget) {
+            // The swapchain main pass already starts with clear load ops. Letting vanilla's
+            // MainTarget.clear() run through bindWrite() rebinds the auxiliary LOAD render pass
+            // too early, which leaves startup GUI rendering on the wrong path.
+            return;
+        }
+
+        this.bindWrite(true);
+        com.mojang.blaze3d.platform.GlStateManager._clearColor(this.clearChannels[0], this.clearChannels[1], this.clearChannels[2], this.clearChannels[3]);
+
+        int mask = GL11.GL_COLOR_BUFFER_BIT;
+        if (this.useDepth) {
+            com.mojang.blaze3d.platform.GlStateManager._clearDepth(1.0D);
+            mask |= GL11.GL_DEPTH_BUFFER_BIT;
+        }
+
+        GlStateManager._clear(mask, getError);
+        this.unbindWrite();
+    }
+
+    /**
+     * @author
+     * @reason Backport RenderTarget blitting to Vulkan by sampling the target texture into the main pass.
+     */
+    @Overwrite
+    public void blitToScreen(int width, int height) {
+        this.blitToScreen(width, height, true);
+    }
+
+    /**
+     * @author
+     * @reason Backport RenderTarget blitting to Vulkan by sampling the target texture into the main pass.
+     */
+    @Overwrite
+    public void blitToScreen(int width, int height, boolean disableBlend) {
+        RenderSystem.assertOnRenderThread();
+
+        if ((Object) this instanceof MainTarget || this.colorTextureId == 0) {
+            return;
+        }
+
+        Renderer.getInstance().getMainPass().rebindMainTarget();
+        Renderer.resetViewport();
+        Renderer.resetScissor();
+
+        GlStateManager._viewport(0, 0, width, height);
+        GlStateManager._colorMask(true, true, true, false);
+        GlStateManager._disableDepthTest();
+        GlStateManager._depthMask(false);
+
+        if (disableBlend) {
+            GlStateManager._disableBlend();
+        } else {
+            GlStateManager._enableBlend();
+            GlStateManager._blendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        }
+
+        GlStateManager._activeTexture(GL13.GL_TEXTURE0);
+        GlStateManager._bindTexture(this.colorTextureId);
+        DrawUtil.blitToScreen();
+
+        GlStateManager._colorMask(true, true, true, true);
+        GlStateManager._depthMask(true);
+        GlStateManager._enableDepthTest();
+        GlStateManager._disableBlend();
+    }
+
+    /**
+     * @author
+     * @reason MainTarget color attachment ids must follow the active Vulkan swapchain image on 1.20.1 as well.
+     */
+    @Overwrite
+    public int getColorTextureId() {
+        if ((Object) this instanceof MainTarget) {
+            MainPass mainPass = Renderer.getInstance().getMainPass();
+            var attachment = mainPass.getColorAttachment();
+            if (attachment instanceof VkGpuTexture vkGpuTexture) {
+                return vkGpuTexture.glId();
+            }
+        }
+
+        return this.colorTextureId;
+    }
+
+    /**
+     * @author
+     * @reason MainTarget depth attachment ids must follow the Vulkan main pass instead of stale GL-created textures.
+     */
+    @Overwrite
+    public int getDepthTextureId() {
+        if ((Object) this instanceof MainTarget) {
+            MainPass mainPass = Renderer.getInstance().getMainPass();
+            var attachment = mainPass.getDepthAttachment();
+            if (attachment instanceof VkGpuTexture vkGpuTexture) {
+                return vkGpuTexture.glId();
+            }
+        }
+
+        return this.depthBufferId;
+    }
+}

@@ -1,0 +1,896 @@
+package net.vulkanmod.render.chunk;
+
+import net.vulkanmod.dev.PerformanceProbe;
+import com.google.common.collect.Sets;
+import com.mojang.blaze3d.platform.GlStateManager;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexSorting;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import net.minecraft.client.Camera;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderBuffers;
+import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
+import net.minecraft.client.renderer.culling.Frustum;
+import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
+import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.client.renderer.texture.AbstractTexture;
+import net.minecraft.client.renderer.texture.TextureAtlas;
+import net.minecraft.client.renderer.texture.TextureManager;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
+import net.minecraft.server.level.BlockDestructionProgress;
+import net.minecraft.util.Mth;
+import net.minecraft.util.profiling.ProfilerFiller;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import net.vulkanmod.Initializer;
+import net.vulkanmod.dev.TerrainSurfaceSmokeHarness;
+import net.vulkanmod.compat.create.CreateKineticBatchRenderer;
+import net.vulkanmod.gl.VkGlTexture;
+import net.vulkanmod.mixin.texture.update.LightTextureAccessor;
+import net.vulkanmod.render.PipelineManager;
+import net.vulkanmod.render.chunk.buffer.DrawBuffers;
+import net.vulkanmod.vulkan.memory.buffer.index.AutoIndexBuffer;
+import net.vulkanmod.render.chunk.build.RenderRegionBuilder;
+import net.vulkanmod.render.chunk.build.task.TaskDispatcher;
+import net.vulkanmod.render.chunk.build.task.ChunkTask;
+import net.vulkanmod.render.chunk.graph.SectionGraph;
+import net.vulkanmod.render.invalidation.ExternalVisualInvalidationService;
+import net.vulkanmod.render.profiling.BuildTimeProfiler;
+import net.vulkanmod.render.profiling.Profiler;
+import net.vulkanmod.render.vertex.TerrainRenderType;
+import net.vulkanmod.internal.scene.SceneManager;
+import net.vulkanmod.internal.terrain.TerrainSurfaceCandidate;
+import net.vulkanmod.internal.terrain.TerrainSurfaceManager;
+import net.vulkanmod.internal.terrain.TerrainSurfaceSemantics;
+import net.vulkanmod.vulkan.Renderer;
+import net.vulkanmod.vulkan.VRenderSystem;
+import net.vulkanmod.vulkan.memory.buffer.Buffer;
+import net.vulkanmod.vulkan.memory.buffer.IndexBuffer;
+import net.vulkanmod.vulkan.memory.buffer.IndirectBuffer;
+import net.vulkanmod.vulkan.memory.MemoryTypes;
+import net.vulkanmod.vulkan.shader.GraphicsPipeline;
+import net.vulkanmod.vulkan.texture.VTextureSelector;
+import org.jetbrains.annotations.Nullable;
+import org.joml.Matrix4f;
+import org.lwjgl.opengl.GL11;
+
+import java.util.*;
+import java.util.function.Function;
+
+@SuppressWarnings({"all", "deprecation"})
+public class WorldRenderer {
+    private static WorldRenderer INSTANCE;
+
+    public static WorldRenderer init(EntityRenderDispatcher entityRenderDispatcher,
+                                     BlockEntityRenderDispatcher blockEntityRenderDispatcher,
+                                     RenderBuffers renderBuffers) {
+        if (INSTANCE != null) {
+            return INSTANCE;
+        }
+        else {
+            WorldRenderer renderer = new WorldRenderer(entityRenderDispatcher, blockEntityRenderDispatcher, renderBuffers);
+            INSTANCE = renderer;
+            SceneManager.INSTANCE.setFirstSubscriberCallback(renderer::requestSceneCapture);
+            TerrainSurfaceManager.INSTANCE.setFirstSubscriberCallback(renderer::requestSceneCapture);
+            return renderer;
+        }
+    }
+
+    private final Minecraft minecraft;
+    private ClientLevel level;
+    private int renderDistance;
+    private final RenderBuffers renderBuffers;
+
+    private final EntityRenderDispatcher entityRenderDispatcher;
+    private final BlockEntityRenderDispatcher blockEntityRenderDispatcher;
+
+    private float partialTick;
+    private Vec3 cameraPos;
+    private int lastCameraSectionX;
+    private int lastCameraSectionY;
+    private int lastCameraSectionZ;
+    private float lastCameraX;
+    private float lastCameraY;
+    private float lastCameraZ;
+    private float lastCamRotX;
+    private float lastCamRotY;
+
+    private SectionGrid sectionGrid;
+
+    private SectionGraph sectionGraph;
+    private boolean graphNeedsUpdate;
+
+    private final Set<BlockEntity> globalBlockEntities = Sets.newHashSet();
+
+    private final TaskDispatcher taskDispatcher;
+    private int directDrawFrames;
+
+    private double xTransparentOld;
+    private double yTransparentOld;
+    private double zTransparentOld;
+
+    IndirectBuffer[] indirectBuffers;
+
+    public RenderRegionBuilder renderRegionCache;
+
+    private final List<Runnable> onAllChangedCallbacks = new ObjectArrayList<>();
+
+    private WorldRenderer(EntityRenderDispatcher entityRenderDispatcher,
+                          BlockEntityRenderDispatcher blockEntityRenderDispatcher,
+                          RenderBuffers renderBuffers)
+    {
+        this.minecraft = Minecraft.getInstance();
+        this.renderBuffers = renderBuffers;
+        this.entityRenderDispatcher = entityRenderDispatcher;
+        this.blockEntityRenderDispatcher = blockEntityRenderDispatcher;
+
+        this.renderRegionCache = new RenderRegionBuilder();
+        this.taskDispatcher = new TaskDispatcher();
+        TerrainSurfaceManager.INSTANCE.setColumnProbe(this::probeTerrainColumn);
+
+        ChunkTask.setTaskDispatcher(this.taskDispatcher);
+        allocateIndirectBuffers();
+        TerrainRenderType.updateMapping();
+
+        Renderer.getInstance().addOnResizeCallback(() -> {
+            if (this.indirectBuffers.length != Renderer.getFramesNum())
+                allocateIndirectBuffers();
+        });
+    }
+
+    private void allocateIndirectBuffers() {
+        if (this.indirectBuffers != null)
+            Arrays.stream(this.indirectBuffers).forEach(Buffer::scheduleFree);
+
+        this.indirectBuffers = new IndirectBuffer[Renderer.getFramesNum()];
+
+        for (int i = 0; i < this.indirectBuffers.length; ++i) {
+            this.indirectBuffers[i] = new IndirectBuffer(1000000, MemoryTypes.HOST_MEM);
+        }
+    }
+
+    private void benchCallback() {
+        BuildTimeProfiler.runBench(this.graphNeedsUpdate || !this.taskDispatcher.isIdle());
+    }
+
+    public void setupRenderer(Camera camera, Frustum frustum, boolean isCapturedFrustum, boolean spectator) {
+        Profiler profiler = Profiler.getMainProfiler();
+        profiler.push("Setup_Renderer");
+
+        ProfilerFiller mcProfiler = this.minecraft.getProfiler();
+
+        benchCallback();
+
+        this.cameraPos = camera.getPosition();
+        if (this.minecraft.options.getEffectiveRenderDistance() != this.renderDistance) {
+            this.allChanged();
+        }
+
+        mcProfiler.push("camera");
+        float cameraX = (float) cameraPos.x();
+        float cameraY = (float) cameraPos.y();
+        float cameraZ = (float) cameraPos.z();
+        int sectionX = SectionPos.posToSectionCoord(cameraX);
+        int sectionY = SectionPos.posToSectionCoord(cameraY);
+        int sectionZ = SectionPos.posToSectionCoord(cameraZ);
+
+        profiler.push("reposition");
+        if (this.lastCameraSectionX != sectionX || this.lastCameraSectionY != sectionY || this.lastCameraSectionZ != sectionZ) {
+            this.lastCameraSectionX = sectionX;
+            this.lastCameraSectionY = sectionY;
+            this.lastCameraSectionZ = sectionZ;
+            this.sectionGrid.repositionCamera(cameraX, cameraZ);
+        }
+        profiler.pop();
+
+        ExternalVisualInvalidationService.drain(this);
+        double entityDistanceScaling = this.minecraft.options.entityDistanceScaling().get();
+        Entity.setViewScale(Mth.clamp((double) this.renderDistance / 8.0D, 1.0D, 2.5D) * entityDistanceScaling);
+
+        mcProfiler.popPush("cull");
+
+        mcProfiler.popPush("update");
+
+        boolean cameraMoved = false;
+        float d_xRot = Math.abs(camera.getXRot() - this.lastCamRotX);
+        float d_yRot = Math.abs(camera.getYRot() - this.lastCamRotY);
+        cameraMoved |= d_xRot > 2.0f || d_yRot > 2.0f;
+
+        cameraMoved |= cameraX != this.lastCameraX || cameraY != this.lastCameraY || cameraZ != this.lastCameraZ;
+        this.graphNeedsUpdate |= cameraMoved;
+
+        if (!isCapturedFrustum) {
+            //Debug
+//            this.graphNeedsUpdate = true;
+
+            if (this.graphNeedsUpdate()) {
+                this.graphNeedsUpdate = false;
+                this.lastCameraX = cameraX;
+                this.lastCameraY = cameraY;
+                this.lastCameraZ = cameraZ;
+                this.lastCamRotX = camera.getXRot();
+                this.lastCamRotY = camera.getYRot();
+
+                this.sectionGraph.update(camera, frustum, spectator);
+                this.directDrawFrames = Math.max(this.directDrawFrames, 3);
+            }
+        }
+
+        this.indirectBuffers[Renderer.getCurrentFrame()].reset();
+        if (this.directDrawFrames > 0) {
+            this.directDrawFrames--;
+        }
+
+        mcProfiler.pop();
+        profiler.pop();
+    }
+
+    public void uploadSections() {
+        ProfilerFiller mcProfiler = this.minecraft.getProfiler();
+        mcProfiler.push("upload");
+
+        Profiler profiler = Profiler.getMainProfiler();
+        profiler.push("Uploads");
+
+        try {
+            if (this.taskDispatcher.updateSections()) {
+                this.graphNeedsUpdate = true;
+                this.directDrawFrames = Math.max(this.directDrawFrames, 3);
+            }
+        } catch (Exception e) {
+            Initializer.LOGGER.error(e.getMessage());
+            allChanged();
+        }
+
+        TerrainSurfaceSmokeHarness.onUploadFrame(Renderer.getInstance().getFrameSerial());
+
+        profiler.pop();
+
+        mcProfiler.pop();
+    }
+
+    public boolean isSectionCompiled(BlockPos blockPos) {
+        RenderSection renderSection = this.sectionGrid.getSectionAtBlockPos(blockPos);
+        return renderSection != null && renderSection.isCompiled();
+    }
+
+    public void allChanged() {
+        if (this.level != null) {
+            this.level.clearTintCaches();
+
+            this.renderRegionCache.clear();
+            this.taskDispatcher.createThreads(Initializer.CONFIG.builderThreads);
+
+            this.graphNeedsUpdate = true;
+            this.directDrawFrames = Math.max(this.directDrawFrames, 3);
+
+            this.renderDistance = this.minecraft.options.getEffectiveRenderDistance();
+            if (this.sectionGrid != null) {
+                for (RenderSection section : this.sectionGrid.sections) {
+                    SceneManager.INSTANCE.invalidate(section.sceneKey(), section.sceneGeneration());
+                }
+                this.sectionGrid.freeAllBuffers();
+            }
+
+            this.taskDispatcher.clearBatchQueue();
+            synchronized (this.globalBlockEntities) {
+                this.globalBlockEntities.clear();
+            }
+
+            this.sectionGrid = new SectionGrid(this.level, this.renderDistance);
+            this.sectionGraph = new SectionGraph(this.level, this.sectionGrid, this.taskDispatcher);
+
+            this.onAllChangedCallbacks.forEach(Runnable::run);
+
+            Entity entity = this.minecraft.getCameraEntity();
+            if (entity != null) {
+                this.sectionGrid.repositionCamera(entity.getX(), entity.getZ());
+            }
+
+        }
+    }
+
+    private void requestSceneCapture() {
+        if (this.level == null) {
+            return;
+        }
+        this.minecraft.execute(() -> {
+            if (this.level != null) {
+                this.allChanged();
+            }
+        });
+    }
+
+    public void setLevel(@Nullable ClientLevel level) {
+        this.lastCameraX = Float.MIN_VALUE;
+        this.lastCameraY = Float.MIN_VALUE;
+        this.lastCameraZ = Float.MIN_VALUE;
+        this.lastCameraSectionX = Integer.MIN_VALUE;
+        this.lastCameraSectionY = Integer.MIN_VALUE;
+        this.lastCameraSectionZ = Integer.MIN_VALUE;
+
+//        this.entityRenderDispatcher.setLevel(level);
+        this.level = level;
+        TerrainSurfaceManager.INSTANCE.setColumnProbe(this::probeTerrainColumn);
+        ExternalVisualInvalidationService.onWorldChanged(level);
+        ChunkStatusMap.createInstance(renderDistance);
+        if (level != null) {
+            TerrainSurfaceManager.INSTANCE.beginWorld(level.dimension().location().toString());
+            TerrainSurfaceSmokeHarness.install();
+            SceneManager.INSTANCE.beginWorld(level.dimension().location().toString());
+            this.allChanged();
+        } else {
+            TerrainSurfaceManager.INSTANCE.resetWorld();
+            TerrainSurfaceSmokeHarness.shutdown();
+            SceneManager.INSTANCE.resetWorld();
+            if (this.sectionGrid != null) {
+                for (RenderSection section : this.sectionGrid.sections) {
+                    SceneManager.INSTANCE.invalidate(section.sceneKey(), section.sceneGeneration());
+                }
+                this.sectionGrid.freeAllBuffers();
+                this.sectionGrid = null;
+            }
+
+            this.taskDispatcher.stopThreads();
+
+            this.graphNeedsUpdate = true;
+            this.directDrawFrames = Math.max(this.directDrawFrames, 3);
+        }
+
+    }
+
+    public void addOnAllChangedCallback(Runnable runnable) {
+        this.onAllChangedCallbacks.add(runnable);
+    }
+
+    public void clearOnAllChangedCallbacks() {
+        this.onAllChangedCallbacks.clear();
+    }
+
+    public void updateGlobalBlockEntities(Collection<BlockEntity> toRemove, Collection<BlockEntity> toAdd) {
+        synchronized (this.globalBlockEntities) {
+            this.globalBlockEntities.removeAll(toRemove);
+            this.globalBlockEntities.addAll(toAdd);
+        }
+    }
+
+    public void renderSectionLayer(TerrainRenderType renderType, double camX, double camY, double camZ, Matrix4f modelView, Matrix4f projection) {
+        renderSectionLayer(renderType, camX, camY, camZ, modelView, projection, PipelineManager::getTerrainShader, true);
+    }
+
+    public void renderSectionLayer(TerrainRenderType renderType, double camX, double camY, double camZ,
+                                   Matrix4f modelView, Matrix4f projection,
+                                   Function<TerrainRenderType, GraphicsPipeline> shaderGetter,
+                                   boolean rebindMainTarget) {
+        long perfStart = PerformanceProbe.start(PerformanceProbe.Cpu.TERRAIN_SETUP);
+        int perfGpu = PerformanceProbe.ENABLED ? PerformanceProbe.gpuStart("terrain_" + renderType) : -1;
+        try {
+
+        if (rebindMainTarget) {
+            Renderer.getInstance().getMainPass().rebindMainTarget();
+        }
+
+        this.sortTranslucentSections(camX, camY, camZ);
+
+        ProfilerFiller mcProfiler = this.minecraft.getProfiler();
+        mcProfiler.push("render_" + renderType);
+
+        final boolean isTranslucent = renderType == TerrainRenderType.TRANSLUCENT
+                || renderType == TerrainRenderType.WATER;
+        final boolean indirectDraw = this.shouldUseIndirectDraw();
+
+        if (!isTranslucent) {
+            GlStateManager._disableBlend();
+        } else {
+            GlStateManager._enableBlend();
+            VRenderSystem.blendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        }
+
+        GraphicsPipeline pipeline = shaderGetter.apply(renderType);
+        VRenderSystem.enableCull();
+        VRenderSystem.depthFunc(GL11.GL_LEQUAL);
+
+        GlStateManager._enableDepthTest();
+        boolean depthWrite = !isTranslucent;
+        GlStateManager._depthMask(depthWrite);
+
+        GlStateManager._colorMask(true, true, true, true);
+        GlStateManager._disablePolygonOffset();
+        VRenderSystem.setPolygonModeGL(GL11.GL_FILL);
+
+        VRenderSystem.applyMVP(modelView, projection);
+        VRenderSystem.setPrimitiveTopologyGL(GL11.GL_TRIANGLES);
+
+        Renderer renderer = Renderer.getInstance();
+        renderer.bindGraphicsPipeline(pipeline);
+
+        TextureManager textureManager = Minecraft.getInstance().getTextureManager();
+        AbstractTexture blockAtlasTexture = textureManager.getTexture(TextureAtlas.LOCATION_BLOCKS);
+        blockAtlasTexture.setFilter(false, true);
+        RenderSystem.setShaderTexture(0, blockAtlasTexture.getId());
+        VkGlTexture atlasTexture = VkGlTexture.getTexture(blockAtlasTexture.getId());
+        if (atlasTexture != null && atlasTexture.getVulkanImage() != null) {
+            VTextureSelector.bindTexture(0, atlasTexture.getVulkanImage());
+        }
+
+        var lightTexture = Minecraft.getInstance().gameRenderer.lightTexture();
+        lightTexture.turnOnLightLayer();
+        DynamicTexture dynamicLightTexture = ((LightTextureAccessor) lightTexture).vulkanmod$getLightTexture();
+        if (dynamicLightTexture != null) {
+            VkGlTexture vkLightTexture = VkGlTexture.getTexture(dynamicLightTexture.getId());
+            if (vkLightTexture != null && vkLightTexture.getVulkanImage() != null) {
+                VTextureSelector.bindTexture(2, vkLightTexture.getVulkanImage());
+            }
+        }
+
+        VTextureSelector.bindShaderTextures(pipeline);
+
+        IndexBuffer indexBuffer = Renderer.getDrawer().getQuadsIndexBuffer().getIndexBuffer();
+        Renderer.getDrawer().bindIndexBuffer(Renderer.getCommandBuffer(), indexBuffer, indexBuffer.indexType.value);
+
+        int currentFrame = Renderer.getCurrentFrame();
+        Set<TerrainRenderType> allowedRenderTypes = Initializer.CONFIG.uniqueOpaqueLayer
+                ? TerrainRenderType.COMPACT_RENDER_TYPES : TerrainRenderType.SEMI_COMPACT_RENDER_TYPES;
+        int submittedAreas = 0;
+        int submittedSections = 0;
+        int availableAreas = 0;
+        if (allowedRenderTypes.contains(renderType)) {
+            renderType.setCutoutUniform();
+
+            try {
+            for (Iterator<ChunkArea> iterator = this.sectionGraph.getChunkAreaQueue().iterator(isTranslucent); iterator.hasNext(); ) {
+                ChunkArea chunkArea = iterator.next();
+                var queue = chunkArea.sectionQueue;
+                DrawBuffers drawBuffers = chunkArea.drawBuffers;
+                if (drawBuffers.getAreaBuffer(renderType) != null) {
+                    availableAreas++;
+                }
+
+                renderer.uploadAndBindUBOs(pipeline);
+                if (drawBuffers.getAreaBuffer(renderType) != null && queue.size() > 0) {
+                    submittedAreas++;
+                    submittedSections += queue.size();
+
+                    drawBuffers.bindBuffers(Renderer.getCommandBuffer(), pipeline, renderType, camX, camY, camZ);
+                    renderer.uploadAndBindUBOs(pipeline);
+
+                    if (indirectDraw)
+                        drawBuffers.buildDrawBatchesIndirect(cameraPos, indirectBuffers[currentFrame], queue, renderType);
+                    else
+                        drawBuffers.buildDrawBatchesDirect(cameraPos, queue, renderType);
+                }
+            }
+            } finally {
+            }
+        }
+
+        if (renderType == TerrainRenderType.CUTOUT || renderType == TerrainRenderType.TRIPWIRE) {
+            indirectBuffers[currentFrame].submitUploads();
+//            uniformBuffers.submitUploads();
+        }
+
+        // Need to reset push constants in case the pipeline will still be used for rendering
+        if (!indirectDraw) {
+            VRenderSystem.setModelOffset(0, 0, 0);
+            renderer.pushConstants(pipeline);
+        }
+
+        mcProfiler.pop();
+    
+        } finally {
+            PerformanceProbe.stop(PerformanceProbe.Cpu.TERRAIN_SETUP, perfStart);
+            PerformanceProbe.gpuStop(perfGpu);
+        }
+    }
+
+    private boolean shouldUseIndirectDraw() {
+        return Initializer.CONFIG.indirectDraw
+                && this.directDrawFrames <= 0
+                && !this.graphNeedsUpdate
+                && !this.taskDispatcher.hasPendingWork();
+    }
+
+    private void sortTranslucentSections(double camX, double camY, double camZ) {
+        ProfilerFiller mcProfiler = this.minecraft.getProfiler();
+        mcProfiler.push("translucent_sort");
+        double d0 = camX - this.xTransparentOld;
+        double d1 = camY - this.yTransparentOld;
+        double d2 = camZ - this.zTransparentOld;
+        if (d0 * d0 + d1 * d1 + d2 * d2 > 2.0D) {
+            this.xTransparentOld = camX;
+            this.yTransparentOld = camY;
+            this.zTransparentOld = camZ;
+            int j = 0;
+
+            Iterator<RenderSection> iterator = this.sectionGraph.getSectionQueue().iterator(false);
+
+            while (iterator.hasNext() && j < 200) {
+                RenderSection section = iterator.next();
+                section.resortTransparency(this.taskDispatcher);
+
+                if (!section.isCompletelyEmpty()) {
+                    ++j;
+                }
+            }
+        }
+
+        mcProfiler.pop();
+    }
+
+    /** Render the entity category of a renderer-owned shadow depth pass. */
+    public void renderShadowEntities(double camX, double camY, double camZ,
+                                     Matrix4f modelView, Matrix4f projection,
+                                     boolean playerOnly,
+                                     float renderDistanceMultiplier,
+                                     float entityShadowDistanceMultiplier,
+                                     float shadowDistance) {
+        if (this.level == null) {
+            return;
+        }
+
+        MultiBufferSource.BufferSource bufferSource = this.renderBuffers.bufferSource();
+        Frustum shadowFrustum = new Frustum(new Matrix4f(modelView), new Matrix4f(projection));
+        shadowFrustum.prepare(camX, camY, camZ);
+        boolean useTerrainShadowFrustum = entityShadowDistanceMultiplier == 1.0f
+                || entityShadowDistanceMultiplier < 0.0f;
+        if (!useTerrainShadowFrustum) {
+            shadowFrustum = new EntityShadowCullingFrustum(
+                    shadowDistance, renderDistanceMultiplier * entityShadowDistanceMultiplier);
+            shadowFrustum.prepare(camX, camY, camZ);
+        }
+        PoseStack poseStack = new PoseStack();
+        poseStack.last().pose().set(modelView);
+
+        Matrix4f previousModelView = new Matrix4f(RenderSystem.getModelViewMatrix());
+        Matrix4f previousProjection = new Matrix4f(RenderSystem.getProjectionMatrix());
+        PoseStack renderSystemModelView = RenderSystem.getModelViewStack();
+        renderSystemModelView.pushPose();
+        renderSystemModelView.last().pose().set(modelView);
+        RenderSystem.applyModelViewMatrix();
+        RenderSystem.setProjectionMatrix(new Matrix4f(projection), VertexSorting.ORTHOGRAPHIC_Z);
+        VRenderSystem.applyMVP(modelView, projection);
+
+        List<Entity> entities = new ArrayList<>();
+        if (playerOnly) {
+            Entity player = this.minecraft.player;
+            if (player != null && !player.isSpectator()
+                    && this.entityRenderDispatcher.shouldRender(player, shadowFrustum, camX, camY, camZ)) {
+                entities.addAll(player.getPassengers());
+                if (player.getVehicle() != null) {
+                    entities.add(player.getVehicle());
+                }
+                entities.add(player);
+            }
+        } else {
+            for (Entity entity : this.level.entitiesForRendering()) {
+                if (entity.isSpectator()
+                        || !this.entityRenderDispatcher.shouldRender(entity, shadowFrustum, camX, camY, camZ)) {
+                    continue;
+                }
+                entities.add(entity);
+            }
+        }
+        entities.sort(Comparator.comparingInt(entity -> entity.getType().hashCode()));
+        int rendered = 0;
+        for (Entity entity : entities) {
+            this.entityRenderDispatcher.render(entity, camX, camY, camZ, entity.getYRot(), this.partialTick,
+                    poseStack, bufferSource, 0x00F000F0);
+            rendered++;
+        }
+
+        renderSystemModelView.popPose();
+        RenderSystem.applyModelViewMatrix();
+        RenderSystem.setProjectionMatrix(previousProjection, VertexSorting.ORTHOGRAPHIC_Z);
+        VRenderSystem.applyMVP(previousModelView, previousProjection);
+    }
+
+    /** Render visible block entities into a renderer-owned shadow depth pass. */
+    public void renderShadowBlockEntities(double camX, double camY, double camZ,
+                                          boolean allBlockEntities,
+                                          Matrix4f modelView, Matrix4f projection,
+                                          float renderDistanceMultiplier,
+                                          float entityShadowDistanceMultiplier,
+                                          float shadowDistance) {
+        if (this.level == null || this.sectionGraph == null) {
+            return;
+        }
+
+        MultiBufferSource.BufferSource bufferSource = this.renderBuffers.bufferSource();
+        Frustum shadowFrustum = new Frustum(new Matrix4f(modelView), new Matrix4f(projection));
+        shadowFrustum.prepare(camX, camY, camZ);
+        boolean useTerrainShadowFrustum = entityShadowDistanceMultiplier == 1.0f
+                || entityShadowDistanceMultiplier < 0.0f;
+        if (!useTerrainShadowFrustum) {
+            shadowFrustum = new EntityShadowCullingFrustum(
+                    shadowDistance, renderDistanceMultiplier * entityShadowDistanceMultiplier);
+            shadowFrustum.prepare(camX, camY, camZ);
+        }
+        PoseStack poseStack = new PoseStack();
+        poseStack.last().pose().set(modelView);
+
+        Matrix4f previousModelView = new Matrix4f(RenderSystem.getModelViewMatrix());
+        Matrix4f previousProjection = new Matrix4f(RenderSystem.getProjectionMatrix());
+        PoseStack renderSystemModelView = RenderSystem.getModelViewStack();
+        renderSystemModelView.pushPose();
+        renderSystemModelView.last().pose().set(modelView);
+        RenderSystem.applyModelViewMatrix();
+        RenderSystem.setProjectionMatrix(new Matrix4f(projection), VertexSorting.ORTHOGRAPHIC_Z);
+        VRenderSystem.applyMVP(modelView, projection);
+
+        Set<BlockEntity> candidates = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (RenderSection renderSection : this.sectionGraph.getBlockEntitiesSections()) {
+            candidates.addAll(renderSection.getCompiledSection().getBlockEntities());
+        }
+        synchronized (this.globalBlockEntities) {
+            candidates.addAll(this.globalBlockEntities);
+        }
+        int rendered = 0;
+        for (BlockEntity blockEntity : candidates) {
+            if (blockEntity.isRemoved() || !allBlockEntities
+                    && blockEntity.getBlockState().getLightEmission() == 0) {
+                continue;
+            }
+            BlockPos blockPos = blockEntity.getBlockPos();
+            if (this.level.getBlockEntity(blockPos) != blockEntity
+                    || !shadowFrustum.isVisible(new AABB(blockPos))) {
+                continue;
+            }
+
+            poseStack.pushPose();
+            poseStack.translate(blockPos.getX() - camX, blockPos.getY() - camY, blockPos.getZ() - camZ);
+            try {
+                this.blockEntityRenderDispatcher.render(blockEntity, this.partialTick, poseStack, bufferSource);
+                rendered++;
+            } finally {
+                poseStack.popPose();
+            }
+        }
+
+        renderSystemModelView.popPose();
+        RenderSystem.applyModelViewMatrix();
+        RenderSystem.setProjectionMatrix(previousProjection, VertexSorting.ORTHOGRAPHIC_Z);
+        VRenderSystem.applyMVP(previousModelView, previousProjection);
+    }
+
+    public void flushShadowBuffers() {
+        this.renderBuffers.bufferSource().endBatch();
+    }
+
+    private static final class EntityShadowCullingFrustum extends Frustum {
+        private final double maxDistanceSquared;
+        private double camX;
+        private double camY;
+        private double camZ;
+
+        private EntityShadowCullingFrustum(float shadowDistance, float renderDistanceMultiplier) {
+            super(new Matrix4f(), new Matrix4f());
+            this.maxDistanceSquared = renderDistanceMultiplier < 0.0f
+                    ? -1.0 : Math.pow(shadowDistance * renderDistanceMultiplier, 2.0);
+        }
+
+        @Override
+        public void prepare(double camX, double camY, double camZ) {
+            this.camX = camX;
+            this.camY = camY;
+            this.camZ = camZ;
+        }
+
+        @Override
+        public boolean isVisible(AABB bounds) {
+            if (this.maxDistanceSquared < 0.0) {
+                return true;
+            }
+            double dx = Math.max(bounds.minX - this.camX, Math.max(0.0, this.camX - bounds.maxX));
+            double dy = Math.max(bounds.minY - this.camY, Math.max(0.0, this.camY - bounds.maxY));
+            double dz = Math.max(bounds.minZ - this.camZ, Math.max(0.0, this.camZ - bounds.maxZ));
+            return dx * dx + dy * dy + dz * dz <= this.maxDistanceSquared;
+        }
+    }
+
+    public void renderBlockEntities(PoseStack poseStack, Vec3 cameraPos,
+                                    Long2ObjectMap<SortedSet<BlockDestructionProgress>> destructionProgress) {
+        Profiler profiler = Profiler.getMainProfiler();
+        profiler.pop();
+        profiler.push("Block-entities");
+
+        double camX = cameraPos.x();
+        double camY = cameraPos.y();
+        double camZ = cameraPos.z();
+        MultiBufferSource.BufferSource bufferSource = this.renderBuffers.bufferSource();
+        boolean cullEnabled = VRenderSystem.cull;
+
+        // Begin the narrow Create batch epoch for this real level. Only the
+        // integer identity survives in the queue; no ClientLevel is retained.
+        CreateKineticBatchRenderer.beginFrame(System.identityHashCode(this.level));
+
+        VRenderSystem.disableCull();
+
+        for (RenderSection renderSection : this.sectionGraph.getBlockEntitiesSections()) {
+            List<BlockEntity> list = renderSection.getCompiledSection().getBlockEntities();
+            if (!list.isEmpty()) {
+                for (BlockEntity blockEntity : list) {
+                    BlockPos blockPos = blockEntity.getBlockPos();
+                    BlockEntity currentBlockEntity = this.level.getBlockEntity(blockPos);
+                    boolean currentIdentityMatch = currentBlockEntity == blockEntity;
+                    if (blockEntity.isRemoved() || !currentIdentityMatch) {
+                        ExternalVisualInvalidationService.recordStaleBlockEntityRenderAttempt(
+                                this.level, blockEntity, currentIdentityMatch);
+                        continue;
+                    }
+                    poseStack.pushPose();
+                    poseStack.translate(blockPos.getX() - camX, blockPos.getY() - camY, blockPos.getZ() - camZ);
+                    try {
+                        this.blockEntityRenderDispatcher.render(blockEntity, this.partialTick, poseStack, bufferSource);
+                    } finally {
+                        poseStack.popPose();
+                    }
+                }
+            }
+        }
+
+        Iterator<BlockEntity> iterator = this.globalBlockEntities.iterator();
+
+        while (iterator.hasNext()) {
+            BlockEntity blockEntity2 = iterator.next();
+            BlockPos blockPos = blockEntity2.getBlockPos();
+            BlockEntity currentBlockEntity = this.level.getBlockEntity(blockPos);
+            if (blockEntity2.isRemoved() || currentBlockEntity != blockEntity2) {
+                if (!blockEntity2.isRemoved()) {
+                    ExternalVisualInvalidationService.recordStaleBlockEntityRenderAttempt(
+                            this.level, blockEntity2, currentBlockEntity == blockEntity2);
+                }
+                iterator.remove();
+            } else {
+                poseStack.pushPose();
+                poseStack.translate(blockPos.getX() - camX, blockPos.getY() - camY, blockPos.getZ() - camZ);
+                try {
+                    this.blockEntityRenderDispatcher.render(blockEntity2, this.partialTick, poseStack, bufferSource);
+                } finally {
+                    poseStack.popPose();
+                }
+            }
+        }
+        bufferSource.endBatch();
+        // All block-entity BER calls for this stage have completed and the
+        // solid buffer has been flushed, while the world render pass and its
+        // matrices/textures are still valid.
+        CreateKineticBatchRenderer.flush();
+        if (cullEnabled) {
+            VRenderSystem.enableCull();
+        }
+    }
+
+    public void setPartialTick(float partialTick) {
+        this.partialTick = partialTick;
+    }
+
+    public void scheduleGraphUpdate() {
+        this.graphNeedsUpdate = true;
+    }
+
+    public boolean graphNeedsUpdate() {
+        return this.graphNeedsUpdate;
+    }
+
+    public int getVisibleSectionsCount() {
+        return this.sectionGraph.getSectionQueue().size();
+    }
+
+    public void setSectionDirty(int x, int y, int z, boolean flag) {
+        if (this.sectionGrid != null) {
+            this.sectionGrid.setDirty(x, y, z, flag);
+            this.renderRegionCache.remove(x, z);
+        }
+    }
+
+    public boolean setSectionDirtyIfResident(int x, int y, int z, boolean flag) {
+        if (this.sectionGrid == null) {
+            return false;
+        }
+        RenderSection target = this.sectionGrid.getSectionIfResident(x, y, z);
+        if (target == null) {
+            return false;
+        }
+        target.setDirty(flag);
+        this.scheduleGraphUpdate();
+        this.renderRegionCache.remove(x, z);
+        return true;
+    }
+
+    public SectionGrid getSectionGrid() {
+        return this.sectionGrid;
+    }
+
+    public ChunkAreaManager getChunkAreaManager() {
+        if (this.sectionGrid == null)
+            return null;
+        return this.sectionGrid.chunkAreaManager;
+    }
+
+    public TaskDispatcher getTaskDispatcher() {
+        return taskDispatcher;
+    }
+
+    public short getLastFrame() {
+        return this.sectionGraph.getLastFrame();
+    }
+
+    public int getRenderDistance() {
+        return this.renderDistance;
+    }
+
+    public String getChunkStatistics() {
+        if (this.sectionGraph == null) {
+            return null;
+        }
+
+        return this.sectionGraph.getStatistics();
+    }
+
+    public void cleanUp() {
+        TerrainSurfaceSmokeHarness.shutdown();
+        TerrainSurfaceManager.INSTANCE.resetWorld();
+        SceneManager.INSTANCE.resetWorld();
+        if (indirectBuffers != null)
+            Arrays.stream(indirectBuffers).forEach(Buffer::scheduleFree);
+    }
+
+    public static WorldRenderer getInstance() {
+        return INSTANCE;
+    }
+
+    public static ClientLevel getLevel() {
+        return INSTANCE.level;
+    }
+
+    public static Vec3 getCameraPos() {
+        return INSTANCE.cameraPos;
+    }
+
+    private TerrainSurfaceCandidate probeTerrainColumn(
+            net.vulkanmod.api.terrain.TerrainSurfaceChunkKey chunk,
+            int localX, int localZ, int maxYExclusive) {
+        ClientLevel activeLevel = this.level;
+        if (activeLevel == null
+                || !activeLevel.dimension().location().toString().equals(chunk.dimensionId())) {
+            return TerrainSurfaceCandidate.EMPTY;
+        }
+
+        int blockX = (chunk.chunkX() << 4) + localX;
+        int blockZ = (chunk.chunkZ() << 4) + localZ;
+        int probes = 0;
+        int startY = Math.min(maxYExclusive - 1, activeLevel.getMaxBuildHeight() - 1);
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos(blockX, startY, blockZ);
+        for (int y = startY; y >= activeLevel.getMinBuildHeight(); y--) {
+            pos.setY(y);
+            BlockState state = activeLevel.getBlockState(pos);
+            FluidState fluid = state.getFluidState();
+            probes++;
+            if (!TerrainSurfaceSemantics.isCandidate(state, fluid)) {
+                continue;
+            }
+            int biomeId = activeLevel.registryAccess()
+                    .registryOrThrow(net.minecraft.core.registries.Registries.BIOME)
+                    .getId(activeLevel.getBiome(pos).value());
+            return TerrainSurfaceCandidate.present(
+                    y,
+                    net.minecraft.world.level.block.Block.getId(state),
+                    biomeId,
+                    TerrainSurfaceSemantics.packedLight(activeLevel, pos),
+                    TerrainSurfaceSemantics.flags(state, fluid),
+                    y >> 4,
+                    probes);
+        }
+        return TerrainSurfaceCandidate.empty(probes);
+    }
+
+}

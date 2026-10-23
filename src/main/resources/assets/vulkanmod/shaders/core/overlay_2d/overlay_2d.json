@@ -1,0 +1,22 @@
+{
+  "blend": {
+    "func": "add",
+    "srcrgb": "srcalpha",
+    "dstrgb": "1-srcalpha"
+  },
+  "vertex": "overlay_2d",
+  "fragment": "overlay_2d",
+  "attributes": ["Position", "Color", "UV0"],
+  "samplers": [{ "name": "Sampler0" }],
+  "UBOs": [
+    { "type": "all", "binding": 0, "fields": [
+      { "name": "MVP", "type": "matrix4x4", "count": 16, "values": [
+        1.0, 0.0, 0.0, 0.0,
+        0.0, 1.0, 0.0, 0.0,
+        0.0, 0.0, 1.0, 0.0,
+        0.0, 0.0, 0.0, 1.0
+      ] },
+      { "name": "ColorModulator", "type": "float", "count": 4, "values": [1.0, 1.0, 1.0, 1.0] }
+    ] }
+  ]
+}
