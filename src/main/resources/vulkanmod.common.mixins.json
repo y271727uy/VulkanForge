@@ -1,0 +1,13 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "net.vulkanmod.mixin",
+  "refmap": "vulkanmod.refmap.json",
+  "compatibilityLevel": "JAVA_17",
+  "client": [
+    "screen.OptionsScreenM"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

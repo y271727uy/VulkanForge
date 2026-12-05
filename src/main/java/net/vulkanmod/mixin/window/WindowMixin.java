@@ -15,6 +15,7 @@ import net.vulkanmod.config.video.WindowMode;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.VRenderSystem;
 import net.vulkanmod.vulkan.Vulkan;
+import net.vulkanmod.compat.forge.EarlyDisplayBridge;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GLCapabilities;
 import org.slf4j.Logger;
@@ -70,6 +71,9 @@ public abstract class WindowMixin {
 
         boolean undecoratedWayland = (Platform.isGnome() | Platform.isWeston() | Platform.isGeneric()) && Platform.isWayLand();
         GLFW.glfwWindowHint(GLFW_DECORATED, undecoratedWayland ? GLFW_FALSE : GLFW_TRUE);
+        // While Forge's early window shows the loading screen, keep this window hidden; it is shown once
+        // loading finishes (EarlyDisplayBridge.handOver) so startup looks the same as with OpenGL.
+        GLFW.glfwWindowHint(GLFW.GLFW_VISIBLE, EarlyDisplayBridge.isEarlyDisplayActive() ? GLFW_FALSE : GLFW_TRUE);
 
         long window = GLFW.glfwCreateWindow(width.getAsInt(), height.getAsInt(), title.get(), monitor.getAsLong(), 0L);
         if (window == 0L) {

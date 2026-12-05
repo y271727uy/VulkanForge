@@ -1,0 +1,6 @@
+{
+  "vulkanmod.backend.vulkan": "Vulkan",
+  "vulkanmod.backend.opengl": "OpenGL",
+  "vulkanmod.options.backend": "渲染后端",
+  "vulkanmod.options.backend.tooltip": "重启游戏后生效。选择 OpenGL 会完全停用 VulkanMod 的渲染器，改用原版渲染。"
+}

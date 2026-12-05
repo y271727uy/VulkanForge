@@ -121,11 +121,14 @@ def mixinSourceExcludes = [
 
 tasks.register('validateMixinConfig') {
     group = 'verification'
-    description = 'Checks that compiled top-level mixins are registered in vulkanmod.mixins.json.'
+    description = 'Checks that compiled top-level mixins are registered in a VulkanMod mixin config.'
 
     doLast {
-        def mixinConfig = new groovy.json.JsonSlurper().parse(file('src/main/resources/vulkanmod.mixins.json'))
-        def registeredMixins = ((mixinConfig.mixins ?: []) + (mixinConfig.client ?: []) + (mixinConfig.server ?: [])).toSet()
+        def registeredMixins = [] as Set
+        ['vulkanmod.mixins.json', 'vulkanmod.common.mixins.json'].each { configName ->
+            def mixinConfig = new groovy.json.JsonSlurper().parse(file("src/main/resources/${configName}"))
+            registeredMixins.addAll((mixinConfig.mixins ?: []) + (mixinConfig.client ?: []) + (mixinConfig.server ?: []))
+        }
 
         def mixinRoot = file('src/main/java/net/vulkanmod/mixin')
         if (!mixinRoot.exists()) {
@@ -173,14 +176,17 @@ tasks.register('validateMixinConfig') {
 
         def missing = (discoveredMixins - registeredMixins).sort()
         if (!missing.isEmpty()) {
-            throw new GradleException("Missing mixins in vulkanmod.mixins.json: ${missing.join(', ')}")
+            throw new GradleException("Mixins not registered in any mixin config: ${missing.join(', ')}")
         }
     }
 }
 
 mixin {
     add sourceSets.main, 'vulkanmod.refmap.json'
+    // Renderer mixins: applied only with the Vulkan backend (gated by MixinPlugin).
     config 'vulkanmod.mixins.json'
+    // Backend-neutral mixins (VulkanMod settings screen entry): applied with either backend.
+    config 'vulkanmod.common.mixins.json'
 }
 
 repositories {
@@ -281,7 +287,7 @@ jar {
                 'Implementation-Title'    : project.name,
                 'Implementation-Version'  : project.version,
                 'Implementation-Vendor'   : project.mod_authors,
-                'MixinConfigs'            : 'vulkanmod.mixins.json'
+                'MixinConfigs'            : 'vulkanmod.mixins.json,vulkanmod.common.mixins.json'
         ])
     }
     from('LICENSE') {
@@ -338,6 +344,7 @@ tasks.register('verifyExternalArtifactPackaging') {
         def requiredEntries = [
                 'META-INF/mods.toml',
                 'vulkanmod.mixins.json',
+                'vulkanmod.common.mixins.json',
                 'vulkanmod.refmap.json',
                 'net/vulkanmod/mixin/fix/LoadingOverlayM.class',
                 'net/vulkanmod/mixin/fix/ForgeLoadingOverlayM.class'

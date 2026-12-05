@@ -1,33 +1,45 @@
 package net.vulkanmod.mixin.fix;
 
-import net.vulkanmod.Initializer;
+import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.gui.screens.TitleScreen;
-import net.minecraft.network.chat.Component;
+import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ReloadInstance;
+import net.minecraft.util.Mth;
 import net.minecraftforge.client.loading.ForgeLoadingOverlay;
 import net.minecraftforge.fml.earlydisplay.DisplayWindow;
 import net.minecraftforge.fml.loading.progress.ProgressMeter;
-import net.vulkanmod.util.LoadingFontBootstrap;
-import net.vulkanmod.compat.render.RenderStateSnapshot;
-import net.vulkanmod.vulkan.VRenderSystem;
-import org.lwjgl.glfw.GLFW;
+import net.vulkanmod.compat.forge.EarlyDisplayBridge;
+import net.vulkanmod.compat.forge.EarlyDisplayBridge.SceneSnapshot;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-import java.lang.reflect.Field;
 import java.util.Optional;
 import java.util.function.Consumer;
 
+/**
+ * Under Vulkan the Minecraft window is created hidden and Forge's early window keeps drawing the loading screen on
+ * its own GL context (see {@link EarlyDisplayBridge}), so startup looks the same as with OpenGL.
+ * <p>
+ * The ending follows {@code ForgeLoadingOverlay}: once loading is done the loading screen stays for one second
+ * (the early window keeps showing it live), then its last frame is copied into a regular texture, the Vulkan
+ * window is shown drawing that very frame over the title screen, and it fades out over one more second.
+ */
 @Mixin(value = ForgeLoadingOverlay.class, remap = false)
 public abstract class ForgeLoadingOverlayM {
+    @Unique private static final ResourceLocation VULKANMOD$SNAPSHOT = new ResourceLocation("vulkanmod", "early_display_snapshot");
+    /** Frames the Vulkan window draws (hidden, then shown) before the early window goes away, so no blank frame shows. */
+    @Unique private static final int VULKANMOD$SHOW_AFTER_FRAMES = 2;
+    @Unique private static final int VULKANMOD$RETIRE_AFTER_FRAMES = 4;
+
     @Shadow(remap = false) @Final private Minecraft minecraft;
     @Shadow(remap = false) @Final private DisplayWindow displayWindow;
     @Shadow(remap = false) @Final private ReloadInstance reload;
@@ -35,96 +47,134 @@ public abstract class ForgeLoadingOverlayM {
     @Shadow(remap = false) @Final private ProgressMeter progress;
     @Shadow(remap = false) private long fadeOutStart;
 
-    private boolean vulkanmod$earlyDisplayHidden;
+    @Unique private boolean vulkanmod$captured;
+    @Unique private SceneSnapshot vulkanmod$snapshot;
+    @Unique private long vulkanmod$fadeStart = -1L;
+    @Unique private int vulkanmod$framesDrawn;
+    @Unique private boolean vulkanmod$retired;
+
+    @Redirect(method = "<init>", at = @At(value = "INVOKE",
+            target = "Lnet/minecraftforge/fml/earlydisplay/DisplayWindow;addMojangTexture(I)V", remap = false), remap = false)
+    private void vulkanmod$addMojangLogoToEarlyContext(DisplayWindow window, int minecraftTextureId) {
+        // Minecraft's texture id means nothing in the early window's own GL context under Vulkan.
+        EarlyDisplayBridge.addMojangLogo(window, Minecraft.getInstance().getResourceManager());
+    }
 
     @Inject(method = {"render", "m_88315_"}, at = @At("HEAD"), cancellable = true, remap = false)
     private void vulkanmod$renderWithoutEarlyDisplayGl(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick, CallbackInfo ci) {
         ci.cancel();
-        RenderStateSnapshot previousGuiState = RenderStateSnapshot.capture(RenderStateSnapshot.Profile.GUI_ROOT);
-        VRenderSystem.setGuiRenderPass(true);
-        try {
-            this.vulkanmod$render(guiGraphics);
-        } finally {
-            guiGraphics.flush();
-            previousGuiState.restore();
-        }
+        this.vulkanmod$render(guiGraphics, partialTick);
     }
 
-    private void vulkanmod$render(GuiGraphics guiGraphics) {
-        this.vulkanmod$hideEarlyDisplayWindow();
+    @Unique
+    private void vulkanmod$render(GuiGraphics guiGraphics, float partialTick) {
+        // Feeds the "Minecraft Progress" bar drawn by the early window.
+        this.progress.setAbsolute(Mth.clamp((int)(this.reload.getActualProgress() * 100.0F), 0, 100));
 
-        float actualProgress = this.reload.getActualProgress();
-        this.progress.setAbsolute(Math.max(0, Math.min(100, (int)(actualProgress * 100.0F))));
-
-        int width = guiGraphics.guiWidth();
-        int height = guiGraphics.guiHeight();
-        int barWidth = Math.min(240, width - 80);
-        int barHeight = 8;
-        int left = (width - barWidth) / 2;
-        int top = height / 2 + 24;
-        int progressWidth = Math.max(0, Math.min(barWidth, Math.round(actualProgress * (float)barWidth)));
-
-        guiGraphics.fill(0, 0, width, height, 0xFF101010);
-        if (LoadingFontBootstrap.ensureDefaultFont(this.minecraft)) {
-            guiGraphics.drawCenteredString(this.minecraft.font, Component.literal("Loading resources..."), width / 2, height / 2 - 18, 0xFFFFFFFF);
+        if (this.fadeOutStart == -1L && this.reload.isDone()) {
+            this.vulkanmod$finishReload(guiGraphics);
         }
-        guiGraphics.fill(left, top, left + barWidth, top + barHeight, 0xFF303030);
-        guiGraphics.fill(left, top, left + progressWidth, top + barHeight, 0xFFFFFFFF);
-
-        if (!this.reload.isDone()) {
-            return;
-        }
-
         if (this.fadeOutStart == -1L) {
-            this.progress.complete();
-            this.fadeOutStart = Util.getMillis();
-
-            try {
-                this.reload.checkExceptions();
-                this.onFinish.accept(Optional.empty());
-            } catch (Throwable throwable) {
-                this.onFinish.accept(Optional.of(throwable));
-            }
-        }
-
-        Screen screen = this.minecraft.screen;
-        boolean hasActiveWorldTransition = this.minecraft.level != null
-                || this.minecraft.getSingleplayerServer() != null
-                || this.minecraft.getConnection() != null;
-
-        if (screen instanceof TitleScreen && hasActiveWorldTransition) {
-            this.minecraft.setScreen(null);
-            screen = null;
-        }
-
-        if (screen == null && !hasActiveWorldTransition) {
-            screen = new TitleScreen();
-            this.minecraft.setScreen(screen);
-        }
-
-        this.minecraft.setOverlay(null);
-        if (screen != null) {
-            screen.init(this.minecraft, width, height);
-        }
-    }
-
-    private void vulkanmod$hideEarlyDisplayWindow() {
-        if (this.vulkanmod$earlyDisplayHidden) {
             return;
         }
 
-        this.vulkanmod$earlyDisplayHidden = true;
-
-        try {
-            Field windowField = DisplayWindow.class.getDeclaredField("window");
-            windowField.setAccessible(true);
-            long window = windowField.getLong(this.displayWindow);
-
-            if (window != 0L) {
-                GLFW.glfwHideWindow(window);
-            }
-        } catch (ReflectiveOperationException | RuntimeException exception) {
-            Initializer.LOGGER.warn("Unable to hide Forge early display window", exception);
+        float timer = (Util.getMillis() - this.fadeOutStart) / 1000.0F;
+        if (timer < 1.0F) {
+            return; // Forge's hold: the early window still shows the finished loading screen.
         }
+
+        if (!this.vulkanmod$captured) {
+            this.vulkanmod$captured = true;
+            this.vulkanmod$captureSnapshot();
+            this.vulkanmod$fadeStart = Util.getMillis();
+        }
+
+        // Fade measured from the first Vulkan frame, so the whole second of fading is actually seen.
+        float fade = 1.0F - Mth.clamp((Util.getMillis() - this.vulkanmod$fadeStart) / 1000.0F, 0.0F, 1.0F);
+        if (this.minecraft.screen != null) {
+            this.minecraft.screen.render(guiGraphics, 0, 0, partialTick);
+        }
+        if (this.vulkanmod$snapshot != null) {
+            this.vulkanmod$drawSnapshot(guiGraphics, fade);
+        }
+
+        this.vulkanmod$framesDrawn++;
+        if (this.vulkanmod$framesDrawn == VULKANMOD$SHOW_AFTER_FRAMES) {
+            EarlyDisplayBridge.showMinecraftWindow(this.minecraft.getWindow().getWindow(), this.displayWindow);
+        }
+        if (this.vulkanmod$framesDrawn >= VULKANMOD$RETIRE_AFTER_FRAMES && !this.vulkanmod$retired) {
+            this.vulkanmod$retired = true;
+            EarlyDisplayBridge.retire(this.displayWindow);
+        }
+
+        if (fade <= 0.0F && this.vulkanmod$retired) {
+            this.minecraft.setOverlay(null);
+            if (this.vulkanmod$snapshot != null) {
+                this.minecraft.getTextureManager().release(VULKANMOD$SNAPSHOT);
+                this.vulkanmod$snapshot = null;
+            }
+        }
+    }
+
+    @Unique
+    private void vulkanmod$finishReload(GuiGraphics guiGraphics) {
+        this.progress.complete();
+        this.fadeOutStart = Util.getMillis();
+        try {
+            this.reload.checkExceptions();
+            this.onFinish.accept(Optional.empty());
+        } catch (Throwable throwable) {
+            this.onFinish.accept(Optional.of(throwable));
+        }
+
+        // Vanilla has already chosen the initial screen; like Forge, only lay it out for the current size.
+        if (this.minecraft.screen != null) {
+            this.minecraft.screen.init(this.minecraft, guiGraphics.guiWidth(), guiGraphics.guiHeight());
+        }
+    }
+
+    @Unique
+    private void vulkanmod$captureSnapshot() {
+        SceneSnapshot snapshot = EarlyDisplayBridge.captureScene(this.displayWindow);
+        if (snapshot == null) {
+            return;
+        }
+        this.minecraft.getTextureManager().register(VULKANMOD$SNAPSHOT, new DynamicTexture(snapshot.image()));
+        this.vulkanmod$snapshot = snapshot;
+    }
+
+    /** Same placement as Forge's {@code EarlyFramebuffer.draw}, in framebuffer pixels; background around it. */
+    @Unique
+    private void vulkanmod$drawSnapshot(GuiGraphics guiGraphics, float fade) {
+        if (fade <= 0.0F) {
+            return;
+        }
+        SceneSnapshot s = this.vulkanmod$snapshot;
+        int fbWidth = this.minecraft.getWindow().getWidth();
+        int fbHeight = this.minecraft.getWindow().getHeight();
+        float scale = s.sceneScale() * Math.min((float)fbWidth / s.sceneWidth(), (float)fbHeight / s.sceneHeight()) / 2.0F;
+        int left = Mth.clamp((int)(fbWidth * 0.5F - scale * s.sceneWidth()), 0, fbWidth);
+        int top = Mth.clamp((int)(fbHeight * 0.5F - scale * s.sceneHeight()), 0, fbHeight);
+        int right = Mth.clamp((int)(fbWidth * 0.5F + scale * s.sceneWidth()), 0, fbWidth);
+        int bottom = Mth.clamp((int)(fbHeight * 0.5F + scale * s.sceneHeight()), 0, fbHeight);
+        int texWidth = s.sceneWidth() * s.sceneScale();
+        int texHeight = s.sceneHeight() * s.sceneScale();
+        int background = ((int)(fade * 255.0F) << 24) | (s.backgroundArgb() & 0xFFFFFF);
+
+        float guiScale = (float)this.minecraft.getWindow().getGuiScale();
+        guiGraphics.pose().pushPose();
+        guiGraphics.pose().translate(0.0F, 0.0F, 1000.0F);
+        guiGraphics.pose().scale(1.0F / guiScale, 1.0F / guiScale, 1.0F);
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        guiGraphics.fill(0, 0, fbWidth, top, background);
+        guiGraphics.fill(0, bottom, fbWidth, fbHeight, background);
+        guiGraphics.fill(0, top, left, bottom, background);
+        guiGraphics.fill(right, top, fbWidth, bottom, background);
+        guiGraphics.setColor(1.0F, 1.0F, 1.0F, fade);
+        guiGraphics.blit(VULKANMOD$SNAPSHOT, left, top, right - left, bottom - top, 0.0F, 0.0F, texWidth, texHeight, texWidth, texHeight);
+        guiGraphics.setColor(1.0F, 1.0F, 1.0F, 1.0F);
+        guiGraphics.flush();
+        guiGraphics.pose().popPose();
     }
 }

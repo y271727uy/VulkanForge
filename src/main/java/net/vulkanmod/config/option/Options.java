@@ -6,6 +6,8 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.client.ParticleStatus;
 import net.vulkanmod.Initializer;
 import net.vulkanmod.config.Config;
+import net.vulkanmod.backend.BackendSelection;
+import net.vulkanmod.backend.RenderBackend;
 import net.vulkanmod.config.gui.OptionBlock;
 import net.vulkanmod.config.video.VideoModeManager;
 import net.vulkanmod.config.video.VideoModeSet;
@@ -26,6 +28,10 @@ public abstract class Options {
     static net.minecraft.client.Options minecraftOptions = minecraft.options;
 
     public static OptionBlock[] getVideoOpts() {
+        if (BackendSelection.isOpenGl()) {
+            return getOpenGlVideoOpts();
+        }
+
         var videoMode = config.videoMode;
         var videoModeSet = VideoModeManager.getFromVideoMode(videoMode);
 
@@ -78,6 +84,7 @@ public abstract class Options {
 
         return new OptionBlock[]{
                 new OptionBlock("", new Option<?>[]{
+                        backendOption(),
                         resolutionOption,
                         RefreshRate,
                         new CyclingOption<>(Component.translatable("vulkanmod.options.windowMode"),
@@ -92,59 +99,136 @@ public abstract class Options {
                                 },
                                 () -> WindowMode.fromValue(config.windowMode))
                                 .setTranslator(value -> Component.translatable(WindowMode.getComponentName(value))),
-                        new RangeOption(Component.translatable("options.framerateLimit"),
-                                        10, 260, 10,
-                                        value -> Component.nullToEmpty(value == 260 ?
-                                                                               Component.translatable(
-                                                                                                "options.framerateLimit.max")
-                                                                                        .getString() :
-                                                                               String.valueOf(value)),
-                                        value -> {
-                                            minecraftOptions.framerateLimit().set(value);
-                                        },
-                                        () -> minecraftOptions.framerateLimit().get()),
-                        new SwitchOption(Component.translatable("options.vsync"),
-                                         value -> {
-                                             minecraftOptions.enableVsync().set(value);
-                                             window.updateVsync(value);
-                                         },
-                                         () -> minecraftOptions.enableVsync().get()),
+                        framerateLimitOption(),
+                        vsyncOption(),
                 }),
+                interfaceBlock(),
+                indicatorsBlock()
+        };
+    }
+
+    /** Rendering backend selection. Applied on the next launch (cold switch), see {@link BackendSelection}. */
+    private static Option<?> backendOption() {
+        return new CyclingOption<>(Component.translatable("vulkanmod.options.backend"),
+                RenderBackend.values(),
+                BackendSelection::setNext,
+                BackendSelection::next)
+                .setTranslator(value -> Component.translatable(value.translationKey()))
+                .setTooltip(Component.translatable("vulkanmod.options.backend.tooltip"));
+    }
+
+    private static Option<?> framerateLimitOption() {
+        return new RangeOption(Component.translatable("options.framerateLimit"),
+                        10, 260, 10,
+                        value -> Component.nullToEmpty(value == 260 ?
+                                                               Component.translatable(
+                                                                                "options.framerateLimit.max")
+                                                                        .getString() :
+                                                               String.valueOf(value)),
+                        value -> {
+                            minecraftOptions.framerateLimit().set(value);
+                        },
+                        () -> minecraftOptions.framerateLimit().get());
+    }
+
+    private static Option<?> vsyncOption() {
+        return new SwitchOption(Component.translatable("options.vsync"),
+                         value -> {
+                             minecraftOptions.enableVsync().set(value);
+                             window.updateVsync(value);
+                         },
+                         () -> minecraftOptions.enableVsync().get());
+    }
+
+    private static OptionBlock interfaceBlock() {
+        return new OptionBlock("", new Option<?>[]{
+                new RangeOption(Component.translatable("options.guiScale"),
+                                0, window.calculateScale(0, minecraft.isEnforceUnicode()), 1,
+                                value -> Component.translatable((value == 0)
+                                                                        ? "options.guiScale.auto"
+                                                                        : String.valueOf(value)),
+                                value -> {
+                                    minecraftOptions.guiScale().set(value);
+                                    minecraft.resizeDisplay();
+                                },
+                                () -> (minecraftOptions.guiScale().get())),
+                new RangeOption(Component.translatable("options.gamma"),
+                                0, 100, 1,
+                                value -> Component.translatable(switch (value) {
+                                    case 0 -> "options.gamma.min";
+                                    case 50 -> "options.gamma.default";
+                                    case 100 -> "options.gamma.max";
+                                    default -> String.valueOf(value);
+                                }),
+                                value -> minecraftOptions.gamma().set(value * 0.01),
+                                () -> (int) (minecraftOptions.gamma().get() * 100.0)),
+        });
+    }
+
+    private static OptionBlock indicatorsBlock() {
+        return new OptionBlock("", new Option<?>[]{
+                new SwitchOption(Component.translatable("options.viewBobbing"),
+                                 (value) -> minecraftOptions.bobView().set(value),
+                                 () -> minecraftOptions.bobView().get()),
+                new CyclingOption<>(Component.translatable("options.attackIndicator"),
+                                    AttackIndicatorStatus.values(),
+                                    value -> minecraftOptions.attackIndicator().set(value),
+                                    () -> minecraftOptions.attackIndicator().get())
+                        .setTranslator(value -> Component.translatable(value.getKey())),
+                new SwitchOption(Component.translatable("options.autosaveIndicator"),
+                                 value -> minecraftOptions.showAutosaveIndicator().set(value),
+                                 () -> minecraftOptions.showAutosaveIndicator().get()),
+        });
+    }
+
+    private static Option<?> ambientOcclusionOption() {
+        if (BackendSelection.isOpenGl()) {
+            // Vanilla renderer: VulkanMod's sub-block light pipeline is not active, offer the plain on/off option.
+            return new SwitchOption(Component.translatable("options.ao"),
+                    value -> {
+                        minecraftOptions.ambientOcclusion().set(value);
+                        minecraft.levelRenderer.allChanged();
+                    },
+                    () -> minecraftOptions.ambientOcclusion().get());
+        }
+        return new CyclingOption<>(Component.translatable("options.ao"),
+                            new Integer[]{LightMode.FLAT, LightMode.SMOOTH, LightMode.SUB_BLOCK},
+                            (value) -> {
+                                if (value > LightMode.FLAT)
+                                    minecraftOptions.ambientOcclusion().set(true);
+                                else
+                                    minecraftOptions.ambientOcclusion().set(false);
+
+                                config.ambientOcclusion = value;
+
+                                minecraft.levelRenderer.allChanged();
+                            },
+                            () -> config.ambientOcclusion)
+                .setTranslator(value -> Component.translatable(switch (value) {
+                    case LightMode.FLAT -> "options.off";
+                    case LightMode.SMOOTH -> "options.on";
+                    case LightMode.SUB_BLOCK -> "vulkanmod.options.ao.subBlock";
+                    default -> "vulkanmod.options.unknown";
+                }))
+                .setTooltip(Component.translatable("vulkanmod.options.ao.subBlock.tooltip"));
+    }
+
+    /**
+     * Video page for the OpenGL backend. Only options acting on vanilla state are offered: resolution,
+     * refresh rate and window modes rely on VulkanMod's window hooks, which are not installed under OpenGL.
+     */
+    private static OptionBlock[] getOpenGlVideoOpts() {
+        return new OptionBlock[]{
                 new OptionBlock("", new Option<?>[]{
-                        new RangeOption(Component.translatable("options.guiScale"),
-                                        0, window.calculateScale(0, minecraft.isEnforceUnicode()), 1,
-                                        value -> Component.translatable((value == 0)
-                                                                                ? "options.guiScale.auto"
-                                                                                : String.valueOf(value)),
-                                        value -> {
-                                            minecraftOptions.guiScale().set(value);
-                                            minecraft.resizeDisplay();
-                                        },
-                                        () -> (minecraftOptions.guiScale().get())),
-                        new RangeOption(Component.translatable("options.gamma"),
-                                        0, 100, 1,
-                                        value -> Component.translatable(switch (value) {
-                                            case 0 -> "options.gamma.min";
-                                            case 50 -> "options.gamma.default";
-                                            case 100 -> "options.gamma.max";
-                                            default -> String.valueOf(value);
-                                        }),
-                                        value -> minecraftOptions.gamma().set(value * 0.01),
-                                        () -> (int) (minecraftOptions.gamma().get() * 100.0)),
+                        backendOption(),
+                        new SwitchOption(Component.translatable("options.fullscreen"),
+                                         value -> minecraftOptions.fullscreen().set(value),
+                                         () -> minecraftOptions.fullscreen().get()),
+                        framerateLimitOption(),
+                        vsyncOption(),
                 }),
-                new OptionBlock("", new Option<?>[]{
-                        new SwitchOption(Component.translatable("options.viewBobbing"),
-                                         (value) -> minecraftOptions.bobView().set(value),
-                                         () -> minecraftOptions.bobView().get()),
-                        new CyclingOption<>(Component.translatable("options.attackIndicator"),
-                                            AttackIndicatorStatus.values(),
-                                            value -> minecraftOptions.attackIndicator().set(value),
-                                            () -> minecraftOptions.attackIndicator().get())
-                                .setTranslator(value -> Component.translatable(value.getKey())),
-                        new SwitchOption(Component.translatable("options.autosaveIndicator"),
-                                         value -> minecraftOptions.showAutosaveIndicator().set(value),
-                                         () -> minecraftOptions.showAutosaveIndicator().get()),
-                })
+                interfaceBlock(),
+                indicatorsBlock()
         };
     }
 
@@ -181,26 +265,7 @@ public abstract class Options {
                                             value -> minecraftOptions.cloudStatus().set(value),
                                             () -> minecraftOptions.cloudStatus().get())
                                 .setTranslator(value -> Component.translatable(value.getKey())),
-                        new CyclingOption<>(Component.translatable("options.ao"),
-                                            new Integer[]{LightMode.FLAT, LightMode.SMOOTH, LightMode.SUB_BLOCK},
-                                            (value) -> {
-                                                if (value > LightMode.FLAT)
-                                                    minecraftOptions.ambientOcclusion().set(true);
-                                                else
-                                                    minecraftOptions.ambientOcclusion().set(false);
-
-                                                config.ambientOcclusion = value;
-
-                                                minecraft.levelRenderer.allChanged();
-                                            },
-                                            () -> config.ambientOcclusion)
-                                .setTranslator(value -> Component.translatable(switch (value) {
-                                    case LightMode.FLAT -> "options.off";
-                                    case LightMode.SMOOTH -> "options.on";
-                                    case LightMode.SUB_BLOCK -> "vulkanmod.options.ao.subBlock";
-                                    default -> "vulkanmod.options.unknown";
-                                }))
-                                .setTooltip(Component.translatable("vulkanmod.options.ao.subBlock.tooltip")),
+                        ambientOcclusionOption(),
                         new RangeOption(Component.translatable("options.biomeBlendRadius"),
                                         0, 7, 1,
                                         value -> {

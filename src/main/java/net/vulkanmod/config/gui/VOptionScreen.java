@@ -17,7 +17,8 @@ import net.vulkanmod.config.gui.widget.VAbstractWidget;
 import net.vulkanmod.config.gui.widget.VButtonWidget;
 import net.vulkanmod.config.option.OptionPage;
 import net.vulkanmod.config.option.Options;
-import net.vulkanmod.vulkan.VRenderSystem;
+import com.mojang.blaze3d.systems.RenderSystem;
+import net.vulkanmod.backend.BackendSelection;
 import net.vulkanmod.vulkan.util.ColorUtil;
 
 import java.util.ArrayList;
@@ -67,6 +68,11 @@ public class VOptionScreen extends Screen {
                 Options.getGraphicsOpts()
         );
         this.optionPages.add(page);
+
+        // Optimization and other pages configure the Vulkan renderer only.
+        if (BackendSelection.isOpenGl()) {
+            return;
+        }
 
         page = new OptionPage(
                 Component.translatable("vulkanmod.options.pages.optimizations").getString(),
@@ -254,7 +260,8 @@ public class VOptionScreen extends Screen {
     @Override
     public void render(GuiGraphics guiGraphics, int mouseX, int mouseY, float delta) {
         GuiRenderer.guiGraphics = guiGraphics;
-        VRenderSystem.enableBlend();
+        // Backend-neutral: under Vulkan RenderSystem.enableBlend is routed to VRenderSystem by RenderSystemMixin.
+        RenderSystem.enableBlend();
 
         this.renderBackground(guiGraphics);
 

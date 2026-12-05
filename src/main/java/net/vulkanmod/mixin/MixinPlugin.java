@@ -1,5 +1,7 @@
 package net.vulkanmod.mixin;
 
+import net.vulkanmod.backend.BackendSelection;
+
 import net.vulkanmod.compat.CompatEnvironment;
 import net.vulkanmod.compat.CompatModDetection;
 import net.vulkanmod.compat.flywheel.FlywheelCompatAdapter;
@@ -30,9 +32,16 @@ public class MixinPlugin implements IMixinConfigPlugin {
     private boolean needsResourceKeyLocationAlias;
     private boolean supportedFlywheelLoaded;
     private boolean supportedCreateLoaded;
+    private boolean openGlBackend;
 
     @Override
     public void onLoad(String mixinPackage) {
+        // This plugin belongs to the renderer config (vulkanmod.mixins.json). With the OpenGL backend selected
+        // none of its mixins are applied this session; backend-neutral mixins live in vulkanmod.common.mixins.json.
+        this.openGlBackend = BackendSelection.isOpenGl();
+        if (this.openGlBackend) {
+            return;
+        }
         this.indigoLoaded = isModLoaded(INDIGO_MOD_ID);
         CompatEnvironment environment = CompatModDetection.snapshot();
         FlywheelCompatAdapter.observeEnvironment(environment);
@@ -52,6 +61,9 @@ public class MixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        if (this.openGlBackend) {
+            return false;
+        }
         if ("net.vulkanmod.mixin.screen.ForgeGuiAuditM".equals(mixinClassName)) {
             return Boolean.getBoolean("vulkanmod.devMode")
                     && "gui_final".equals(System.getProperty("vulkanmod.devCameraSequenceKind"));

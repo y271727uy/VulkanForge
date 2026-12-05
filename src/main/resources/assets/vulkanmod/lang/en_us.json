@@ -47,5 +47,10 @@
   "vulkanmod.options.builderThreads": "Chunk Builder Threads",
   "vulkanmod.options.builderThreads.auto": "Auto",
 
-  "vulkanmod.options.textureAnimations": "Texture Animations"
+  "vulkanmod.options.textureAnimations": "Texture Animations",
+
+  "vulkanmod.backend.vulkan": "Vulkan",
+  "vulkanmod.backend.opengl": "OpenGL",
+  "vulkanmod.options.backend": "Rendering Backend",
+  "vulkanmod.options.backend.tooltip": "Takes effect after restarting the game. OpenGL fully disables VulkanMod's renderer and uses vanilla rendering."
 }

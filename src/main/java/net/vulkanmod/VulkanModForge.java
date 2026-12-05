@@ -1,5 +1,8 @@
 package net.vulkanmod;
 
+import net.vulkanmod.backend.BackendSelection;
+import org.apache.logging.log4j.LogManager;
+
 import net.minecraft.client.gui.screens.MenuScreens;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Inventory;
@@ -22,14 +25,21 @@ public class VulkanModForge {
     @SuppressWarnings("removal")
     public VulkanModForge() {
         IEventBus modEventBus = FMLJavaModLoadingContext.get().getModEventBus();
+        // Registered in both backends so registry contents stay identical regardless of the selection.
         VulkanModMenus.REGISTRY.register(modEventBus);
+        if (BackendSelection.isOpenGl()) {
+            LogManager.getLogger("VulkanMod").info("OpenGL backend selected: VulkanMod renderer is disabled for this session");
+            // The VulkanMod settings screen stays available (common mixin config) so the backend can be switched
+            // back; it reads and writes the shared settings file.
+            DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () ->
+                    Initializer.ensureEarlyConfig(FMLPaths.CONFIGDIR.get(), modVersion()));
+            return;
+        }
         ExtensionBootstrap.registerModBusListeners(modEventBus);
         DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> {
             Initializer.ensureEarlyConfig(
                     FMLPaths.CONFIGDIR.get(),
-                    ModList.get().getModContainerById(MOD_ID)
-                            .map(container -> container.getModInfo().getVersion().toString())
-                            .orElse("unknown")
+                    modVersion()
             );
             modEventBus.addListener(this::onClientSetup);
         });
@@ -39,9 +49,7 @@ public class VulkanModForge {
         event.enqueueWork(() -> {
             Initializer.initClient(
                     FMLPaths.CONFIGDIR.get(),
-                    ModList.get().getModContainerById(MOD_ID)
-                            .map(container -> container.getModInfo().getVersion().toString())
-                            .orElse("unknown")
+                    modVersion()
             );
             ExtensionBootstrap.initialize(FMLPaths.CONFIGDIR.get());
             MenuScreens.register(VulkanModMenus.EXAMPLE_MENU.get(), new MenuScreens.ScreenConstructor<net.vulkanmod.inventory.ExampleMenu, ExampleContainerScreen>() {
@@ -51,5 +59,11 @@ public class VulkanModForge {
                 }
             });
         });
+    }
+
+    private static String modVersion() {
+        return ModList.get().getModContainerById(MOD_ID)
+                .map(container -> container.getModInfo().getVersion().toString())
+                .orElse("unknown");
     }
 }

@@ -88,7 +88,6 @@
     "screen.GuiGraphicsM",
     "screen.GuiM",
     "screen.InventoryScreenM",
-    "screen.OptionsScreenM",
     "screen.ScreenM",
     "screen.ToastComponentM",
     "screen.ToastInstanceM",
