@@ -1,5 +1,7 @@
 package net.vulkanmod.mixin.render;
 
+import net.vulkanmod.backend.BackendSelection;
+import net.vulkanmod.backend.VulkanStartFailure;
 import net.vulkanmod.compat.blaze3d.systems.GpuDevice;
 import net.vulkanmod.compat.opengl.GlCompatRuntime;
 import com.mojang.blaze3d.pipeline.RenderCall;
@@ -59,12 +61,22 @@ public abstract class RenderSystemMixin {
     public static void initRenderer(int debugVerbosity, boolean debugSync) {
         renderThread.setPriority(Thread.NORM_PRIORITY + 2);
 
-        VRenderSystem.initRenderer();
-        GpuDevice device = new VkGpuDevice(debugVerbosity, debugSync);
-        apiDescription = device.getImplementationInformation();
+        try {
+            if (Boolean.getBoolean("vulkanmod.devFailVulkanStart")) {
+                // Dev switch for testing the automatic OpenGL fallback.
+                throw new IllegalStateException("Simulated Vulkan start failure (-Dvulkanmod.devFailVulkanStart)");
+            }
+            VRenderSystem.initRenderer();
+            GpuDevice device = new VkGpuDevice(debugVerbosity, debugSync);
+            apiDescription = device.getImplementationInformation();
 
-        Renderer.initRenderer();
-        GlCompatRuntime.installIfEnabled();
+            Renderer.initRenderer();
+            GlCompatRuntime.installIfEnabled();
+        } catch (RuntimeException | Error e) {
+            VulkanStartFailure.report(e);
+            throw e;
+        }
+        BackendSelection.markVulkanInitFinished();
     }
 
     /**

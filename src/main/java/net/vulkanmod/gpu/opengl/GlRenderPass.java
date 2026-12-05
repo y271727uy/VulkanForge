@@ -1,0 +1,173 @@
+package net.vulkanmod.gpu.opengl;
+
+import com.mojang.blaze3d.platform.GlStateManager;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.BufferUploader;
+import com.mojang.blaze3d.vertex.VertexFormat;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.ShaderInstance;
+import net.vulkanmod.gpu.BlendFunction;
+import net.vulkanmod.gpu.DepthTestFunction;
+import net.vulkanmod.gpu.DynamicTransforms;
+import net.vulkanmod.gpu.GpuBuffer;
+import org.joml.Matrix4fc;
+import net.vulkanmod.gpu.GpuTextureView;
+import net.vulkanmod.gpu.RenderPipeline;
+import net.vulkanmod.gpu.VanillaShaders;
+import net.vulkanmod.gpu.backend.RenderPassBackend;
+import org.jetbrains.annotations.Nullable;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL15;
+import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL32;
+
+import java.util.OptionalDouble;
+import java.util.OptionalInt;
+
+final class GlRenderPass implements RenderPassBackend {
+    private final GlDeviceBackend device;
+    private final boolean targeted;
+    private final int previousFramebuffer;
+    private final int[] previousViewport = new int[4];
+    private final GlTexture[] textures = new GlTexture[12];
+    private RenderPipeline pipeline;
+    private GlBuffer vertexBuffer;
+    private GlBuffer indexBuffer;
+    private VertexFormat.IndexType indexType;
+
+    GlRenderPass(GlDeviceBackend device, @Nullable GlTexture color, OptionalInt clearColor,
+                 @Nullable GlTexture depth, OptionalDouble clearDepth) {
+        this.device = device;
+        this.targeted = color != null;
+        if (!this.targeted) {
+            this.previousFramebuffer = 0;
+            return;
+        }
+
+        this.previousFramebuffer = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+        GL11.glGetIntegerv(GL11.GL_VIEWPORT, this.previousViewport);
+        GlStateManager._glBindFramebuffer(GL30.GL_FRAMEBUFFER, device.framebuffer(color, depth));
+        GlStateManager._viewport(0, 0, color.width(), color.height());
+
+        int mask = 0;
+        if (clearColor.isPresent()) {
+            int argb = clearColor.getAsInt();
+            RenderSystem.clearColor((argb >> 16 & 0xFF) / 255.0F, (argb >> 8 & 0xFF) / 255.0F, (argb & 0xFF) / 255.0F, (argb >>> 24) / 255.0F);
+            GlStateManager._colorMask(true, true, true, true);
+            mask |= GL11.GL_COLOR_BUFFER_BIT;
+        }
+        if (clearDepth.isPresent()) {
+            RenderSystem.clearDepth(clearDepth.getAsDouble());
+            GlStateManager._depthMask(true);
+            mask |= GL11.GL_DEPTH_BUFFER_BIT;
+        }
+        if (mask != 0) {
+            RenderSystem.clear(mask, Minecraft.ON_OSX);
+        }
+    }
+
+    @Override
+    public void setPipeline(RenderPipeline pipeline) {
+        this.pipeline = pipeline;
+    }
+
+    @Override
+    public void bindTexture(int samplerIndex, GpuTextureView view) {
+        this.textures[samplerIndex] = view == null ? null : (GlTexture) view.texture();
+    }
+
+    @Override
+    public void setVertexBuffer(GpuBuffer buffer) {
+        this.vertexBuffer = (GlBuffer) buffer;
+    }
+
+    @Override
+    public void setIndexBuffer(GpuBuffer buffer, VertexFormat.IndexType indexType) {
+        this.indexBuffer = (GlBuffer) buffer;
+        this.indexType = indexType;
+    }
+
+    @Override
+    public void draw(int firstVertex, int vertexCount, Matrix4fc projection, DynamicTransforms transforms) {
+        VertexFormat.Mode mode = this.pipeline.vertexFormatMode();
+        // Core GL has no quads; like vanilla, every mode draws through the shared sequential index buffer.
+        int indexCount = mode.indexCount(vertexCount);
+        RenderSystem.AutoStorageIndexBuffer indices = RenderSystem.getSequentialBuffer(mode);
+        ShaderInstance shader = this.begin(projection, transforms);
+        indices.bind(indexCount);
+        GL32.glDrawElementsBaseVertex(mode.asGLMode, indexCount, indices.type().asGLType, 0L, firstVertex);
+        this.end(shader);
+    }
+
+    @Override
+    public void drawIndexed(int baseVertex, int firstIndex, int indexCount, Matrix4fc projection, DynamicTransforms transforms) {
+        ShaderInstance shader = this.begin(projection, transforms);
+        // Element array binding is part of the vertex array object bound by begin().
+        GlStateManager._glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, this.indexBuffer.id);
+        GL32.glDrawElementsBaseVertex(this.pipeline.vertexFormatMode().asGLMode, indexCount, this.indexType.asGLType,
+                (long) firstIndex * this.indexType.bytes, baseVertex);
+        this.end(shader);
+    }
+
+    /** Pipeline state, uniforms, samplers, vertex array and vertex buffer for one draw. */
+    private ShaderInstance begin(Matrix4fc projection, DynamicTransforms transforms) {
+        RenderPipeline pipeline = this.pipeline;
+        ShaderInstance shader = VanillaShaders.resolve(pipeline);
+
+        applyState(pipeline);
+        VanillaShaders.applyStandardUniforms(shader, pipeline.vertexFormatMode(), projection, transforms);
+        VanillaShaders.applyRenderSystemSamplers(shader);
+        for (int i = 0; i < this.textures.length; i++) {
+            if (this.textures[i] != null) {
+                shader.setSampler("Sampler" + i, this.textures[i].id);
+            }
+        }
+        shader.apply();
+
+        GlStateManager._glBindVertexArray(this.device.vertexArray(pipeline.vertexFormat()));
+        GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, this.vertexBuffer.id);
+        pipeline.vertexFormat().setupBufferState();
+        return shader;
+    }
+
+    private void end(ShaderInstance shader) {
+        shader.clear();
+        VanillaShaders.resetChunkOffset(shader);
+        // Vanilla tracks the bound vertex array; make it rebind on its next draw.
+        BufferUploader.invalidate();
+        GlStateManager._glBindVertexArray(0);
+    }
+
+    private static void applyState(RenderPipeline pipeline) {
+        if (pipeline.blendFunction().isPresent()) {
+            BlendFunction blend = pipeline.blendFunction().get();
+            RenderSystem.enableBlend();
+            RenderSystem.blendFuncSeparate(blend.sourceColor(), blend.destColor(), blend.sourceAlpha(), blend.destAlpha());
+        } else {
+            RenderSystem.disableBlend();
+        }
+
+        if (pipeline.depthTestFunction() == DepthTestFunction.NO_DEPTH_TEST) {
+            RenderSystem.disableDepthTest();
+        } else {
+            RenderSystem.enableDepthTest();
+            RenderSystem.depthFunc(pipeline.depthTestFunction().glFunction());
+        }
+        RenderSystem.depthMask(pipeline.writeDepth());
+        RenderSystem.colorMask(pipeline.writeColor(), pipeline.writeColor(), pipeline.writeColor(), pipeline.writeAlpha());
+
+        if (pipeline.cull()) {
+            RenderSystem.enableCull();
+        } else {
+            RenderSystem.disableCull();
+        }
+    }
+
+    @Override
+    public void close() {
+        if (this.targeted) {
+            GlStateManager._glBindFramebuffer(GL30.GL_FRAMEBUFFER, this.previousFramebuffer);
+            GlStateManager._viewport(this.previousViewport[0], this.previousViewport[1], this.previousViewport[2], this.previousViewport[3]);
+        }
+    }
+}

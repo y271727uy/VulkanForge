@@ -237,6 +237,7 @@ public class Vulkan {
         }
         vkDeviceWaitIdle(DeviceManager.vkDevice);
         Synchronization.INSTANCE.waitFences();
+        net.vulkanmod.gpu.GpuDevice.shutdown();
         RayTracingManager.shutdown();
         WorldCompositorManager.INSTANCE.shutdown();
         // Overlay-owned managed images/buffers must close before the managed

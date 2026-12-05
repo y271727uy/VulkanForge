@@ -20,18 +20,25 @@ import java.util.Properties;
  * then the default {@link RenderBackend#VULKAN}. Changing the selection only writes the file; the running
  * session keeps its backend until the game is restarted.
  * <p>
+ * Automatic fallback: a marker file is written when the Vulkan window starts being created and removed once the
+ * renderer is fully initialised. If a launch finds the marker, the previous Vulkan start never completed (an error
+ * or a driver crash), so this launch and the following ones use OpenGL until the player switches back. A backend
+ * forced with the JVM property is never overridden.
+ * <p>
  * This class must stay free of Minecraft client and Vulkan dependencies: the mixin plugin loads it
  * before the game classes are transformed.
  */
 public final class BackendSelection {
     public static final String FILE_NAME = "vulkanmod_backend.properties";
     public static final String SYSTEM_PROPERTY = "vulkanmod.backend";
+    public static final String VULKAN_INIT_MARKER = "vulkanmod_vulkan_init.marker";
     private static final String KEY = "backend";
     private static final RenderBackend DEFAULT = RenderBackend.VULKAN;
     private static final Logger LOGGER = LogManager.getLogger("VulkanMod");
 
     private static RenderBackend active;
     private static RenderBackend next;
+    private static boolean fellBackToOpenGl;
 
     private BackendSelection() {
     }
@@ -64,23 +71,37 @@ public final class BackendSelection {
         return next() != active();
     }
 
+    /** Whether this session uses OpenGL because the previous Vulkan start did not complete. */
+    public static synchronized boolean fellBackToOpenGl() {
+        active();
+        return fellBackToOpenGl;
+    }
+
+    /** Called when the Vulkan start begins; the marker stays behind if it never completes. */
+    public static void markVulkanInitStarted() {
+        Path marker = marker();
+        try {
+            Files.createDirectories(marker.getParent());
+            Files.writeString(marker, "Vulkan initialisation in progress. If this file remains, the next launch uses OpenGL.\n",
+                    StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            LOGGER.warn("Failed to write {}; automatic OpenGL fallback is unavailable", marker, e);
+        }
+    }
+
+    /** Called once the Vulkan renderer is fully initialised. */
+    public static void markVulkanInitFinished() {
+        deleteMarker();
+    }
+
     /** Persists the backend for the next launch. Does not affect the running session. */
     public static synchronized void setNext(RenderBackend backend) {
         if (backend == null || backend == next()) {
             return;
         }
-        Path file = file();
-        try {
-            Files.createDirectories(file.getParent());
-            try (Writer writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
-                writer.write("# VulkanMod rendering backend: vulkan or opengl. Takes effect after a restart.\n");
-                writer.write("# opengl disables every VulkanMod renderer hook and runs the vanilla OpenGL renderer.\n");
-                writer.write(KEY + "=" + backend.id() + "\n");
-            }
+        if (writeFile(backend)) {
             next = backend;
             LOGGER.info("Rendering backend for next launch set to {} (current session: {})", backend.id(), active.id());
-        } catch (IOException e) {
-            LOGGER.error("Failed to write {}", file, e);
         }
     }
 
@@ -97,6 +118,15 @@ public final class BackendSelection {
         if (fromProperty != null) {
             active = fromProperty;
             LOGGER.info("Rendering backend: {} (from -D{})", active.id(), SYSTEM_PROPERTY);
+        } else if (next == RenderBackend.VULKAN && Files.exists(marker())) {
+            LOGGER.warn("The previous Vulkan start did not complete ({} found); falling back to OpenGL", VULKAN_INIT_MARKER);
+            active = RenderBackend.OPENGL;
+            fellBackToOpenGl = true;
+            if (writeFile(RenderBackend.OPENGL)) {
+                next = RenderBackend.OPENGL;
+            }
+            deleteMarker();
+            LOGGER.info("Rendering backend: {} (automatic fallback)", active.id());
         } else {
             active = next;
             LOGGER.info("Rendering backend: {} (from {})", active.id(), fromFile != null ? FILE_NAME : "default");
@@ -123,13 +153,44 @@ public final class BackendSelection {
         return backend;
     }
 
-    private static Path file() {
-        Path configDir;
+    private static boolean writeFile(RenderBackend backend) {
+        Path file = file();
         try {
-            configDir = FMLPaths.CONFIGDIR.get();
-        } catch (Throwable t) {
-            configDir = Path.of("config");
+            Files.createDirectories(file.getParent());
+            try (Writer writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
+                writer.write("# VulkanMod rendering backend: vulkan or opengl. Takes effect after a restart.\n");
+                writer.write("# opengl disables every VulkanMod renderer hook and runs the vanilla OpenGL renderer.\n");
+                writer.write(KEY + "=" + backend.id() + "\n");
+            }
+            return true;
+        } catch (IOException e) {
+            LOGGER.error("Failed to write {}", file, e);
+            return false;
         }
-        return configDir.resolve(FILE_NAME);
+    }
+
+    private static void deleteMarker() {
+        Path marker = marker();
+        try {
+            Files.deleteIfExists(marker);
+        } catch (IOException e) {
+            LOGGER.warn("Failed to delete {}", marker, e);
+        }
+    }
+
+    private static Path file() {
+        return configDir().resolve(FILE_NAME);
+    }
+
+    private static Path marker() {
+        return configDir().resolve(VULKAN_INIT_MARKER);
+    }
+
+    private static Path configDir() {
+        try {
+            return FMLPaths.CONFIGDIR.get();
+        } catch (Throwable t) {
+            return Path.of("config");
+        }
     }
 }

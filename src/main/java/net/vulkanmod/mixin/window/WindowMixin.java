@@ -15,6 +15,8 @@ import net.vulkanmod.config.video.WindowMode;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.VRenderSystem;
 import net.vulkanmod.vulkan.Vulkan;
+import net.vulkanmod.backend.BackendSelection;
+import net.vulkanmod.backend.VulkanStartFailure;
 import net.vulkanmod.compat.forge.EarlyDisplayBridge;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GLCapabilities;
@@ -67,6 +69,19 @@ public abstract class WindowMixin {
 
     @Redirect(method = "<init>", at = @At(value = "INVOKE", target = "Lnet/minecraftforge/fml/loading/ImmediateWindowHandler;setupMinecraftWindow(Ljava/util/function/IntSupplier;Ljava/util/function/IntSupplier;Ljava/util/function/Supplier;Ljava/util/function/LongSupplier;)J", remap = false))
     private long vulkanmod$setupNoApiMinecraftWindow(IntSupplier width, IntSupplier height, Supplier<String> title, LongSupplier monitor) {
+        // From here until RenderSystem.initRenderer completes, a failed or crashed start makes the next launch
+        // use OpenGL (BackendSelection).
+        BackendSelection.markVulkanInitStarted();
+        try {
+            return this.vulkanmod$createNoApiWindow(width, height, title, monitor);
+        } catch (RuntimeException | Error e) {
+            VulkanStartFailure.report(e);
+            throw e;
+        }
+    }
+
+    @org.spongepowered.asm.mixin.Unique
+    private long vulkanmod$createNoApiWindow(IntSupplier width, IntSupplier height, Supplier<String> title, LongSupplier monitor) {
         GLFW.glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
 
         boolean undecoratedWayland = (Platform.isGnome() | Platform.isWeston() | Platform.isGeneric()) && Platform.isWayLand();

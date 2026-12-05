@@ -1,5 +1,6 @@
 package net.vulkanmod;
 
+import net.vulkanmod.backend.BackendFallbackNotice;
 import net.vulkanmod.backend.BackendSelection;
 import org.apache.logging.log4j.LogManager;
 
@@ -31,8 +32,11 @@ public class VulkanModForge {
             LogManager.getLogger("VulkanMod").info("OpenGL backend selected: VulkanMod renderer is disabled for this session");
             // The VulkanMod settings screen stays available (common mixin config) so the backend can be switched
             // back; it reads and writes the shared settings file.
-            DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () ->
-                    Initializer.ensureEarlyConfig(FMLPaths.CONFIGDIR.get(), modVersion()));
+            DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> {
+                Initializer.ensureEarlyConfig(FMLPaths.CONFIGDIR.get(), modVersion());
+                BackendFallbackNotice.register();
+                net.vulkanmod.gpu.dev.GpuApiSmokeTest.register();
+            });
             return;
         }
         ExtensionBootstrap.registerModBusListeners(modEventBus);
@@ -42,6 +46,7 @@ public class VulkanModForge {
                     modVersion()
             );
             modEventBus.addListener(this::onClientSetup);
+            net.vulkanmod.gpu.dev.GpuApiSmokeTest.register();
         });
     }
 
