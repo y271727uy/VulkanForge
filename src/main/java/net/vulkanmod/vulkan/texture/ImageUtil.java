@@ -137,8 +137,10 @@ public abstract class ImageUtil {
                            dstImage.getId(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                            region);
 
-            srcImage.transitionImageLayout(stack, vkCommandBuffer, srcMipLevel, srcPrevLayout);
-            dstImage.transitionImageLayout(stack, vkCommandBuffer, dstMipLevel, dstPrevLayout);
+            srcImage.transitionImageLayout(stack, vkCommandBuffer, srcMipLevel,
+                    srcPrevLayout == VK_IMAGE_LAYOUT_UNDEFINED ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : srcPrevLayout);
+            dstImage.transitionImageLayout(stack, vkCommandBuffer, dstMipLevel,
+                    dstPrevLayout == VK_IMAGE_LAYOUT_UNDEFINED ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : dstPrevLayout);
 
             long fence = DeviceManager.getGraphicsQueue().submitCommands(commandBuffer);
             vkWaitForFences(DeviceManager.vkDevice, fence, true, VUtil.UINT64_MAX);

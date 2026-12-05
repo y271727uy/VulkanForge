@@ -29,6 +29,8 @@ final class GlRenderPass implements RenderPassBackend {
     private final boolean targeted;
     private final int previousFramebuffer;
     private final int[] previousViewport = new int[4];
+    private int[] previousScissor;
+    private boolean previousScissorEnabled;
     private final GlTexture[] textures = new GlTexture[12];
     private RenderPipeline pipeline;
     private GlBuffer vertexBuffer;
@@ -46,7 +48,8 @@ final class GlRenderPass implements RenderPassBackend {
 
         this.previousFramebuffer = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
         GL11.glGetIntegerv(GL11.GL_VIEWPORT, this.previousViewport);
-        GlStateManager._glBindFramebuffer(GL30.GL_FRAMEBUFFER, device.framebuffer(color, depth));
+        GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, device.framebuffer(color, depth));
+        this.disableScissor();
         GlStateManager._viewport(0, 0, color.width(), color.height());
 
         int mask = 0;
@@ -64,6 +67,26 @@ final class GlRenderPass implements RenderPassBackend {
         if (mask != 0) {
             RenderSystem.clear(mask, Minecraft.ON_OSX);
         }
+    }
+
+    private void saveScissor() {
+        if (this.previousScissor == null) {
+            this.previousScissorEnabled = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
+            this.previousScissor = new int[4];
+            GL11.glGetIntegerv(GL11.GL_SCISSOR_BOX, this.previousScissor);
+        }
+    }
+
+    @Override
+    public void enableScissor(int x, int y, int width, int height) {
+        this.saveScissor();
+        RenderSystem.enableScissor(x, y, width, height);
+    }
+
+    @Override
+    public void disableScissor() {
+        this.saveScissor();
+        RenderSystem.disableScissor();
     }
 
     @Override
@@ -165,8 +188,17 @@ final class GlRenderPass implements RenderPassBackend {
 
     @Override
     public void close() {
+        if (this.previousScissor != null) {
+            int[] box = this.previousScissor;
+            GlStateManager._scissorBox(box[0], box[1], box[2], box[3]);
+            if (this.previousScissorEnabled) {
+                GlStateManager._enableScissorTest();
+            } else {
+                RenderSystem.disableScissor();
+            }
+        }
         if (this.targeted) {
-            GlStateManager._glBindFramebuffer(GL30.GL_FRAMEBUFFER, this.previousFramebuffer);
+            GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, this.previousFramebuffer);
             GlStateManager._viewport(this.previousViewport[0], this.previousViewport[1], this.previousViewport[2], this.previousViewport[3]);
         }
     }

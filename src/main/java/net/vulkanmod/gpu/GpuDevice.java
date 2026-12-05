@@ -74,6 +74,10 @@ public final class GpuDevice {
         if (usage == 0) {
             throw new IllegalArgumentException("Buffer usage must not be empty");
         }
+        if ((usage & GpuBuffer.USAGE_MAP_READ) != 0
+                && (usage & (GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_INDEX)) != 0) {
+            throw new IllegalArgumentException("USAGE_MAP_READ buffers cannot be used for drawing");
+        }
         if (!data.hasRemaining()) {
             throw new IllegalArgumentException("Buffer data must not be empty");
         }

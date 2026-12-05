@@ -24,7 +24,10 @@ import org.apache.logging.log4j.LogManager;
 import org.lwjgl.system.MemoryStack;
 
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.OptionalDouble;
 import java.util.OptionalInt;
+import java.util.zip.CRC32;
 
 /**
  * Dev check for the GPU API ({@code -Dvulkanmod.devGpuApiTest=true}), through {@link GpuDevice} only so both
@@ -36,6 +39,8 @@ import java.util.OptionalInt;
  * Second row, textures: an uploaded 8x8 gradient (red grows to the right, green downwards, a white 2x2 block
  * written separately near the top-left) drawn with nearest filtering, the same with linear filtering, and a
  * texture cleared to grey whose right half is a copy of the left half of the offscreen texture.
+ * Third row: a clipped green quad and an unclipped corner, the async readback of that texture, then
+ * a depth-tested quad with its left half masked by copied depth.
  */
 public final class GpuApiSmokeTest {
     private static final RenderPipeline PIPELINE = RenderPipeline.builder(new ResourceLocation("vulkanmod", "dev/smoke_triangle"))
@@ -55,7 +60,15 @@ public final class GpuApiSmokeTest {
             .withDepthWrite(false)
             .withCull(false)
             .build();
+    private static final RenderPipeline CHECK_COLOR = checkPipeline("scissor", DepthTestFunction.NO_DEPTH_TEST);
+    private static final RenderPipeline CHECK_DEPTH = checkPipeline("depth_copy", DepthTestFunction.LESS_DEPTH_TEST);
     private static final int TARGET_SIZE = 64;
+    private static final int CHECK_SIZE = 32;
+    private static final int READBACK_WIDTH = 28;
+    private static final int READBACK_HEIGHT = 26;
+    private static final int READBACK_OFFSET = 4;
+    private static final int RED = 0xFF902030;
+    private static final int GREEN = 0xFF30E070;
 
     private static GpuBuffer vertices;
     private static GpuBuffer quad;
@@ -68,7 +81,14 @@ public final class GpuApiSmokeTest {
     private static GpuBuffer patternNearestQuad;
     private static GpuBuffer patternLinearQuad;
     private static GpuBuffer copyQuad;
-    private static boolean logged;
+    private static GpuTextureView scissorTarget;
+    private static GpuTextureView depthCopyTarget;
+    private static GpuTextureView readbackTarget;
+    private static GpuBuffer scissorQuad;
+    private static GpuBuffer depthCopyQuad;
+    private static GpuBuffer readbackQuad;
+    private static ByteBuffer readbackPixels;
+    private static boolean readbackUploaded;
 
     private GpuApiSmokeTest() {
     }
@@ -177,7 +197,147 @@ public final class GpuApiSmokeTest {
             pass.setVertexBuffer(copyQuad);
             pass.draw(0, 4);
         }
+        if (scissorTarget == null) {
+            runTransferChecks(device, encoder);
+        }
+        if (readbackPixels != null) {
+            encoder.writeToTexture(readbackTarget.texture(), readbackPixels, 0, 0, READBACK_WIDTH, READBACK_HEIGHT);
+            readbackPixels = null;
+            readbackUploaded = true;
+        }
+        try (RenderPass pass = encoder.createRenderPass(() -> "vulkanmod smoke transfer results")) {
+            pass.setPipeline(BLIT);
+            pass.bindTexture("Sampler0", scissorTarget);
+            pass.setVertexBuffer(scissorQuad);
+            pass.draw(0, 4);
+            if (readbackUploaded) {
+                pass.bindTexture("Sampler0", readbackTarget);
+                pass.setVertexBuffer(readbackQuad);
+                pass.draw(0, 4);
+            }
+            pass.bindTexture("Sampler0", depthCopyTarget);
+            pass.setVertexBuffer(depthCopyQuad);
+            pass.draw(0, 4);
+        }
         restoreDefaults();
+    }
+
+    private static RenderPipeline checkPipeline(String name, DepthTestFunction depthTest) {
+        return RenderPipeline.builder(new ResourceLocation("vulkanmod", "dev/smoke_" + name))
+                .withShader("position_color")
+                .withVertexFormat(DefaultVertexFormat.POSITION_COLOR, VertexFormat.Mode.QUADS)
+                .withDepthTestFunction(depthTest)
+                .withDepthWrite(false)
+                .withCull(false)
+                .build();
+    }
+
+    private static void runTransferChecks(GpuDevice device, CommandEncoder encoder) {
+        int displayUsage = GpuTexture.USAGE_RENDER_ATTACHMENT | GpuTexture.USAGE_TEXTURE_BINDING;
+        scissorTarget = checkTexture(device, "scissor", TextureFormat.RGBA8, displayUsage | GpuTexture.USAGE_COPY_SRC);
+        depthCopyTarget = checkTexture(device, "depth copy color", TextureFormat.RGBA8, displayUsage);
+        readbackTarget = device.createTextureView(device.createTexture("vulkanmod smoke readback result",
+                GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_TEXTURE_BINDING,
+                TextureFormat.RGBA8, READBACK_WIDTH, READBACK_HEIGHT));
+        scissorQuad = createQuad(device, 10, 156, 58, 204, true);
+        readbackQuad = createQuad(device, 66, 156, 114, 204, true);
+        depthCopyQuad = createQuad(device, 122, 156, 170, 204, true);
+
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            ByteBuffer data = stack.malloc(4 * DefaultVertexFormat.POSITION_COLOR.getVertexSize());
+            putVertex(data, 0, 0, GREEN);
+            putVertex(data, 0, CHECK_SIZE, GREEN);
+            putVertex(data, CHECK_SIZE, CHECK_SIZE, GREEN);
+            putVertex(data, CHECK_SIZE, 0, GREEN);
+            data.flip();
+            try (GpuBuffer fill = device.createBuffer(() -> "vulkanmod smoke green quad", GpuBuffer.USAGE_VERTEX, data)) {
+                Matrix4f projection = new Matrix4f().setOrtho(0, CHECK_SIZE, CHECK_SIZE, 0, -1, 1);
+                try (RenderPass pass = encoder.createRenderPass(() -> "vulkanmod smoke scissor",
+                        scissorTarget, OptionalInt.of(RED))) {
+                    pass.setPipeline(CHECK_COLOR);
+                    pass.setVertexBuffer(fill);
+                    pass.setProjection(projection);
+                    pass.setTransforms(DynamicTransforms.of(new Matrix4f()));
+                    pass.enableScissor(6, 6, 13, 10);
+                    pass.draw(0, 4);
+                    pass.disableScissor();
+                    pass.setTransforms(DynamicTransforms.of(new Matrix4f().translation(24, 2, 0).scale(0.125F, 0.125F, 1)));
+                    pass.draw(0, 4);
+                }
+                queueColorCheck(device, encoder);
+
+                GpuTextureView sourceColor = checkTexture(device, "depth source color", TextureFormat.RGBA8,
+                        GpuTexture.USAGE_RENDER_ATTACHMENT);
+                GpuTextureView sourceDepth = checkTexture(device, "depth source", TextureFormat.DEPTH32F,
+                        GpuTexture.USAGE_RENDER_ATTACHMENT | GpuTexture.USAGE_COPY_SRC);
+                GpuTextureView copiedDepth = checkTexture(device, "depth copy", TextureFormat.DEPTH32F,
+                        GpuTexture.USAGE_RENDER_ATTACHMENT | GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_COPY_SRC);
+                try (GpuTexture sourceColorTexture = sourceColor.texture();
+                     GpuTexture sourceDepthTexture = sourceDepth.texture();
+                     GpuTexture copiedDepthTexture = copiedDepth.texture()) {
+                    try (RenderPass ignored = encoder.createRenderPass(() -> "vulkanmod smoke source depth",
+                            sourceColor, OptionalInt.of(RED), sourceDepth, OptionalDouble.of(0.25))) {
+                    }
+                    try (RenderPass ignored = encoder.createRenderPass(() -> "vulkanmod smoke destination depth",
+                            depthCopyTarget, OptionalInt.of(RED), copiedDepth, OptionalDouble.of(0.75))) {
+                    }
+                    encoder.copyTextureToTexture(sourceDepthTexture, copiedDepthTexture, 0, 0, 0, 0, CHECK_SIZE / 2, CHECK_SIZE);
+                    try (RenderPass pass = encoder.createRenderPass(() -> "vulkanmod smoke depth-tested draw",
+                            depthCopyTarget, OptionalInt.empty(), copiedDepth, OptionalDouble.empty())) {
+                        pass.setPipeline(CHECK_DEPTH);
+                        pass.setVertexBuffer(fill);
+                        pass.setProjection(projection);
+                        // Clip depth 0.4 falls between the two clear values in both clip-space conventions.
+                        pass.setTransforms(DynamicTransforms.of(new Matrix4f().translation(0, 0, -0.4F)));
+                        pass.draw(0, 4);
+                    }
+                    queueDepthCheck(device, encoder, copiedDepthTexture);
+                }
+            }
+        }
+    }
+
+    private static GpuTextureView checkTexture(GpuDevice device, String name, TextureFormat format, int usage) {
+        return device.createTextureView(device.createTexture("vulkanmod smoke " + name, usage, format, CHECK_SIZE, CHECK_SIZE));
+    }
+
+    private static void queueColorCheck(GpuDevice device, CommandEncoder encoder) {
+        int bytes = READBACK_WIDTH * READBACK_HEIGHT * Integer.BYTES;
+        GpuBuffer buffer = device.createBuffer(() -> "vulkanmod smoke color readback",
+                GpuBuffer.USAGE_COPY_DST | GpuBuffer.USAGE_MAP_READ, READBACK_OFFSET + bytes);
+        encoder.copyTextureToBuffer(scissorTarget.texture(), buffer, READBACK_OFFSET, () -> {
+            try (buffer) {
+                ByteBuffer pixels = ByteBuffer.allocateDirect(bytes);
+                buffer.read(READBACK_OFFSET, pixels);
+                int inside = pixels.getInt((3 * READBACK_WIDTH + 4) * Integer.BYTES);
+                int outside = pixels.getInt((3 * READBACK_WIDTH + 3) * Integer.BYTES);
+                int corner = pixels.getInt((23 * READBACK_WIDTH + 22) * Integer.BYTES);
+                boolean matches = inside == 0x30E070FF && outside == 0x902030FF && corner == 0x30E070FF;
+                CRC32 checksum = new CRC32();
+                checksum.update(pixels.duplicate());
+                LogManager.getLogger("VulkanMod").info(
+                        "GPU API smoke {} readback/scissor {} RGBA inside={} outside={} unclipped={} crc32={}",
+                        device.getBackendName(), matches ? "PASS" : "FAIL", Integer.toHexString(inside),
+                        Integer.toHexString(outside), Integer.toHexString(corner), Long.toHexString(checksum.getValue()));
+                readbackPixels = pixels;
+            }
+        }, 2, 3, READBACK_WIDTH, READBACK_HEIGHT);
+    }
+
+    private static void queueDepthCheck(GpuDevice device, CommandEncoder encoder, GpuTexture depth) {
+        GpuBuffer buffer = device.createBuffer(() -> "vulkanmod smoke depth readback",
+                GpuBuffer.USAGE_COPY_DST | GpuBuffer.USAGE_MAP_READ, 2 * Float.BYTES);
+        encoder.copyTextureToBuffer(depth, buffer, 0, () -> {
+            try (buffer) {
+                ByteBuffer values = ByteBuffer.allocate(2 * Float.BYTES).order(ByteOrder.nativeOrder());
+                buffer.read(0, values);
+                float copied = values.getFloat(0);
+                float untouched = values.getFloat(Float.BYTES);
+                boolean matches = copied == 0.25F && untouched == 0.75F;
+                LogManager.getLogger("VulkanMod").info("GPU API smoke {} depth copy {} copied={} untouched={}",
+                        device.getBackendName(), matches ? "PASS" : "FAIL", copied, untouched);
+            }
+        }, CHECK_SIZE / 2 - 1, CHECK_SIZE / 2, 2, 1);
     }
 
     /** Legacy GUI code after this assumes vanilla's default state. */

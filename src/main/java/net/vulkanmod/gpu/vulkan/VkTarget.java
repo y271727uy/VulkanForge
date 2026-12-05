@@ -15,25 +15,29 @@ final class VkTarget {
     final VkTexture color;
     @Nullable final VkTexture depth;
     final Framebuffer framebuffer;
-    final RenderPass clearPass;
-    final RenderPass loadPass;
+    private final RenderPass[] passes = new RenderPass[4];
 
     VkTarget(VkTexture color, @Nullable VkTexture depth) {
         this.color = color;
         this.depth = depth;
         this.framebuffer = Framebuffer.builder(color.image, depth == null ? null : depth.image).build();
-        this.clearPass = createPass(this.framebuffer, true);
-        this.loadPass = createPass(this.framebuffer, false);
     }
 
-    private static RenderPass createPass(Framebuffer framebuffer, boolean clear) {
-        int loadOp = clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
-        RenderPass.Builder builder = RenderPass.builder(framebuffer);
+    RenderPass pass() {
+        int key = (this.color.initialized ? 0 : 1) | (this.depth != null && !this.depth.initialized ? 2 : 0);
+        if (this.passes[key] == null) {
+            this.passes[key] = this.createPass((key & 1) != 0, (key & 2) != 0);
+        }
+        return this.passes[key];
+    }
+
+    private RenderPass createPass(boolean clearColor, boolean clearDepth) {
+        RenderPass.Builder builder = RenderPass.builder(this.framebuffer);
         if (builder.getColorAttachmentInfo() != null) {
-            builder.getColorAttachmentInfo().setLoadOp(loadOp).setFinalLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            builder.getColorAttachmentInfo().setLoadOp(clearColor ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD).setFinalLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         }
         if (builder.getDepthAttachmentInfo() != null) {
-            builder.getDepthAttachmentInfo().setOps(loadOp, VK_ATTACHMENT_STORE_OP_STORE);
+            builder.getDepthAttachmentInfo().setOps(clearDepth ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE);
         }
         return builder.build();
     }
@@ -44,7 +48,10 @@ final class VkTarget {
 
     void close() {
         this.framebuffer.cleanUp(false);
-        this.clearPass.cleanUp();
-        this.loadPass.cleanUp();
+        for (RenderPass pass : this.passes) {
+            if (pass != null) {
+                pass.cleanUp();
+            }
+        }
     }
 }

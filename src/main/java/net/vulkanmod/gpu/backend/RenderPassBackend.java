@@ -8,6 +8,10 @@ import net.vulkanmod.gpu.RenderPipeline;
 import org.joml.Matrix4fc;
 
 public interface RenderPassBackend {
+    void enableScissor(int x, int y, int width, int height);
+
+    void disableScissor();
+
     void setPipeline(RenderPipeline pipeline);
 
     void setVertexBuffer(GpuBuffer buffer);

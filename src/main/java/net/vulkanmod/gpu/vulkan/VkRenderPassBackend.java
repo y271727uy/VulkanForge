@@ -15,6 +15,7 @@ import net.vulkanmod.gpu.backend.RenderPassBackend;
 import net.vulkanmod.interfaces.ShaderMixed;
 import net.vulkanmod.render.PipelineManager;
 import net.vulkanmod.vulkan.Renderer;
+import net.vulkanmod.vulkan.framebuffer.Framebuffer;
 import net.vulkanmod.vulkan.VRenderSystem;
 import net.vulkanmod.vulkan.shader.GraphicsPipeline;
 import net.vulkanmod.vulkan.texture.VTextureSelector;
@@ -42,6 +43,7 @@ final class VkRenderPassBackend implements RenderPassBackend {
     /** False when no frame is being recorded (e.g. minimised): draws are dropped, as VulkanMod does. */
     private final boolean active;
     private final VkTexture[] textures = new VkTexture[12];
+    @Nullable private Renderer.Scissor previousScissor;
     private RenderPipeline pipeline;
     private VkGpuBuffer vertexBuffer;
     private VkGpuBuffer indexBuffer;
@@ -51,7 +53,7 @@ final class VkRenderPassBackend implements RenderPassBackend {
     VkRenderPassBackend(@Nullable VkTarget target) {
         this.target = null;
         this.previousFramebuffer = null;
-        this.active = true;
+        this.active = Renderer.isRecording();
     }
 
     /** A pass into our own textures; the previous target is resumed when it closes. */
@@ -59,9 +61,9 @@ final class VkRenderPassBackend implements RenderPassBackend {
         this.target = target;
         this.previousFramebuffer = VkGlFramebuffer.getBoundFramebuffer();
 
-        boolean firstUse = !target.color.initialized || (target.depth != null && !target.depth.initialized);
+        this.previousScissor = Renderer.getScissor();
         Renderer renderer = Renderer.getInstance();
-        this.active = renderer.beginRenderPass(firstUse ? target.clearPass : target.loadPass, target.framebuffer);
+        this.active = renderer.beginRenderPass(target.pass(), target.framebuffer);
         if (!this.active) {
             return;
         }
@@ -84,6 +86,35 @@ final class VkRenderPassBackend implements RenderPassBackend {
             VRenderSystem.clearDepth(clearDepth.getAsDouble());
             Renderer.clearAttachments(GL11.GL_DEPTH_BUFFER_BIT, width, height);
             VRenderSystem.clearDepth(previous);
+        }
+    }
+
+    private void saveScissor() {
+        if (this.target == null && this.previousScissor == null) {
+            this.previousScissor = Renderer.getScissor();
+        }
+    }
+
+    @Override
+    public void enableScissor(int x, int y, int width, int height) {
+        Framebuffer framebuffer = Renderer.getInstance().getBoundFramebuffer();
+        if (!this.active || framebuffer == null) {
+            return;
+        }
+        this.saveScissor();
+        int left = (int) Math.max(0L, Math.min((long) x, framebuffer.getWidth()));
+        int bottom = (int) Math.max(0L, Math.min((long) y, framebuffer.getHeight()));
+        int right = (int) Math.max(0L, Math.min((long) x + width, framebuffer.getWidth()));
+        int top = (int) Math.max(0L, Math.min((long) y + height, framebuffer.getHeight()));
+        int rendererY = Renderer.hasInvertedViewport() ? framebuffer.getHeight() - top : bottom;
+        Renderer.setScissor(left, rendererY, right - left, top - bottom);
+    }
+
+    @Override
+    public void disableScissor() {
+        if (this.active) {
+            this.saveScissor();
+            Renderer.resetScissor();
         }
     }
 
@@ -243,7 +274,11 @@ final class VkRenderPassBackend implements RenderPassBackend {
 
     @Override
     public void close() {
-        if (this.target == null || !this.active) {
+        if (!this.active) {
+            return;
+        }
+        if (this.target == null) {
+            Renderer.restoreScissor(this.previousScissor);
             return;
         }
         this.target.color.initialized = true;
@@ -252,12 +287,20 @@ final class VkRenderPassBackend implements RenderPassBackend {
         }
         Renderer.getInstance().endRenderPass();
         resume(this.previousFramebuffer);
+        Renderer.restoreScissor(this.previousScissor);
     }
 
     /** Goes back to the GL framebuffer VulkanMod was rendering to, or to its main target. */
     static void resume(@Nullable VkGlFramebuffer previous) {
         if (previous != null) {
-            VkGlFramebuffer.beginRendering(previous);
+            boolean cull = VRenderSystem.getCompatState().cullEnabled();
+            try {
+                VkGlFramebuffer.beginRendering(previous);
+            } finally {
+                if (cull) {
+                    VRenderSystem.enableCull();
+                }
+            }
         } else if (Renderer.isRecording()) {
             Renderer.getInstance().getMainPass().rebindMainTarget();
         }

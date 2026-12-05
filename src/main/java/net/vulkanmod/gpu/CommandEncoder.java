@@ -5,10 +5,12 @@ import net.vulkanmod.gpu.backend.GpuDeviceBackend;
 import org.jetbrains.annotations.Nullable;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import com.mojang.blaze3d.systems.RenderSystem;
 import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Objects;
 import java.util.OptionalDouble;
 import java.util.OptionalInt;
 import java.util.function.Supplier;
@@ -61,7 +63,7 @@ public final class CommandEncoder {
     }
 
     /**
-     * Copies a region between two textures of the same colour format. Ordered with the draws around it: the
+     * Copies a region between two textures of the same format. Ordered with the draws around it: the
      * copy sees what earlier passes rendered into the source.
      */
     public void copyTextureToTexture(GpuTexture source, GpuTexture destination, int srcX, int srcY, int dstX, int dstY,
@@ -72,13 +74,45 @@ public final class CommandEncoder {
         if (source == destination) {
             throw new IllegalArgumentException("Source and destination are the same texture");
         }
-        if (source.format() != destination.format() || source.format().isDepth()) {
-            throw new IllegalArgumentException("Copies need two colour textures of one format: "
+        if (source.format() != destination.format()) {
+            throw new IllegalArgumentException("Copies need textures of one format: "
                     + source.format() + " -> " + destination.format());
         }
         checkRegion(source, srcX, srcY, width, height);
         checkRegion(destination, dstX, dstY, width, height);
         this.device.copyTextureToTexture(source, destination, srcX, srcY, dstX, dstY, width, height);
+    }
+
+    /**
+     * Asynchronously copies tightly packed rows in texture storage order, as RGBA8 bytes or native-order
+     * 32-bit depth floats. The destination accepts one in-flight readback at a time. On completion,
+     * {@code onDone} runs on the render thread and may read or reuse the buffer. Keep it open to read the result.
+     * Call on the render thread, during a frame and between render passes.
+     */
+    public void copyTextureToBuffer(GpuTexture src, GpuBuffer dst, long offset, Runnable onDone,
+                                    int x, int y, int width, int height) {
+        RenderSystem.assertOnRenderThread();
+        this.checkNoRenderPass();
+        Objects.requireNonNull(onDone, "onDone");
+        checkTexture(src, GpuTexture.USAGE_COPY_SRC, "USAGE_COPY_SRC");
+        checkRegion(src, x, y, width, height);
+        if (dst.isClosed() || (dst.usage() & (GpuBuffer.USAGE_COPY_DST | GpuBuffer.USAGE_MAP_READ))
+                != (GpuBuffer.USAGE_COPY_DST | GpuBuffer.USAGE_MAP_READ)) {
+            throw new IllegalArgumentException("Readback requires an open USAGE_COPY_DST | USAGE_MAP_READ buffer");
+        }
+        if (offset < 0 || (offset & 3L) != 0 || offset > dst.size()
+                || (long) width * height > (dst.size() - offset) / Integer.BYTES) {
+            throw new IllegalArgumentException("Readback needs a four-byte-aligned range inside the buffer");
+        }
+        dst.checkNoPendingReadback();
+        dst.beginReadback();
+        try {
+            this.device.copyTextureToBuffer(src, dst, offset, () -> dst.notifyReadback(onDone),
+                    dst::finishReadback, x, y, width, height);
+        } catch (RuntimeException | Error exception) {
+            dst.finishReadback();
+            throw exception;
+        }
     }
 
     private static void checkTexture(GpuTexture texture, int usage, String usageName) {
@@ -91,7 +125,7 @@ public final class CommandEncoder {
     }
 
     private static void checkRegion(GpuTexture texture, int x, int y, int width, int height) {
-        if (x < 0 || y < 0 || width <= 0 || height <= 0 || x + width > texture.width() || y + height > texture.height()) {
+        if (x < 0 || y < 0 || width <= 0 || height <= 0 || x > texture.width() - width || y > texture.height() - height) {
             throw new IllegalArgumentException("Region " + x + "," + y + " " + width + "x" + height + " is outside "
                     + texture.label() + " (" + texture.width() + "x" + texture.height() + ")");
         }
@@ -115,7 +149,8 @@ public final class CommandEncoder {
         if ((buffer.usage() & GpuBuffer.USAGE_COPY_DST) == 0) {
             throw new IllegalArgumentException("Buffer was not created with USAGE_COPY_DST");
         }
-        if (offset < 0 || offset + data.remaining() > buffer.size()) {
+        buffer.checkNoPendingReadback();
+        if (offset < 0 || offset > buffer.size() - data.remaining()) {
             throw new IllegalArgumentException("Write of " + data.remaining() + " bytes at " + offset
                     + " is outside the buffer (" + buffer.size() + " bytes)");
         }

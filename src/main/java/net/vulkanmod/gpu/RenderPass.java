@@ -30,6 +30,24 @@ public final class RenderPass implements AutoCloseable {
         this.onClose = onClose;
     }
 
+    /**
+     * Clips subsequent draws to a rectangle in target pixels, measured from the lower left.
+     * A zero width or height clips all draws.
+     */
+    public void enableScissor(int x, int y, int width, int height) {
+        this.checkOpen();
+        if (width < 0 || height < 0) {
+            throw new IllegalArgumentException("Scissor dimensions must be nonnegative");
+        }
+        this.backend.enableScissor(x, y, width, height);
+    }
+
+    /** Draws across the full target until another scissor is set. */
+    public void disableScissor() {
+        this.checkOpen();
+        this.backend.disableScissor();
+    }
+
     public void setPipeline(RenderPipeline pipeline) {
         this.checkOpen();
         this.pipeline = pipeline;

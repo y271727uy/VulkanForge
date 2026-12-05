@@ -133,6 +133,8 @@ public class Renderer {
     private long[] frameSubmissionSerials;
 
     private Framebuffer boundFramebuffer;
+    private final int[] scissorBox = new int[4];
+    private boolean invertedViewport;
     private RenderPass boundRenderPass;
 
     private static int currentFrame = 0;
@@ -1355,6 +1357,7 @@ public class Renderer {
         if (!INSTANCE.recordingCmds)
             return;
 
+        INSTANCE.invertedViewport = height < 0;
         VkViewport.Buffer viewport = VkViewport.malloc(1, stack);
         viewport.x(x);
         viewport.y(height + y);
@@ -1382,6 +1385,7 @@ public class Renderer {
             VkRect2D.Buffer scissor = VkRect2D.malloc(1, stack);
             scissor.offset().set(x, framebufferHeight - (y + height));
             scissor.extent().set(width, height);
+            INSTANCE.trackScissor(scissor.get(0));
 
             { long commandStart = net.vulkanmod.dev.PerformanceProbe.start(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_SCISSOR);
 
@@ -1397,10 +1401,40 @@ public class Renderer {
 
         try (MemoryStack stack = stackPush()) {
             VkRect2D.Buffer scissor = INSTANCE.boundFramebuffer.scissor(stack);
+            INSTANCE.trackScissor(scissor.get(0));
             { long commandStart = net.vulkanmod.dev.PerformanceProbe.start(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_SCISSOR);
             try { if (net.vulkanmod.dev.Phase4Commands.ENABLED) net.vulkanmod.dev.Phase4Commands.vkCmdSetScissor(INSTANCE.currentCmdBuffer, 0, scissor); else vkCmdSetScissor(INSTANCE.currentCmdBuffer, 0, scissor); }
             finally { net.vulkanmod.dev.PerformanceProbe.stop(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_SCISSOR, commandStart); } }
         }
+    }
+
+    private void trackScissor(VkRect2D scissor) {
+        this.scissorBox[0] = scissor.offset().x();
+        this.scissorBox[1] = scissor.offset().y();
+        this.scissorBox[2] = scissor.extent().width();
+        this.scissorBox[3] = scissor.extent().height();
+    }
+
+    public record Scissor(Framebuffer framebuffer, int x, int y, int width, int height) {
+    }
+
+    public static Scissor getScissor() {
+        if (!INSTANCE.recordingCmds || INSTANCE.boundFramebuffer == null) {
+            return null;
+        }
+        int[] box = INSTANCE.scissorBox;
+        return new Scissor(INSTANCE.boundFramebuffer, box[0], box[1], box[2], box[3]);
+    }
+
+    public static void restoreScissor(Scissor scissor) {
+        if (scissor != null && INSTANCE.boundFramebuffer == scissor.framebuffer()) {
+            int y = scissor.framebuffer().getHeight() - scissor.y() - scissor.height();
+            setScissor(scissor.x(), y, scissor.width(), scissor.height());
+        }
+    }
+
+    public static boolean hasInvertedViewport() {
+        return INSTANCE.invertedViewport;
     }
 
     public static void pushDebugSection(String s) {

@@ -23,6 +23,9 @@ public interface GpuDeviceBackend {
 
     void copyTextureToTexture(GpuTexture source, GpuTexture destination, int srcX, int srcY, int dstX, int dstY, int width, int height);
 
+    void copyTextureToBuffer(GpuTexture source, GpuBuffer destination, long offset, Runnable onDone,
+                             Runnable onCancel, int x, int y, int width, int height);
+
     /** Draws recorded before the write must keep seeing the previous contents. */
     void writeToBuffer(GpuBuffer buffer, long offset, ByteBuffer data);
 
