@@ -74,6 +74,7 @@ public abstract class WindowMixin {
         // While Forge's early window shows the loading screen, keep this window hidden; it is shown once
         // loading finishes (EarlyDisplayBridge.handOver) so startup looks the same as with OpenGL.
         GLFW.glfwWindowHint(GLFW.GLFW_VISIBLE, EarlyDisplayBridge.isEarlyDisplayActive() ? GLFW_FALSE : GLFW_TRUE);
+        GLFW.glfwWindowHint(GLFW.GLFW_MAXIMIZED, EarlyDisplayBridge.isEarlyWindowMaximized() ? GLFW_TRUE : GLFW_FALSE);
 
         long window = GLFW.glfwCreateWindow(width.getAsInt(), height.getAsInt(), title.get(), monitor.getAsLong(), 0L);
         if (window == 0L) {

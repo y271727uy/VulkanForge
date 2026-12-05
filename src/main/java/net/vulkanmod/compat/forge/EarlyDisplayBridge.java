@@ -49,18 +49,35 @@ public final class EarlyDisplayBridge {
 
     /** Whether Forge's early loading window is in use (it is replaced by a dummy provider when disabled). */
     public static boolean isEarlyDisplayActive() {
+        return earlyDisplayWindow() != null;
+    }
+
+    /**
+     * Whether the early window is maximized (Forge's {@code earlyWindowMaximized}, the launcher's maximized flag, or
+     * the player maximizing it while loading). With OpenGL Minecraft keeps that window and so its state; the Vulkan
+     * window has to be created the same way.
+     */
+    public static boolean isEarlyWindowMaximized() {
+        DisplayWindow displayWindow = earlyDisplayWindow();
+        if (displayWindow == null) {
+            return false;
+        }
+        try {
+            long window = windowHandle(displayWindow);
+            return window != 0L && GLFW.glfwGetWindowAttrib(window, GLFW.GLFW_MAXIMIZED) == GLFW.GLFW_TRUE;
+        } catch (ReflectiveOperationException e) {
+            return false;
+        }
+    }
+
+    private static DisplayWindow earlyDisplayWindow() {
         try {
             Field providerField = ImmediateWindowHandler.class.getDeclaredField("provider");
             providerField.setAccessible(true);
-            Object provider = providerField.get(null);
-            if (provider == null) {
-                return false;
-            }
-            Object name = provider.getClass().getMethod("name").invoke(provider);
-            return !"dummyprovider".equals(name);
+            return providerField.get(null) instanceof DisplayWindow displayWindow ? displayWindow : null;
         } catch (ReflectiveOperationException | RuntimeException e) {
             LOGGER.warn("Unable to query Forge early display provider; assuming it is inactive", e);
-            return false;
+            return null;
         }
     }
 
