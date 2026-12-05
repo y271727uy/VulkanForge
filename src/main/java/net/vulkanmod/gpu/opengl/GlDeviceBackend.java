@@ -4,10 +4,12 @@ import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.logging.LogUtils;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
 import net.vulkanmod.gpu.GpuBuffer;
 import net.vulkanmod.gpu.GpuTexture;
+import net.vulkanmod.gpu.RenderPipeline;
 import net.vulkanmod.gpu.TextureFormat;
 import net.vulkanmod.gpu.backend.CommandEncoderBackend;
 import net.vulkanmod.gpu.backend.GpuDeviceBackend;
@@ -28,6 +30,7 @@ import java.util.function.Supplier;
 
 /** OpenGL backend: the game's own GL context, through GlStateManager so vanilla's state caches stay right. */
 public final class GlDeviceBackend implements GpuDeviceBackend {
+    private final Map<ResourceLocation, GlProgram> programs = new HashMap<>();
     private final Map<VertexFormat, Integer> vertexArrays = new IdentityHashMap<>();
     private final Map<Long, Integer> framebuffers = new HashMap<>();
 
@@ -175,8 +178,14 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
         GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
     }
 
+    GlProgram program(RenderPipeline pipeline) {
+        return this.programs.computeIfAbsent(pipeline.location(), ignored -> new GlProgram(pipeline));
+    }
+
     @Override
     public void close() {
+        this.programs.values().forEach(GlProgram::close);
+        this.programs.clear();
         MinecraftForge.EVENT_BUS.unregister(this.frameListener);
         for (Readback readback : this.readbacks) {
             GL32.glDeleteSync(readback.sync());

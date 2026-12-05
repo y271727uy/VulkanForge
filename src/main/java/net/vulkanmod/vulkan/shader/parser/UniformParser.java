@@ -8,6 +8,8 @@ import net.vulkanmod.vulkan.shader.layout.AlignedStruct;
 import net.vulkanmod.vulkan.texture.VTextureSelector;
 
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.function.ToIntFunction;
 import java.util.List;
 
 public class UniformParser {
@@ -21,7 +23,10 @@ public class UniformParser {
     private UBO ubo;
     private List<ImageDescriptor> imageDescriptors;
 
-    public UniformParser(GlslConverter converterInstance) {
+    private final ToIntFunction<String> samplerSlots;
+
+    public UniformParser(ToIntFunction<String> samplerSlots) {
+        this.samplerSlots = samplerSlots;
         for (int i = 0; i < this.stageUniforms.length; ++i) {
             this.stageUniforms[i] = new StageUniforms();
         }
@@ -65,6 +70,9 @@ public class UniformParser {
     }
 
     public String createUniformsCode() {
+        if (this.samplerSlots != null && this.globalUniforms.isEmpty()) {
+            return "";
+        }
         StringBuilder builder = new StringBuilder();
         this.ubo = this.createUBO();
 
@@ -77,7 +85,7 @@ public class UniformParser {
         return builder.toString();
     }
 
-    public String createSamplersCode(GlslConverter.ShaderStage shaderStage) {
+    public String createSamplersCode() {
         StringBuilder builder = new StringBuilder();
         this.imageDescriptors = createSamplerList();
 
@@ -103,9 +111,14 @@ public class UniformParser {
         int currentLocation = 1;
         List<ImageDescriptor> descriptors = new ObjectArrayList<>();
 
+        var assigned = new HashSet<String>();
         for (StageUniforms stageUniforms : this.stageUniforms) {
             for (Uniform uniform : stageUniforms.samplers) {
-                int imageIdx = VTextureSelector.getTextureIdx(uniform.name);
+                if (this.samplerSlots != null && !assigned.add(uniform.name)) {
+                    continue;
+                }
+                int imageIdx = this.samplerSlots == null
+                        ? VTextureSelector.getTextureIdx(uniform.name) : this.samplerSlots.applyAsInt(uniform.name);
                 if (imageIdx < 0) {
                     imageIdx = currentLocation - 1;
                 }

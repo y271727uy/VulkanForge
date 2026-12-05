@@ -1,11 +1,17 @@
 package net.vulkanmod.gpu;
 
+import net.minecraft.client.Minecraft;
+import net.vulkanmod.gpu.backend.DrawUniforms;
 import net.vulkanmod.gpu.backend.RenderPassBackend;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
 
 /**
  * A sequence of draws into one framebuffer. Each draw uses the full state of the current {@link RenderPipeline};
@@ -23,6 +29,7 @@ public final class RenderPass implements AutoCloseable {
     private VertexFormat.IndexType indexType;
     @Nullable private Matrix4fc projection;
     @Nullable private DynamicTransforms transforms;
+    private final Map<String, UniformValue> uniformOverrides = new HashMap<>();
     private boolean closed;
 
     RenderPass(RenderPassBackend backend, Runnable onClose) {
@@ -50,7 +57,7 @@ public final class RenderPass implements AutoCloseable {
 
     public void setPipeline(RenderPipeline pipeline) {
         this.checkOpen();
-        this.pipeline = pipeline;
+        this.pipeline = Objects.requireNonNull(pipeline, "pipeline");
         this.backend.setPipeline(pipeline);
     }
 
@@ -60,7 +67,7 @@ public final class RenderPass implements AutoCloseable {
      */
     public void bindTexture(String samplerName, @Nullable GpuTextureView view) {
         this.checkOpen();
-        int index = samplerIndex(samplerName);
+        int index = RenderPipeline.samplerIndex(samplerName);
         if (view != null) {
             if (view.isClosed()) {
                 throw new IllegalArgumentException("Texture is closed: " + view.texture().label());
@@ -72,17 +79,20 @@ public final class RenderPass implements AutoCloseable {
         this.backend.bindTexture(index, view);
     }
 
-    private static int samplerIndex(String samplerName) {
-        if (samplerName.startsWith("Sampler")) {
-            try {
-                int index = Integer.parseInt(samplerName.substring("Sampler".length()));
-                if (index >= 0 && index < 12) {
-                    return index;
-                }
-            } catch (NumberFormatException ignored) {
-            }
-        }
-        throw new IllegalArgumentException("Unknown sampler '" + samplerName + "'; expected Sampler0..Sampler11");
+    /** Overrides a custom uniform for subsequent draws in this pass. Matrix components are column-major. */
+    public void setUniform(String name, float... values) {
+        this.checkOpen();
+        this.uniformOverrides.put(Objects.requireNonNull(name, "name"), UniformValue.of(values));
+    }
+
+    public void setUniform(String name, int value) {
+        this.checkOpen();
+        this.uniformOverrides.put(Objects.requireNonNull(name, "name"), UniformValue.of(value));
+    }
+
+    public void setUniform(String name, Matrix4fc value) {
+        this.checkOpen();
+        this.uniformOverrides.put(Objects.requireNonNull(name, "name"), UniformValue.of(value));
     }
 
     /** Projection for later draws in this pass ({@code ProjMat}); {@code null} goes back to RenderSystem's. */
@@ -136,7 +146,7 @@ public final class RenderPass implements AutoCloseable {
         if (baseVertex < 0 || firstIndex < 0 || indexCount <= 0 || end > this.indexBuffer.size()) {
             throw new IllegalArgumentException("Index range " + firstIndex + "+" + indexCount + " is outside the index buffer");
         }
-        this.backend.drawIndexed(baseVertex, firstIndex, indexCount, this.projection(), this.transforms());
+        this.backend.drawIndexed(baseVertex, firstIndex, indexCount, this.drawUniforms());
     }
 
     private void checkDrawable() {
@@ -164,7 +174,59 @@ public final class RenderPass implements AutoCloseable {
         if (firstVertex < 0 || vertexCount <= 0 || end > this.vertexBuffer.size()) {
             throw new IllegalArgumentException("Draw range " + firstVertex + "+" + vertexCount + " is outside the vertex buffer");
         }
-        this.backend.draw(firstVertex, vertexCount, this.projection(), this.transforms());
+        this.backend.draw(firstVertex, vertexCount, this.drawUniforms());
+    }
+
+    private DrawUniforms drawUniforms() {
+        Matrix4fc projection = this.projection();
+        DynamicTransforms transforms = this.transforms();
+        if (this.pipeline.uniforms().isEmpty()) {
+            return new DrawUniforms(projection, transforms, Map.of());
+        }
+        Map<String, UniformValue> resolved = new HashMap<>();
+        this.pipeline.uniforms().forEach((name, type) -> {
+            UniformValue value = this.uniformOverrides.get(name);
+            if (value == null) {
+                value = standardUniform(name, projection, transforms);
+            }
+            String label = "Uniform '" + name + "' for pipeline " + this.pipeline.location();
+            if (value == null) {
+                throw new IllegalStateException(label + " has no value; call setUniform before drawing");
+            }
+            if (value.type() != type) {
+                throw new IllegalStateException(label + " expects " + type + ", got " + value.type());
+            }
+            resolved.put(name, value);
+        });
+        return new DrawUniforms(projection, transforms, Map.copyOf(resolved));
+    }
+
+    private static UniformValue standardUniform(String name, Matrix4fc projection, DynamicTransforms transforms) {
+        return switch (name) {
+            case "ProjMat" -> UniformValue.of(projection);
+            case "ModelViewMat" -> UniformValue.of(transforms.modelView());
+            case "TextureMat" -> UniformValue.of(transforms.textureMatrix());
+            case "ColorModulator" -> {
+                var color = transforms.colorModulator();
+                yield UniformValue.of(color.x(), color.y(), color.z(), color.w());
+            }
+            case "ChunkOffset", "ModelOffset" -> {
+                var offset = transforms.modelOffset();
+                yield UniformValue.of(offset.x(), offset.y(), offset.z());
+            }
+            case "LineWidth" -> UniformValue.of(transforms.lineWidth());
+            case "GameTime" -> UniformValue.of(RenderSystem.getShaderGameTime());
+            case "FogStart" -> UniformValue.of(RenderSystem.getShaderFogStart());
+            case "FogEnd" -> UniformValue.of(RenderSystem.getShaderFogEnd());
+            case "GlintAlpha" -> UniformValue.of(RenderSystem.getShaderGlintAlpha());
+            case "FogColor" -> UniformValue.of(RenderSystem.getShaderFogColor());
+            case "FogShape" -> UniformValue.of(RenderSystem.getShaderFogShape().getIndex());
+            case "ScreenSize" -> {
+                var window = Minecraft.getInstance().getWindow();
+                yield UniformValue.of((float) window.getWidth(), (float) window.getHeight());
+            }
+            default -> null;
+        };
     }
 
     private void checkOpen() {

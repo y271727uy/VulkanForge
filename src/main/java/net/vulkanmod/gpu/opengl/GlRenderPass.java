@@ -8,12 +8,11 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.vulkanmod.gpu.BlendFunction;
 import net.vulkanmod.gpu.DepthTestFunction;
-import net.vulkanmod.gpu.DynamicTransforms;
 import net.vulkanmod.gpu.GpuBuffer;
-import org.joml.Matrix4fc;
 import net.vulkanmod.gpu.GpuTextureView;
 import net.vulkanmod.gpu.RenderPipeline;
 import net.vulkanmod.gpu.VanillaShaders;
+import net.vulkanmod.gpu.backend.DrawUniforms;
 import net.vulkanmod.gpu.backend.RenderPassBackend;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL11;
@@ -111,54 +110,62 @@ final class GlRenderPass implements RenderPassBackend {
     }
 
     @Override
-    public void draw(int firstVertex, int vertexCount, Matrix4fc projection, DynamicTransforms transforms) {
+    public void draw(int firstVertex, int vertexCount, DrawUniforms uniforms) {
         VertexFormat.Mode mode = this.pipeline.vertexFormatMode();
-        // Core GL has no quads; like vanilla, every mode draws through the shared sequential index buffer.
         int indexCount = mode.indexCount(vertexCount);
         RenderSystem.AutoStorageIndexBuffer indices = RenderSystem.getSequentialBuffer(mode);
-        ShaderInstance shader = this.begin(projection, transforms);
-        indices.bind(indexCount);
-        GL32.glDrawElementsBaseVertex(mode.asGLMode, indexCount, indices.type().asGLType, 0L, firstVertex);
-        this.end(shader);
+        this.draw(uniforms, () -> {
+            indices.bind(indexCount);
+            GL32.glDrawElementsBaseVertex(mode.asGLMode, indexCount, indices.type().asGLType, 0L, firstVertex);
+        });
     }
 
     @Override
-    public void drawIndexed(int baseVertex, int firstIndex, int indexCount, Matrix4fc projection, DynamicTransforms transforms) {
-        ShaderInstance shader = this.begin(projection, transforms);
-        // Element array binding is part of the vertex array object bound by begin().
-        GlStateManager._glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, this.indexBuffer.id);
-        GL32.glDrawElementsBaseVertex(this.pipeline.vertexFormatMode().asGLMode, indexCount, this.indexType.asGLType,
-                (long) firstIndex * this.indexType.bytes, baseVertex);
-        this.end(shader);
+    public void drawIndexed(int baseVertex, int firstIndex, int indexCount, DrawUniforms uniforms) {
+        this.draw(uniforms, () -> {
+            GlStateManager._glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, this.indexBuffer.id);
+            GL32.glDrawElementsBaseVertex(this.pipeline.vertexFormatMode().asGLMode, indexCount, this.indexType.asGLType,
+                    (long) firstIndex * this.indexType.bytes, baseVertex);
+        });
     }
 
-    /** Pipeline state, uniforms, samplers, vertex array and vertex buffer for one draw. */
-    private ShaderInstance begin(Matrix4fc projection, DynamicTransforms transforms) {
+    private void draw(DrawUniforms uniforms, Runnable commands) {
         RenderPipeline pipeline = this.pipeline;
-        ShaderInstance shader = VanillaShaders.resolve(pipeline);
-
         applyState(pipeline);
-        VanillaShaders.applyStandardUniforms(shader, pipeline.vertexFormatMode(), projection, transforms);
-        VanillaShaders.applyRenderSystemSamplers(shader);
-        for (int i = 0; i < this.textures.length; i++) {
-            if (this.textures[i] != null) {
-                shader.setSampler("Sampler" + i, this.textures[i].id);
+        try {
+            if (pipeline.isCustom()) {
+                this.device.program(pipeline).draw(uniforms.custom(), this.textures, () -> this.drawVertices(commands));
+            } else {
+                ShaderInstance shader = VanillaShaders.resolve(pipeline);
+                VanillaShaders.applyStandardUniforms(shader, pipeline.vertexFormatMode(), uniforms.projection(), uniforms.transforms());
+                VanillaShaders.applyRenderSystemSamplers(shader);
+                for (int i = 0; i < this.textures.length; i++) {
+                    if (this.textures[i] != null) {
+                        shader.setSampler("Sampler" + i, this.textures[i].id);
+                    }
+                }
+                try {
+                    shader.apply();
+                    this.drawVertices(commands);
+                } finally {
+                    shader.clear();
+                    VanillaShaders.resetChunkOffset(shader);
+                    VanillaShaders.applyRenderSystemSamplers(shader);
+                }
             }
+        } finally {
+            // Vanilla tracks the bound vertex array; make it rebind on its next draw.
+            BufferUploader.invalidate();
+            GlStateManager._glBindVertexArray(0);
         }
-        shader.apply();
-
-        GlStateManager._glBindVertexArray(this.device.vertexArray(pipeline.vertexFormat()));
-        GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, this.vertexBuffer.id);
-        pipeline.vertexFormat().setupBufferState();
-        return shader;
     }
 
-    private void end(ShaderInstance shader) {
-        shader.clear();
-        VanillaShaders.resetChunkOffset(shader);
-        // Vanilla tracks the bound vertex array; make it rebind on its next draw.
-        BufferUploader.invalidate();
-        GlStateManager._glBindVertexArray(0);
+    private void drawVertices(Runnable commands) {
+        VertexFormat format = this.pipeline.vertexFormat();
+        GlStateManager._glBindVertexArray(this.device.vertexArray(format));
+        GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, this.vertexBuffer.id);
+        format.setupBufferState();
+        commands.run();
     }
 
     private static void applyState(RenderPipeline pipeline) {

@@ -11,7 +11,10 @@ import net.vulkanmod.gpu.GpuBuffer;
 import net.vulkanmod.gpu.GpuTextureView;
 import net.vulkanmod.gpu.RenderPipeline;
 import net.vulkanmod.gpu.VanillaShaders;
+import net.vulkanmod.gpu.backend.DrawUniforms;
 import net.vulkanmod.gpu.backend.RenderPassBackend;
+import net.vulkanmod.compat.opengl.GlCompatState;
+import net.vulkanmod.vulkan.shader.descriptor.ImageDescriptor;
 import net.vulkanmod.interfaces.ShaderMixed;
 import net.vulkanmod.render.PipelineManager;
 import net.vulkanmod.vulkan.Renderer;
@@ -19,7 +22,6 @@ import net.vulkanmod.vulkan.framebuffer.Framebuffer;
 import net.vulkanmod.vulkan.VRenderSystem;
 import net.vulkanmod.vulkan.shader.GraphicsPipeline;
 import net.vulkanmod.vulkan.texture.VTextureSelector;
-import net.vulkanmod.vulkan.texture.VulkanImage;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 import org.lwjgl.system.MemoryStack;
@@ -29,15 +31,17 @@ import net.vulkanmod.vulkan.memory.buffer.Buffer;
 import net.vulkanmod.vulkan.memory.buffer.IndexBuffer;
 import net.vulkanmod.vulkan.memory.buffer.index.AutoIndexBuffer;
 import java.util.function.Consumer;
-import org.joml.Matrix4fc;
 import org.lwjgl.opengl.GL11;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.OptionalDouble;
 import java.util.OptionalInt;
 
 import static org.lwjgl.vulkan.VK10.*;
 
 final class VkRenderPassBackend implements RenderPassBackend {
+    private final VkDeviceBackend device;
     @Nullable private final VkTarget target;
     @Nullable private final VkGlFramebuffer previousFramebuffer;
     /** False when no frame is being recorded (e.g. minimised): draws are dropped, as VulkanMod does. */
@@ -50,14 +54,16 @@ final class VkRenderPassBackend implements RenderPassBackend {
     private VertexFormat.IndexType indexType;
 
     /** A pass into the framebuffer VulkanMod currently renders to. */
-    VkRenderPassBackend(@Nullable VkTarget target) {
+    VkRenderPassBackend(VkDeviceBackend device) {
+        this.device = device;
         this.target = null;
         this.previousFramebuffer = null;
         this.active = Renderer.isRecording();
     }
 
     /** A pass into our own textures; the previous target is resumed when it closes. */
-    VkRenderPassBackend(VkTarget target, OptionalInt clearColor, OptionalDouble clearDepth) {
+    VkRenderPassBackend(VkDeviceBackend device, VkTarget target, OptionalInt clearColor, OptionalDouble clearDepth) {
+        this.device = device;
         this.target = target;
         this.previousFramebuffer = VkGlFramebuffer.getBoundFramebuffer();
 
@@ -140,8 +146,8 @@ final class VkRenderPassBackend implements RenderPassBackend {
     }
 
     @Override
-    public void draw(int firstVertex, int vertexCount, Matrix4fc projection, DynamicTransforms transforms) {
-        this.record(projection, transforms, graphicsPipeline -> {
+    public void draw(int firstVertex, int vertexCount, DrawUniforms uniforms) {
+        this.record(uniforms, graphicsPipeline -> {
             VertexFormat format = this.pipeline.vertexFormat();
             VertexFormat.Mode mode = this.pipeline.vertexFormatMode();
             if (ShaderEntityVertices.extended(graphicsPipeline.getVertexFormat())) {
@@ -165,8 +171,8 @@ final class VkRenderPassBackend implements RenderPassBackend {
     }
 
     @Override
-    public void drawIndexed(int baseVertex, int firstIndex, int indexCount, Matrix4fc projection, DynamicTransforms transforms) {
-        this.record(projection, transforms, graphicsPipeline -> {
+    public void drawIndexed(int baseVertex, int firstIndex, int indexCount, DrawUniforms uniforms) {
+        this.record(uniforms, graphicsPipeline -> {
             if (ShaderEntityVertices.extended(graphicsPipeline.getVertexFormat())) {
                 throw new UnsupportedOperationException("Indexed draws with pipeline " + graphicsPipeline.name
                         + " (generated entity tangents) are not supported yet");
@@ -185,64 +191,106 @@ final class VkRenderPassBackend implements RenderPassBackend {
         }
     }
 
-    /** Binds pipeline, textures and uniforms for one draw, records it, then restores what legacy code had bound. */
-    private void record(Matrix4fc projection, DynamicTransforms transforms, Consumer<GraphicsPipeline> drawCommands) {
+    /** Binds pipeline, textures and uniforms for one draw, then restores the shared bindings. */
+    private void record(DrawUniforms uniforms, Consumer<GraphicsPipeline> drawCommands) {
         if (!this.active) {
             return;
         }
         RenderPipeline pipeline = this.pipeline;
-        VertexFormat format = pipeline.vertexFormat();
         VertexFormat.Mode mode = pipeline.vertexFormatMode();
-        ShaderInstance shader = VanillaShaders.resolve(pipeline);
-
-        // VulkanMod picks the pipeline variant from the fixed-function state current at bind time.
-        applyState(pipeline);
-        shader.apply();
-        // VulkanMod's apply() refills the shader's matrices and colour from RenderSystem, and pipelines converted
-        // from the core shaders read their UBO straight from those shader uniforms: write ours after it.
-        VanillaShaders.applyStandardUniforms(shader, mode, projection, transforms);
-
-        GraphicsPipeline graphicsPipeline = ShaderMixed.of(shader).getPipeline();
-        if (graphicsPipeline == null) {
-            graphicsPipeline = PipelineManager.getImmediatePipeline(format);
-        }
-        if (graphicsPipeline == null) {
-            shader.clear();
-            throw new IllegalStateException("No Vulkan pipeline for shader '" + pipeline.shader() + "'");
-        }
-
-        VRenderSystem.setPrimitiveTopologyGL(mode.asGLMode);
-        // VulkanMod reads uniform values from VRenderSystem (and line width from RenderSystem) when it uploads
-        // the UBOs; ours replace them for this draw only.
-        VkDrawUniforms saved = VkDrawUniforms.apply(projection, transforms);
-
-        Renderer renderer = Renderer.getInstance();
-        renderer.bindGraphicsPipeline(graphicsPipeline);
-        VTextureSelector.bindShaderTextures(graphicsPipeline);
-        // Override slots for this draw only: VulkanMod's GL texture emulation (binds, uploads) works on these
-        // slots too, so they go back to what it had bound afterwards.
-        VulkanImage[] overridden = new VulkanImage[this.textures.length];
-        for (int i = 0; i < this.textures.length; i++) {
-            if (this.textures[i] != null) {
-                overridden[i] = VTextureSelector.getBoundTexture(i);
-                VTextureSelector.bindTexture(i, this.textures[i].image);
+        VkCustomPipeline custom = pipeline.isCustom() ? this.device.customPipeline(pipeline) : null;
+        ShaderInstance shader = custom == null ? VanillaShaders.resolve(pipeline) : null;
+        DrawState previousState = custom == null ? null : DrawState.capture();
+        int[] previousShaderTextures = shader == null ? null : new int[this.textures.length];
+        if (previousShaderTextures != null) {
+            for (int i = 0; i < previousShaderTextures.length; i++) {
+                previousShaderTextures[i] = RenderSystem.getShaderTexture(i);
             }
         }
+        VkDrawUniforms savedUniforms = null;
+        Map<Integer, VTextureSelector.TextureBinding> previousBindings = new HashMap<>();
         try {
+            GraphicsPipeline graphicsPipeline;
+            applyState(pipeline);
+            if (custom != null) {
+                graphicsPipeline = custom.graphicsPipeline;
+                custom.writeUniforms(uniforms.custom());
+            } else {
+                shader.apply();
+                VanillaShaders.applyStandardUniforms(shader, mode, uniforms.projection(), uniforms.transforms());
+                graphicsPipeline = ShaderMixed.of(shader).getPipeline();
+                if (graphicsPipeline == null) {
+                    graphicsPipeline = PipelineManager.getImmediatePipeline(pipeline.vertexFormat());
+                }
+                if (graphicsPipeline == null) {
+                    throw new IllegalStateException("No Vulkan pipeline for shader '" + pipeline.shader() + "'");
+                }
+                savedUniforms = VkDrawUniforms.apply(uniforms.projection(), uniforms.transforms());
+            }
+
+            VRenderSystem.setPrimitiveTopologyGL(mode.asGLMode);
+            Renderer renderer = Renderer.getInstance();
+            renderer.bindGraphicsPipeline(graphicsPipeline);
+            for (ImageDescriptor sampler : graphicsPipeline.getImageDescriptors()) {
+                previousBindings.computeIfAbsent(sampler.imageIdx, VTextureSelector::captureBinding);
+            }
+            if (custom == null) {
+                VTextureSelector.bindShaderTextures(graphicsPipeline);
+            } else {
+                for (ImageDescriptor sampler : graphicsPipeline.getImageDescriptors()) {
+                    VTextureSelector.bindRenderSystemTexture(sampler.imageIdx);
+                }
+            }
+            for (int slot = 0; slot < this.textures.length; slot++) {
+                if (this.textures[slot] != null) {
+                    previousBindings.computeIfAbsent(slot, VTextureSelector::captureBinding);
+                    VTextureSelector.bindTexture(slot, this.textures[slot].image);
+                }
+            }
             renderer.uploadAndBindUBOs(graphicsPipeline);
             drawCommands.accept(graphicsPipeline);
         } finally {
-            saved.restore();
-            // The shader instance is shared with vanilla: leave it as RenderSystem has it.
-            VanillaShaders.applyStandardUniforms(shader, mode, new Matrix4f(RenderSystem.getProjectionMatrix()),
-                    DynamicTransforms.fromRenderSystem());
-            VanillaShaders.resetChunkOffset(shader);
-            for (int i = 0; i < this.textures.length; i++) {
-                if (this.textures[i] != null) {
-                    VTextureSelector.bindTexture(i, overridden[i]);
-                }
+            if (savedUniforms != null) {
+                savedUniforms.restore();
             }
-            shader.clear();
+            if (shader != null) {
+                for (int i = 0; i < previousShaderTextures.length; i++) {
+                    if (RenderSystem.getShaderTexture(i) != previousShaderTextures[i]) {
+                        RenderSystem.setShaderTexture(i, previousShaderTextures[i]);
+                    }
+                }
+                VanillaShaders.applyStandardUniforms(shader, mode, new Matrix4f(RenderSystem.getProjectionMatrix()),
+                        DynamicTransforms.fromRenderSystem());
+                VanillaShaders.resetChunkOffset(shader);
+                shader.clear();
+            }
+            previousBindings.forEach((slot, binding) -> binding.restore(slot));
+            if (previousState != null) {
+                previousState.restore();
+            }
+        }
+    }
+
+    private record DrawState(boolean blend, int srcRgb, int dstRgb, int srcAlpha, int dstAlpha,
+                             boolean depthTest, int depthFunc, boolean depthWrite,
+                             boolean red, boolean green, boolean blue, boolean alpha, boolean cull, int topology) {
+        static DrawState capture() {
+            GlCompatState state = VRenderSystem.getCompatState();
+            return new DrawState(state.blendEnabled(), state.blendSrcRgb(), state.blendDstRgb(),
+                    state.blendSrcAlpha(), state.blendDstAlpha(), state.depthTestEnabled(), state.depthCompareFunction(),
+                    state.depthWriteMask(), state.colorMaskRed(), state.colorMaskGreen(), state.colorMaskBlue(),
+                    state.colorMaskAlpha(), state.cullEnabled(), VRenderSystem.topology);
+        }
+
+        void restore() {
+            VRenderSystem.blendFuncSeparate(this.srcRgb, this.dstRgb, this.srcAlpha, this.dstAlpha);
+            VRenderSystem.depthFunc(this.depthFunc);
+            VRenderSystem.depthMask(this.depthWrite);
+            VRenderSystem.colorMask(this.red, this.green, this.blue, this.alpha);
+            if (this.blend) VRenderSystem.enableBlend(); else VRenderSystem.disableBlend();
+            if (this.depthTest) VRenderSystem.enableDepthTest(); else VRenderSystem.disableDepthTest();
+            if (this.cull) VRenderSystem.enableCull(); else VRenderSystem.disableCull();
+            VRenderSystem.restorePrimitiveTopology(this.topology);
         }
     }
 

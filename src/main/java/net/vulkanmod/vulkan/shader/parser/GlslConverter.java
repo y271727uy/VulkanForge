@@ -6,6 +6,7 @@ import net.vulkanmod.vulkan.shader.descriptor.UBO;
 import java.util.Arrays;
 import java.util.List;
 import java.util.StringTokenizer;
+import java.util.function.ToIntFunction;
 
 public class GlslConverter {
     ShaderStage shaderStage;
@@ -18,7 +19,12 @@ public class GlslConverter {
     private String fshConverted;
 
     public void process(String vertShader, String fragShader) {
-        this.uniformParser = new UniformParser(this);
+        this.process(vertShader, fragShader, null);
+    }
+
+    /** A custom pipeline supplies its own sampler slots and may omit the uniform block. */
+    public void process(String vertShader, String fragShader, ToIntFunction<String> samplerSlots) {
+        this.uniformParser = new UniformParser(samplerSlots);
         this.inOutParser = new InputOutputParser(this);
 
         StringBuilder vshOut = new StringBuilder();
@@ -50,8 +56,8 @@ public class GlslConverter {
         vshOut.insert(0, uniformBlock);
         fshOut.insert(0, uniformBlock);
 
-        vshOut.insert(0, this.uniformParser.createSamplersCode(ShaderStage.Vertex));
-        fshOut.insert(0, this.uniformParser.createSamplersCode(ShaderStage.Fragment));
+        vshOut.insert(0, this.uniformParser.createSamplersCode());
+        fshOut.insert(0, this.uniformParser.createSamplersCode());
 
         vshOut.insert(0, "#version 450\n\n");
         fshOut.insert(0, "#version 450\n\n");

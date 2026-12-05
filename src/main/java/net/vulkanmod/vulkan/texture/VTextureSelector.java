@@ -172,6 +172,24 @@ public abstract class VTextureSelector {
         }
     }
 
+    /** Resolves a custom sampler slot without the legacy GUI lightmap substitution. */
+    public static void bindRenderSystemTexture(int slot) {
+        VkGlTexture texture = VkGlTexture.getTexture(RenderSystem.getShaderTexture(slot));
+        VulkanImage image = texture == null ? null : texture.getVulkanImage();
+        bindTexture(slot, image == null ? fallbackTexture(slot) : image);
+    }
+
+    public static TextureBinding captureBinding(int slot) {
+        return new TextureBinding(boundTextures[slot], levels[slot]);
+    }
+
+    public record TextureBinding(VulkanImage image, int level) {
+        public void restore(int slot) {
+            boundTextures[slot] = this.image;
+            levels[slot] = this.level;
+        }
+    }
+
     private static VulkanImage fallbackTexture(int imageIdx) {
         return imageIdx == 2 ? whiteLightTexture : whiteTexture;
     }

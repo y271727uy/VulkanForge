@@ -1,7 +1,9 @@
 package net.vulkanmod.gpu.vulkan;
 
+import net.minecraft.resources.ResourceLocation;
 import net.vulkanmod.gpu.GpuBuffer;
 import net.vulkanmod.gpu.GpuTexture;
+import net.vulkanmod.gpu.RenderPipeline;
 import net.vulkanmod.gpu.TextureFormat;
 import net.vulkanmod.gpu.backend.CommandEncoderBackend;
 import net.vulkanmod.gpu.backend.GpuDeviceBackend;
@@ -19,7 +21,9 @@ import org.lwjgl.vulkan.VkImageCopy;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Supplier;
 
 import static org.lwjgl.vulkan.VK10.*;
@@ -29,6 +33,7 @@ import static org.lwjgl.vulkan.VK10.*;
  * and the Vulkan pipelines VulkanMod builds from the game's shader programs.
  */
 public final class VkDeviceBackend implements GpuDeviceBackend {
+    private final Map<ResourceLocation, VkCustomPipeline> customPipelines = new HashMap<>();
     private final List<VkTarget> targets = new ArrayList<>();
     private boolean closed;
 
@@ -40,8 +45,8 @@ public final class VkDeviceBackend implements GpuDeviceBackend {
     @Override
     public CommandEncoderBackend createCommandEncoder() {
         return (label, color, clearColor, depth, clearDepth) -> color == null
-                ? new VkRenderPassBackend(null)
-                : new VkRenderPassBackend(this.target((VkTexture) color.texture(), depth == null ? null : (VkTexture) depth.texture()),
+                ? new VkRenderPassBackend(this)
+                : new VkRenderPassBackend(this, this.target((VkTexture) color.texture(), depth == null ? null : (VkTexture) depth.texture()),
                         clearColor, clearDepth);
     }
 
@@ -169,9 +174,15 @@ public final class VkDeviceBackend implements GpuDeviceBackend {
         }
     }
 
+    VkCustomPipeline customPipeline(RenderPipeline pipeline) {
+        return this.customPipelines.computeIfAbsent(pipeline.location(), ignored -> new VkCustomPipeline(pipeline));
+    }
+
     @Override
     public void close() {
         this.closed = true;
+        this.customPipelines.values().forEach(VkCustomPipeline::close);
+        this.customPipelines.clear();
         this.targets.forEach(VkTarget::close);
         this.targets.clear();
     }

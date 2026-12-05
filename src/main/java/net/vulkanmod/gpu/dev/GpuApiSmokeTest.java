@@ -19,6 +19,7 @@ import net.vulkanmod.gpu.FilterMode;
 import net.vulkanmod.gpu.GpuTexture;
 import net.vulkanmod.gpu.GpuTextureView;
 import net.vulkanmod.gpu.TextureFormat;
+import net.vulkanmod.gpu.UniformType;
 import org.joml.Matrix4f;
 import org.apache.logging.log4j.LogManager;
 import org.lwjgl.system.MemoryStack;
@@ -40,7 +41,8 @@ import java.util.zip.CRC32;
  * written separately near the top-left) drawn with nearest filtering, the same with linear filtering, and a
  * texture cleared to grey whose right half is a copy of the left half of the offscreen texture.
  * Third row: a clipped green quad and an unclipped corner, the async readback of that texture, then
- * a depth-tested quad with its left half masked by copied depth.
+ * a depth-tested quad with its left half masked by copied depth. Fourth row: moving stripes and a tinted
+ * copy of the nearest-filtered test texture, both drawn with custom GLSL pipelines.
  */
 public final class GpuApiSmokeTest {
     private static final RenderPipeline PIPELINE = RenderPipeline.builder(new ResourceLocation("vulkanmod", "dev/smoke_triangle"))
@@ -62,6 +64,14 @@ public final class GpuApiSmokeTest {
             .build();
     private static final RenderPipeline CHECK_COLOR = checkPipeline("scissor", DepthTestFunction.NO_DEPTH_TEST);
     private static final RenderPipeline CHECK_DEPTH = checkPipeline("depth_copy", DepthTestFunction.LESS_DEPTH_TEST);
+    private static final RenderPipeline SMOKE_WAVE = customPipeline("smoke_wave", DefaultVertexFormat.POSITION_COLOR)
+            .withUniform("Time", UniformType.FLOAT)
+            .withUniform("Tint", UniformType.VEC4)
+            .build();
+    private static final RenderPipeline SMOKE_TINT_TEX = customPipeline("smoke_tint_tex", DefaultVertexFormat.POSITION_TEX)
+            .withUniform("Tint", UniformType.VEC4)
+            .withSampler("Sampler0")
+            .build();
     private static final int TARGET_SIZE = 64;
     private static final int CHECK_SIZE = 32;
     private static final int READBACK_WIDTH = 28;
@@ -89,6 +99,9 @@ public final class GpuApiSmokeTest {
     private static GpuBuffer readbackQuad;
     private static ByteBuffer readbackPixels;
     private static boolean readbackUploaded;
+    private static GpuBuffer waveQuad;
+    private static GpuBuffer tintQuad;
+    private static boolean customShadersLogged;
 
     private GpuApiSmokeTest() {
     }
@@ -126,6 +139,8 @@ public final class GpuApiSmokeTest {
             animatedQuad = device.createBuffer(() -> "vulkanmod smoke animated quad",
                     GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST, 4 * DefaultVertexFormat.POSITION_COLOR.getVertexSize());
             quadIndices = createQuadIndices(device);
+            waveQuad = createWaveQuad(device);
+            tintQuad = createQuad(device, 98, 212, 146, 236, false);
             LogManager.getLogger("VulkanMod").info("GPU API smoke test drawing through the {} backend", device.getBackendName());
         }
 
@@ -219,7 +234,55 @@ public final class GpuApiSmokeTest {
             pass.setVertexBuffer(depthCopyQuad);
             pass.draw(0, 4);
         }
+        drawCustomShaders(device, encoder);
         restoreDefaults();
+    }
+
+    private static RenderPipeline.Builder customPipeline(String name, VertexFormat format) {
+        ResourceLocation shader = new ResourceLocation("vulkanmod", "dev/" + name);
+        return RenderPipeline.builder(shader)
+                .withVertexShader(shader)
+                .withFragmentShader(shader)
+                .withVertexFormat(format, VertexFormat.Mode.QUADS)
+                .withUniform("ProjMat", UniformType.MAT4)
+                .withUniform("ModelViewMat", UniformType.MAT4)
+                .withDepthTestFunction(DepthTestFunction.NO_DEPTH_TEST)
+                .withDepthWrite(false)
+                .withCull(false);
+    }
+
+    private static void drawCustomShaders(GpuDevice device, CommandEncoder encoder) {
+        try (RenderPass pass = encoder.createRenderPass(() -> "vulkanmod smoke custom shaders")) {
+            pass.setPipeline(SMOKE_WAVE);
+            pass.setUniform("Time", (System.nanoTime() % 4_000_000_000L) / 4_000_000_000.0F);
+            pass.setUniform("Tint", 0.35F, 0.85F, 1.0F, 1.0F);
+            pass.setVertexBuffer(waveQuad);
+            pass.setIndexBuffer(quadIndices, VertexFormat.IndexType.SHORT);
+            pass.drawIndexed(0, 0, 6);
+
+            pass.setPipeline(SMOKE_TINT_TEX);
+            pass.setUniform("Tint", 0.45F, 0.85F, 1.0F, 1.0F);
+            pass.bindTexture("Sampler0", patternNearest);
+            pass.setVertexBuffer(tintQuad);
+            pass.draw(0, 4);
+        }
+        if (!customShadersLogged) {
+            LogManager.getLogger("VulkanMod").info("GPU API smoke test compiled and drew smoke_wave and smoke_tint_tex through the {} backend",
+                    device.getBackendName());
+            customShadersLogged = true;
+        }
+    }
+
+    private static GpuBuffer createWaveQuad(GpuDevice device) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            ByteBuffer data = stack.malloc(4 * DefaultVertexFormat.POSITION_COLOR.getVertexSize());
+            putVertex(data, 10, 212, 0xFFFFFFFF);
+            putVertex(data, 10, 236, 0xFFFFFFFF);
+            putVertex(data, 90, 236, 0xFFFFFFFF);
+            putVertex(data, 90, 212, 0xFFFFFFFF);
+            data.flip();
+            return device.createBuffer(() -> "vulkanmod smoke wave quad", GpuBuffer.USAGE_VERTEX, data);
+        }
     }
 
     private static RenderPipeline checkPipeline(String name, DepthTestFunction depthTest) {
