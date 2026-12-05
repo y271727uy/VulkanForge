@@ -615,7 +615,7 @@ public class Vulkan {
 
         PointerBuffer glfwExtensions = glfwGetRequiredInstanceExtensionsRaw();
 
-        if (ENABLE_VALIDATION_LAYERS) {
+        if (checkDebugUtilsExtensionSupport()) {
 
             MemoryStack stack = stackGet();
 

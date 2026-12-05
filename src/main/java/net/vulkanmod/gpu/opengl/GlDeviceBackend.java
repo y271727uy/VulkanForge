@@ -4,21 +4,26 @@ import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.logging.LogUtils;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.resources.ResourceProvider;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
 import net.vulkanmod.gpu.GpuBuffer;
 import net.vulkanmod.gpu.GpuTexture;
+import net.vulkanmod.gpu.GpuTextureView;
 import net.vulkanmod.gpu.RenderPipeline;
 import net.vulkanmod.gpu.TextureFormat;
 import net.vulkanmod.gpu.backend.CommandEncoderBackend;
 import net.vulkanmod.gpu.backend.GpuDeviceBackend;
+import net.vulkanmod.gpu.backend.ShaderPipelineCache;
 import org.jetbrains.annotations.Nullable;
+import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL32;
+import org.lwjgl.opengl.KHRDebug;
+import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
@@ -30,12 +35,15 @@ import java.util.function.Supplier;
 
 /** OpenGL backend: the game's own GL context, through GlStateManager so vanilla's state caches stay right. */
 public final class GlDeviceBackend implements GpuDeviceBackend {
-    private final Map<ResourceLocation, GlProgram> programs = new HashMap<>();
+    private final ShaderPipelineCache<GlProgram> programs =
+            new ShaderPipelineCache<>(GlProgram::new, GlProgram::close, GlProgram::close);
     private final Map<VertexFormat, Integer> vertexArrays = new IdentityHashMap<>();
-    private final Map<Long, Integer> framebuffers = new HashMap<>();
+    private final Map<Attachments, Integer> framebuffers = new HashMap<>();
 
     private static final int[] PACK_PARAMETERS = {GL11.GL_PACK_ALIGNMENT, GL11.GL_PACK_ROW_LENGTH,
             GL11.GL_PACK_SKIP_ROWS, GL11.GL_PACK_SKIP_PIXELS, GL11.GL_PACK_SWAP_BYTES};
+    private static final int[] UNPACK_PARAMETERS = {GL11.GL_UNPACK_ALIGNMENT, GL11.GL_UNPACK_ROW_LENGTH,
+            GL11.GL_UNPACK_SKIP_ROWS, GL11.GL_UNPACK_SKIP_PIXELS, GL11.GL_UNPACK_SWAP_BYTES};
     private final ArrayDeque<Readback> readbacks = new ArrayDeque<>();
     private final Consumer<TickEvent.RenderTickEvent> frameListener = this::onRenderTick;
 
@@ -50,14 +58,41 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
 
     @Override
     public CommandEncoderBackend createCommandEncoder() {
-        return (label, color, clearColor, depth, clearDepth) -> new GlRenderPass(this,
-                color == null ? null : (GlTexture) color.texture(), clearColor,
-                depth == null ? null : (GlTexture) depth.texture(), clearDepth);
+        return (color, clearColor, depth, clearDepth) -> new GlRenderPass(this, color, clearColor, depth, clearDepth);
     }
 
     @Override
-    public GpuTexture createTexture(String label, int usage, TextureFormat format, int width, int height) {
-        return new GlTexture(this, label, usage, format, width, height);
+    public boolean supportsTexture(TextureFormat format, int usage, int width, int height, int mipLevels) {
+        int limit = GL11.glGetInteger(GL11.GL_MAX_TEXTURE_SIZE);
+        return width <= limit && height <= limit;
+    }
+
+    @Override
+    public GpuTexture createTexture(String label, int usage, TextureFormat format, int width, int height, int mipLevels) {
+        return new GlTexture(this, label, usage, format, width, height, mipLevels);
+    }
+
+    @Override
+    public boolean supportsDebugGroups() {
+        return GL.getCapabilities().GL_KHR_debug;
+    }
+
+    @Override
+    public Runnable beginDebugGroup(String label) {
+        if (!this.supportsDebugGroups()
+                || GL11.glGetInteger(KHRDebug.GL_DEBUG_GROUP_STACK_DEPTH) >= GL11.glGetInteger(KHRDebug.GL_MAX_DEBUG_GROUP_STACK_DEPTH)) {
+            return () -> {};
+        }
+        // Some drivers reject messages beyond their debug name length limit.
+        int maxLength = GL11.glGetInteger(KHRDebug.GL_MAX_DEBUG_MESSAGE_LENGTH);
+        try (var stack = org.lwjgl.system.MemoryStack.stackPush()) {
+            var utf8 = stack.UTF8(label, false);
+            if (utf8.remaining() >= maxLength) {
+                return () -> {};
+            }
+            KHRDebug.glPushDebugGroup(KHRDebug.GL_DEBUG_SOURCE_APPLICATION, 0, utf8);
+        }
+        return KHRDebug::glPopDebugGroup;
     }
 
     @Override
@@ -72,25 +107,77 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
     }
 
     @Override
-    public void writeToTexture(GpuTexture texture, ByteBuffer pixels, int x, int y, int width, int height) {
-        GlStateManager._bindTexture(((GlTexture) texture).id);
-        GlStateManager._pixelStore(GL11.GL_UNPACK_ROW_LENGTH, 0);
-        GlStateManager._pixelStore(GL11.GL_UNPACK_SKIP_ROWS, 0);
-        GlStateManager._pixelStore(GL11.GL_UNPACK_SKIP_PIXELS, 0);
-        GlStateManager._pixelStore(GL11.GL_UNPACK_ALIGNMENT, 4);
-        GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, x, y, width, height, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);
-        GlStateManager._bindTexture(0);
+    public void writeToTexture(GpuTexture texture, ByteBuffer pixels, int mipLevel, int x, int y, int width, int height) {
+        GlTexture glTexture = (GlTexture) texture;
+        if (mipLevel == 0 || (x == 0 && y == 0 && width == texture.width(mipLevel) && height == texture.height(mipLevel))) {
+            uploadLevel(glTexture, pixels, mipLevel, x, y, width, height);
+            return;
+        }
+        // This also works on drivers that accept a direct non-base subimage upload but leave stale texels.
+        try (GlTexture upload = new GlTexture(this, texture.label() + " mip upload",
+                GpuTexture.USAGE_COPY_SRC, texture.format(), width, height, 1)) {
+            uploadLevel(upload, pixels, 0, 0, 0, width, height);
+            this.copyTextureToTexture(upload, glTexture, 0, mipLevel, 0, 0, x, y, width, height);
+        }
+    }
+
+    private static void uploadLevel(GlTexture texture, ByteBuffer pixels, int level, int x, int y, int width, int height) {
+        GlTextureFormat format = GlTextureFormat.of(texture.format());
+        int previousTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        int previousUnpackBuffer = GL11.glGetInteger(GL21.GL_PIXEL_UNPACK_BUFFER_BINDING);
+        int[] previousUnpack = savePixelStore(UNPACK_PARAMETERS);
+        ByteBuffer nativePixels = pixels.isDirect() ? pixels : MemoryUtil.memAlloc(pixels.remaining()).put(pixels).flip();
+        try {
+            GlStateManager._glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, 0);
+            GlStateManager._bindTexture(texture.id);
+            setTightPixelStore(UNPACK_PARAMETERS);
+            if (level == 0) {
+                GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, x, y, width, height,
+                        format.pixelFormat(), format.pixelType(), nativePixels);
+            } else {
+                GL11.glTexImage2D(GL11.GL_TEXTURE_2D, level, format.internalFormat(), width, height, 0,
+                        format.pixelFormat(), format.pixelType(), nativePixels);
+            }
+            texture.markWritten();
+        } finally {
+            restorePixelStore(UNPACK_PARAMETERS, previousUnpack);
+            GlStateManager._bindTexture(previousTexture);
+            GlStateManager._glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, previousUnpackBuffer);
+            if (nativePixels != pixels) {
+                MemoryUtil.memFree(nativePixels);
+            }
+        }
+    }
+
+    private static int[] savePixelStore(int[] parameters) {
+        int[] values = new int[parameters.length];
+        for (int i = 0; i < parameters.length; i++) {
+            values[i] = GL11.glGetInteger(parameters[i]);
+        }
+        return values;
+    }
+
+    private static void setTightPixelStore(int[] parameters) {
+        for (int i = 0; i < parameters.length; i++) {
+            GlStateManager._pixelStore(parameters[i], i == 0 ? 1 : 0);
+        }
+    }
+
+    private static void restorePixelStore(int[] parameters, int[] values) {
+        for (int i = 0; i < parameters.length; i++) {
+            GlStateManager._pixelStore(parameters[i], values[i]);
+        }
     }
 
     /** Copies a single attachment with a 1:1 framebuffer blit. */
     @Override
-    public void copyTextureToTexture(GpuTexture source, GpuTexture destination, int srcX, int srcY, int dstX, int dstY,
-                                     int width, int height) {
+    public void copyTextureToTexture(GpuTexture source, GpuTexture destination, int sourceMipLevel, int destinationMipLevel,
+                                     int srcX, int srcY, int dstX, int dstY, int width, int height) {
         int previousRead = GlStateManager._getInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
         int previousDraw = GlStateManager._getInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
         boolean scissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
-        int read = this.textureFramebuffer((GlTexture) source);
-        int draw = this.textureFramebuffer((GlTexture) destination);
+        int read = this.textureFramebuffer((GlTexture) source, sourceMipLevel);
+        int draw = this.textureFramebuffer((GlTexture) destination, destinationMipLevel);
         try {
             GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, read);
             GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, draw);
@@ -100,6 +187,7 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
             int mask = source.format().isDepth() ? GL11.GL_DEPTH_BUFFER_BIT : GL11.GL_COLOR_BUFFER_BIT;
             GL30.glBlitFramebuffer(srcX, srcY, srcX + width, srcY + height, dstX, dstY, dstX + width, dstY + height,
                     mask, GL11.GL_NEAREST);
+            ((GlTexture) destination).markWritten();
         } finally {
             GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousRead);
             GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, previousDraw);
@@ -111,32 +199,24 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
 
     @Override
     public void copyTextureToBuffer(GpuTexture source, GpuBuffer destination, long offset, Runnable onDone,
-                                    Runnable onCancel, int x, int y, int width, int height) {
-        int framebuffer = this.textureFramebuffer((GlTexture) source);
+                                    Runnable onCancel, int mipLevel, int x, int y, int width, int height) {
+        int framebuffer = this.textureFramebuffer((GlTexture) source, mipLevel);
         int previousRead = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
         int previousPackBuffer = GL11.glGetInteger(GL21.GL_PIXEL_PACK_BUFFER_BINDING);
-        int[] previousPack = new int[PACK_PARAMETERS.length];
-        for (int i = 0; i < PACK_PARAMETERS.length; i++) {
-            previousPack[i] = GL11.glGetInteger(PACK_PARAMETERS[i]);
-        }
+        int[] previousPack = savePixelStore(PACK_PARAMETERS);
         try {
             GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, framebuffer);
             GlStateManager._glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER, ((GlBuffer) destination).id);
-            for (int i = 0; i < PACK_PARAMETERS.length; i++) {
-                GlStateManager._pixelStore(PACK_PARAMETERS[i], i == 0 ? 4 : 0);
-            }
-            boolean depth = source.format().isDepth();
-            GL11.glReadPixels(x, y, width, height, depth ? GL11.GL_DEPTH_COMPONENT : GL11.GL_RGBA,
-                    depth ? GL11.GL_FLOAT : GL11.GL_UNSIGNED_BYTE, offset);
+            setTightPixelStore(PACK_PARAMETERS);
+            GlTextureFormat format = GlTextureFormat.of(source.format());
+            GL11.glReadPixels(x, y, width, height, format.pixelFormat(), format.pixelType(), offset);
             long sync = GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
             if (sync == 0L) {
                 throw new IllegalStateException("Could not create a texture readback fence");
             }
             this.readbacks.addLast(new Readback(sync, onDone, onCancel));
         } finally {
-            for (int i = 0; i < PACK_PARAMETERS.length; i++) {
-                GlStateManager._pixelStore(PACK_PARAMETERS[i], previousPack[i]);
-            }
+            restorePixelStore(PACK_PARAMETERS, previousPack);
             GlStateManager._glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER, previousPackBuffer);
             GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousRead);
         }
@@ -167,8 +247,9 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
     private record Readback(long sync, Runnable onDone, Runnable onCancel) {
     }
 
-    private int textureFramebuffer(GlTexture texture) {
-        return texture.format().isDepth() ? this.framebuffer(null, texture) : this.framebuffer(texture, null);
+    private int textureFramebuffer(GlTexture texture, int level) {
+        return this.framebuffer(texture.format().isDepth()
+                ? new Attachments(null, texture, level) : new Attachments(texture, null, level));
     }
 
     @Override
@@ -179,13 +260,17 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
     }
 
     GlProgram program(RenderPipeline pipeline) {
-        return this.programs.computeIfAbsent(pipeline.location(), ignored -> new GlProgram(pipeline));
+        return this.programs.get(pipeline);
+    }
+
+    @Override
+    public void reloadShaders(ResourceProvider resources) {
+        this.programs.reload(resources);
     }
 
     @Override
     public void close() {
-        this.programs.values().forEach(GlProgram::close);
-        this.programs.clear();
+        this.programs.close();
         MinecraftForge.EVENT_BUS.unregister(this.frameListener);
         for (Readback readback : this.readbacks) {
             GL32.glDeleteSync(readback.sync());
@@ -204,8 +289,16 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
     }
 
     /** Framebuffer for a colour attachment, a depth attachment, or both. */
-    int framebuffer(@Nullable GlTexture color, @Nullable GlTexture depth) {
-        return this.framebuffers.computeIfAbsent(key(color, depth), k -> {
+    int framebuffer(GpuTextureView color, @Nullable GpuTextureView depth) {
+        return this.framebuffer(new Attachments((GlTexture) color.texture(),
+                depth == null ? null : (GlTexture) depth.texture(), color.baseMipLevel()));
+    }
+
+    private int framebuffer(Attachments attachments) {
+        return this.framebuffers.computeIfAbsent(attachments, key -> {
+            GlTexture color = key.color();
+            GlTexture depth = key.depth();
+            int level = key.level();
             int previousRead = GlStateManager._getInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
             int previousDraw = GlStateManager._getInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
             int id = GlStateManager.glGenFramebuffers();
@@ -214,10 +307,10 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
                 GL11.glDrawBuffer(GL11.GL_NONE);
                 GL11.glReadBuffer(GL11.GL_NONE);
             } else {
-                GlStateManager._glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, color.id, 0);
+                GlStateManager._glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, color.id, level);
             }
             if (depth != null) {
-                GlStateManager._glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, GL11.GL_TEXTURE_2D, depth.id, 0);
+                GlStateManager._glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, GL11.GL_TEXTURE_2D, depth.id, level);
             }
             int status = GlStateManager.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER);
             GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousRead);
@@ -234,8 +327,8 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
 
     void onTextureClosed(GlTexture texture) {
         this.framebuffers.entrySet().removeIf(entry -> {
-            long key = entry.getKey();
-            boolean uses = (int) (key >>> 32) == texture.id || (int) key == texture.id;
+            Attachments key = entry.getKey();
+            boolean uses = key.color() == texture || key.depth() == texture;
             if (uses) {
                 GlStateManager._glDeleteFramebuffers(entry.getValue());
             }
@@ -243,7 +336,5 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
         });
     }
 
-    private static long key(@Nullable GlTexture color, @Nullable GlTexture depth) {
-        return (color == null ? 0L : (long) color.id << 32) | (depth == null ? 0L : depth.id & 0xFFFFFFFFL);
-    }
+    private record Attachments(@Nullable GlTexture color, @Nullable GlTexture depth, int level) {}
 }

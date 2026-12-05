@@ -391,8 +391,14 @@ public abstract class Pipeline {
         }
 
         public void compileShaders(String name, String vsh, String fsh) {
-            this.vertShaderSPIRV = SPIRVUtils.compileShader(String.format("%s.vsh", name), vsh, ShaderKind.VERTEX_SHADER);
-            this.fragShaderSPIRV = SPIRVUtils.compileShader(String.format("%s.fsh", name), fsh, ShaderKind.FRAGMENT_SHADER);
+            SPIRV vertex = SPIRVUtils.compileShader(String.format("%s.vsh", name), vsh, ShaderKind.VERTEX_SHADER);
+            try {
+                this.fragShaderSPIRV = SPIRVUtils.compileShader(String.format("%s.fsh", name), fsh, ShaderKind.FRAGMENT_SHADER);
+            } catch (RuntimeException | Error failure) {
+                vertex.free();
+                throw failure;
+            }
+            this.vertShaderSPIRV = vertex;
         }
 
         public void compileShaders(String name, String vsh, String gsh, String fsh) {

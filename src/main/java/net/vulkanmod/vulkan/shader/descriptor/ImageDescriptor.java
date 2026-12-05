@@ -130,7 +130,10 @@ public class ImageDescriptor implements Descriptor {
 
         long view;
 
-        if (mipLevel == -1)
+        VTextureSelector.SampledView sampledView = this.getSampledView();
+        if (sampledView != null)
+            view = sampledView.handle();
+        else if (mipLevel == -1)
             view = !isStorageImage() && VulkanImage.isDepthOrStencilFormat(image.format)
                     ? image.getDepthSampleImageView() : image.getImageView();
         else
@@ -147,12 +150,21 @@ public class ImageDescriptor implements Descriptor {
         long perfStart = PerformanceProbe.start(PerformanceProbe.Cpu.SAMPLERS);
         try {
 
+        VTextureSelector.SampledView sampledView = this.getSampledView();
+        if (sampledView != null) {
+            return sampledView.sampler();
+        }
         return "sampler2DShadow".equals(this.qualifier) && VulkanImage.isDepthOrStencilFormat(image.format)
                 ? image.getDepthCompareSampler() : image.getSampler();
     
         } finally {
             PerformanceProbe.stop(PerformanceProbe.Cpu.SAMPLERS, perfStart);
         }
+    }
+
+    @org.jetbrains.annotations.Nullable
+    public VTextureSelector.SampledView getSampledView() {
+        return this.mipLevel == -1 && this.useSampler ? VTextureSelector.getSampledView(this.imageIdx) : null;
     }
 
     public boolean isStorageImage() {

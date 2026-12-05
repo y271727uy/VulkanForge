@@ -1,15 +1,26 @@
 package net.vulkanmod.gpu;
 
-/** How a texture is read or rendered to. Stage one covers the whole texture (all of its single mip level). */
-public final class GpuTextureView {
-    private final GpuTexture texture;
+import java.util.Objects;
 
-    GpuTextureView(GpuTexture texture) {
-        this.texture = texture;
+/** A contiguous mip range. Render attachments use the view's base level. */
+public record GpuTextureView(GpuTexture texture, int baseMipLevel, int mipLevelCount) {
+    public GpuTextureView {
+        Objects.requireNonNull(texture, "texture");
+        if (texture.isClosed()) {
+            throw new IllegalArgumentException("Texture is closed: " + texture.label());
+        }
+        if (baseMipLevel < 0 || mipLevelCount <= 0 || baseMipLevel > texture.mipLevels() - mipLevelCount) {
+            throw new IllegalArgumentException("Mip range " + baseMipLevel + "+" + mipLevelCount
+                    + " is outside " + texture.label() + " (" + texture.mipLevels() + " levels)");
+        }
     }
 
-    public GpuTexture texture() {
-        return this.texture;
+    public int width() {
+        return this.texture.width(this.baseMipLevel);
+    }
+
+    public int height() {
+        return this.texture.height(this.baseMipLevel);
     }
 
     public boolean isClosed() {

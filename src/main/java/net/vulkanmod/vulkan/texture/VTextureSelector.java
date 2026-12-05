@@ -23,6 +23,7 @@ public abstract class VTextureSelector {
 
     private static final VulkanImage[] boundTextures = new VulkanImage[SIZE];
 
+    private static final SampledView[] sampledViews = new SampledView[SIZE];
     private static final int[] levels = new int[SIZE];
 
     private static final VulkanImage whiteTexture = VulkanImage.createWhiteTexture();
@@ -34,6 +35,7 @@ public abstract class VTextureSelector {
 
     public static void bindTexture(VulkanImage texture) {
         boundTextures[0] = texture;
+        sampledViews[0] = null;
     }
 
     public static void bindTexture(int i, VulkanImage texture) {
@@ -43,6 +45,7 @@ public abstract class VTextureSelector {
         }
 
         boundTextures[i] = texture;
+        sampledViews[i] = null;
         levels[i] = -1;
     }
 
@@ -53,6 +56,7 @@ public abstract class VTextureSelector {
         }
 
         boundTextures[i] = texture;
+        sampledViews[i] = null;
         levels[i] = level;
     }
 
@@ -118,6 +122,7 @@ public abstract class VTextureSelector {
     public static void clearReservedTextures() {
         for (int slot : namedTextureSlots.values()) {
             boundTextures[slot] = null;
+            sampledViews[slot] = null;
             levels[slot] = -1;
         }
         namedTextureSlots.clear();
@@ -126,8 +131,10 @@ public abstract class VTextureSelector {
 
     public static void clearFramebufferBackedTextures() {
         boundTextures[0] = null;
+        sampledViews[0] = null;
         levels[0] = -1;
         boundTextures[1] = null;
+        sampledViews[1] = null;
         levels[1] = -1;
     }
 
@@ -179,14 +186,26 @@ public abstract class VTextureSelector {
         bindTexture(slot, image == null ? fallbackTexture(slot) : image);
     }
 
-    public static TextureBinding captureBinding(int slot) {
-        return new TextureBinding(boundTextures[slot], levels[slot]);
+    public static void bindSampledView(int slot, VulkanImage image, SampledView view) {
+        bindTexture(slot, image);
+        sampledViews[slot] = view;
     }
 
-    public record TextureBinding(VulkanImage image, int level) {
+    public static SampledView getSampledView(int slot) {
+        return sampledViews[slot];
+    }
+
+    public record SampledView(long handle, long sampler, int baseMipLevel, int mipLevelCount) {}
+
+    public static TextureBinding captureBinding(int slot) {
+        return new TextureBinding(boundTextures[slot], levels[slot], sampledViews[slot]);
+    }
+
+    public record TextureBinding(VulkanImage image, int level, SampledView sampledView) {
         public void restore(int slot) {
             boundTextures[slot] = this.image;
             levels[slot] = this.level;
+            sampledViews[slot] = this.sampledView;
         }
     }
 
@@ -200,6 +219,7 @@ public abstract class VTextureSelector {
 
     public static void setLightTexture(VulkanImage texture) {
         boundTextures[2] = texture;
+        sampledViews[2] = null;
     }
 
     public static boolean isWhiteLightTexture(VulkanImage texture) {
@@ -247,6 +267,7 @@ public abstract class VTextureSelector {
 
     public static void setOverlayTexture(VulkanImage texture) {
         boundTextures[1] = texture;
+        sampledViews[1] = null;
     }
 
     public static void setActiveTexture(int activeTexture) {

@@ -19,8 +19,7 @@ final class VkCustomPipeline {
     final GraphicsPipeline graphicsPipeline;
     private final Map<String, MappedBuffer> buffers = new HashMap<>();
 
-    VkCustomPipeline(RenderPipeline pipeline) {
-        ShaderSources sources = ShaderSources.load(pipeline);
+    VkCustomPipeline(RenderPipeline pipeline, ShaderSources sources) {
         String name = pipeline.location().toString().replace(':', '_').replace('/', '_');
         try {
             GlslConverter converter = new GlslConverter();
@@ -59,6 +58,12 @@ final class VkCustomPipeline {
     void writeUniforms(Map<String, UniformValue> uniforms) {
         // VulkanMod copies these bytes into the current frame's UBO ring during uploadAndBindUBOs.
         this.buffers.forEach((name, buffer) -> uniforms.get(name).writeTo(buffer.buffer));
+    }
+
+    void retire() {
+        this.graphicsPipeline.scheduleCleanUp();
+        // The buffers are only CPU-side suppliers; recorded draws already copied their bytes into the UBO ring.
+        this.freeBuffers();
     }
 
     void close() {

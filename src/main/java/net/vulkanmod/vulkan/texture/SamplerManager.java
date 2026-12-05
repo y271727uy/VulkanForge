@@ -66,19 +66,30 @@ public abstract class SamplerManager {
                                    int minFilter, int magFilter, int mipmapMode, float maxLod,
                                    boolean anisotropy, float maxAnisotropy, int reductionMode,
                                    boolean compareEnable, int compareOp) {
-        SamplerInfo samplerInfo = new SamplerInfo(addressModeU, addressModeV, minFilter, magFilter, mipmapMode,
-                maxLod, anisotropy, maxAnisotropy, reductionMode, compareEnable, compareOp);
+        return getOrCreate(new SamplerInfo(addressModeU, addressModeV, minFilter, magFilter, mipmapMode,
+                maxLod, anisotropy, maxAnisotropy, reductionMode, compareEnable, compareOp));
+    }
+
+    /** Facade samplers use the same unbiased mip selection as OpenGL. */
+    public static long getGpuSampler(int addressModeU, int addressModeV, int minFilter, int magFilter,
+                                     int mipmapMode, int maxLod) {
+        return getOrCreate(new SamplerInfo(addressModeU, addressModeV, minFilter, magFilter, mipmapMode,
+                maxLod, false, 0, -1, false, VK_COMPARE_OP_ALWAYS, 0.0F));
+    }
+
+    private static long getOrCreate(SamplerInfo samplerInfo) {
 
         long sampler = SAMPLERS.getOrDefault(samplerInfo, 0L);
 
         if (sampler == 0L) {
             sampler = createTextureSampler(samplerInfo);
             SAMPLERS.put(samplerInfo, sampler);
-            if (compareEnable) {
+            if (samplerInfo.getCompareEnable()) {
                 Initializer.LOGGER.info(
                         "event=VULKAN_SAMPLER_CREATE type=depth_compare sampler={} minFilter={} magFilter={} mipmapMode={} maxLod={} addressModeU={} addressModeV={} compareEnable={} compareOp={}",
-                        sampler, minFilter, magFilter, mipmapMode, maxLod, addressModeU, addressModeV,
-                        compareEnable, compareOp);
+                        sampler, samplerInfo.getMinFilter(), samplerInfo.getMagFilter(), samplerInfo.getMipmapMode(),
+                        (float) samplerInfo.getMaxLod(), samplerInfo.getAddressModeU(), samplerInfo.getAddressModeV(),
+                        samplerInfo.getCompareEnable(), samplerInfo.getCompareOp());
             }
         }
 
@@ -123,7 +134,7 @@ public abstract class SamplerManager {
             samplerInfo.mipmapMode(sampler.getMipmapMode());
             samplerInfo.maxLod(sampler.getMaxLod());
             samplerInfo.minLod(0.0F);
-            samplerInfo.mipLodBias(MIP_BIAS);
+            samplerInfo.mipLodBias(sampler.mipLodBias);
 
             // Reduction Mode
             if (sampler.hasReductionMode()) {
@@ -155,6 +166,7 @@ public abstract class SamplerManager {
         final int maxLod;
         final int maxAnisotropy;
         final int compareOp;
+        final float mipLodBias;
 
         public SamplerInfo() {
             this(VK_SAMPLER_ADDRESS_MODE_REPEAT, VK_SAMPLER_ADDRESS_MODE_REPEAT,
@@ -173,6 +185,14 @@ public abstract class SamplerManager {
         public SamplerInfo(int addressModeU, int addressModeV, int minFilter, int magFilter, int mipmapMode,
                            float maxLod, boolean anisotropy, float maxAnisotropy, int reductionMode,
                            boolean compareEnable, int compareOp) {
+            this(addressModeU, addressModeV, minFilter, magFilter, mipmapMode, maxLod, anisotropy,
+                    maxAnisotropy, reductionMode, compareEnable, compareOp, MIP_BIAS);
+        }
+
+        private SamplerInfo(int addressModeU, int addressModeV, int minFilter, int magFilter, int mipmapMode,
+                            float maxLod, boolean anisotropy, float maxAnisotropy, int reductionMode,
+                            boolean compareEnable, int compareOp, float mipLodBias) {
+            this.mipLodBias = mipLodBias;
             this.maxLod = (int) maxLod;
             this.maxAnisotropy = (int) maxAnisotropy;
             this.compareOp = compareOp;
@@ -246,7 +266,7 @@ public abstract class SamplerManager {
                     + " magFilter=" + filterName(getMagFilter())
                     + " mipmapMode=" + mipmapModeName(getMipmapMode())
                     + " minLod=0.0 maxLod=" + getMaxLod()
-                    + " mipLodBias=" + MIP_BIAS
+                    + " mipLodBias=" + mipLodBias
                     + " anisotropyEnable=" + getAnisotropy()
                     + " maxAnisotropy=" + getMaxAnisotropy()
                     + " compareEnable=" + getCompareEnable()
@@ -310,7 +330,8 @@ public abstract class SamplerManager {
 
             SamplerInfo samplerInfo = (SamplerInfo) o;
             return maxLod == samplerInfo.maxLod && maxAnisotropy == samplerInfo.maxAnisotropy
-                    && encodedState == samplerInfo.encodedState && compareOp == samplerInfo.compareOp;
+                    && encodedState == samplerInfo.encodedState && compareOp == samplerInfo.compareOp
+                    && mipLodBias == samplerInfo.mipLodBias;
         }
 
         @Override
@@ -319,7 +340,7 @@ public abstract class SamplerManager {
             result = 31 * result + maxLod;
             result = 31 * result + maxAnisotropy;
             result = 31 * result + compareOp;
-            return result;
+            return 31 * result + Float.hashCode(mipLodBias);
         }
     }
 

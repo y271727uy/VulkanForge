@@ -3,6 +3,7 @@ package net.vulkanmod.gpu.dev;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.VertexFormat;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraftforge.client.event.ScreenEvent;
@@ -12,6 +13,7 @@ import net.vulkanmod.gpu.CommandEncoder;
 import net.vulkanmod.gpu.DepthTestFunction;
 import net.vulkanmod.gpu.GpuBuffer;
 import net.vulkanmod.gpu.GpuDevice;
+import net.vulkanmod.gpu.IndexedDraw;
 import net.vulkanmod.gpu.RenderPass;
 import net.vulkanmod.gpu.RenderPipeline;
 import net.vulkanmod.gpu.DynamicTransforms;
@@ -20,12 +22,15 @@ import net.vulkanmod.gpu.GpuTexture;
 import net.vulkanmod.gpu.GpuTextureView;
 import net.vulkanmod.gpu.TextureFormat;
 import net.vulkanmod.gpu.UniformType;
+import net.vulkanmod.gpu.UniformValue;
 import org.joml.Matrix4f;
 import org.apache.logging.log4j.LogManager;
 import org.lwjgl.system.MemoryStack;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.List;
+import java.util.Map;
 import java.util.OptionalDouble;
 import java.util.OptionalInt;
 import java.util.zip.CRC32;
@@ -42,7 +47,9 @@ import java.util.zip.CRC32;
  * texture cleared to grey whose right half is a copy of the left half of the offscreen texture.
  * Third row: a clipped green quad and an unclipped corner, the async readback of that texture, then
  * a depth-tested quad with its left half masked by copied depth. Fourth row: moving stripes and a tinted
- * copy of the nearest-filtered test texture, both drawn with custom GLSL pipelines.
+ * copy of the nearest-filtered test texture, both drawn with custom GLSL pipelines. The final group draws
+ * three transformed quads in one indexed call followed by automatic mip selection, a mip 1 view,
+ * a single-channel upload and a floating-point render target.
  */
 public final class GpuApiSmokeTest {
     private static final RenderPipeline PIPELINE = RenderPipeline.builder(new ResourceLocation("vulkanmod", "dev/smoke_triangle"))
@@ -102,6 +109,7 @@ public final class GpuApiSmokeTest {
     private static GpuBuffer waveQuad;
     private static GpuBuffer tintQuad;
     private static boolean customShadersLogged;
+    private static ExtendedChecks extendedChecks;
 
     private GpuApiSmokeTest() {
     }
@@ -235,6 +243,7 @@ public final class GpuApiSmokeTest {
             pass.draw(0, 4);
         }
         drawCustomShaders(device, encoder);
+        drawExtendedChecks(device, encoder);
         restoreDefaults();
     }
 
@@ -271,6 +280,176 @@ public final class GpuApiSmokeTest {
                     device.getBackendName());
             customShadersLogged = true;
         }
+    }
+
+    private static void drawExtendedChecks(GpuDevice device, CommandEncoder encoder) {
+        encoder.pushDebugGroup(() -> "GPU API smoke extended");
+        try {
+            if (extendedChecks == null) {
+                extendedChecks = createExtendedChecks(device, encoder);
+                LogManager.getLogger("VulkanMod").info("GPU API smoke {} debug groups supported={}",
+                        device.getBackendName(), device.supportsDebugGroups());
+            }
+            ExtendedChecks checks = extendedChecks;
+            int guiHeight = Minecraft.getInstance().getWindow().getGuiScaledHeight();
+            float x = guiHeight >= 267 ? 10 : 154;
+            float y = guiHeight >= 267 ? 245 : 212;
+            Matrix4f modelView = new Matrix4f(RenderSystem.getModelViewMatrix()).translate(x, y, 0);
+            try (RenderPass pass = encoder.createRenderPass(() -> "GPU API smoke multi-draw and mip views")) {
+                pass.pushDebugGroup(() -> "Indexed batch");
+                try {
+                    pass.setPipeline(SMOKE_WAVE);
+                    pass.setUniform("Time", 0.0F);
+                    pass.drawMultipleIndexed(List.of(
+                            batchQuad(checks.square(), modelView, 0, 1.0F, 0.4F, 0.3F),
+                            batchQuad(checks.square(), modelView, 14, 0.4F, 1.0F, 0.4F),
+                            batchQuad(checks.square(), modelView, 28, 0.35F, 0.65F, 1.0F)));
+                } finally {
+                    pass.popDebugGroup();
+                }
+                pass.pushDebugGroup(() -> "Mip and format samples");
+                try {
+                    pass.setPipeline(BLIT);
+                    pass.setTransforms(DynamicTransforms.of(modelView));
+                    pass.setVertexBuffer(checks.minifiedQuad());
+                    pass.bindTexture("Sampler0", checks.mips());
+                    pass.draw(0, 4);
+                    pass.setVertexBuffer(checks.mipViewQuad());
+                    pass.bindTexture("Sampler0", checks.mipOne());
+                    pass.draw(0, 4);
+                    pass.setVertexBuffer(checks.redQuad());
+                    pass.bindTexture("Sampler0", checks.red());
+                    pass.draw(0, 4);
+                    pass.setVertexBuffer(checks.hdrQuad());
+                    pass.bindTexture("Sampler0", checks.hdr());
+                    pass.draw(0, 4);
+                } finally {
+                    pass.popDebugGroup();
+                }
+            }
+        } finally {
+            encoder.popDebugGroup();
+        }
+    }
+
+    private static IndexedDraw batchQuad(GpuBuffer vertices, Matrix4f modelView, float x, float r, float g, float b) {
+        Matrix4f transform = new Matrix4f(modelView).translate(x, 4, 0);
+        return new IndexedDraw(vertices, quadIndices, VertexFormat.IndexType.SHORT, 0, 0, 6,
+                DynamicTransforms.of(transform), Map.of("Tint", UniformValue.of(r, g, b, 1.0F)));
+    }
+
+    private static ExtendedChecks createExtendedChecks(GpuDevice device, CommandEncoder encoder) {
+        int uploadAndSample = GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_TEXTURE_BINDING;
+        int copyBoth = GpuTexture.USAGE_COPY_SRC | GpuTexture.USAGE_COPY_DST;
+        GpuTexture mips = device.createTexture("smoke mip colors", uploadAndSample | GpuTexture.USAGE_COPY_SRC,
+                TextureFormat.RGBA8, 64, 64, 4);
+        mips.setTextureFilter(FilterMode.NEAREST, FilterMode.NEAREST, true);
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            int[] colors = {0xF05030, 0x30E080, 0x3090F0, 0xE0BD20};
+            ByteBuffer data = stack.malloc(64 * 64 * 4);
+            for (int level = 0; level < colors.length; level++) {
+                int width = mips.width(level);
+                int height = mips.height(level);
+                int rgb = colors[level];
+                data.clear();
+                for (int pixel = 0; pixel < width * height; pixel++) {
+                    data.put((byte) (rgb >> 16)).put((byte) (rgb >> 8)).put((byte) rgb).put((byte) 255);
+                }
+                data.flip();
+                encoder.writeToTexture(mips, data, level, 0, 0, width, height);
+            }
+        }
+        try (GpuTexture copy = device.createTexture("smoke mip copy", copyBoth, TextureFormat.RGBA8, 4, 4)) {
+            encoder.copyTextureToTexture(mips, copy, 1, 0, 0, 0, 0, 0, 4, 4);
+            queueFormatCheck(device, encoder, copy, "mip1 copy", 0, 4, 4, 0xFF80E030);
+        }
+
+        GpuTexture red = device.createTexture("smoke RED8 copy", uploadAndSample | GpuTexture.USAGE_COPY_SRC,
+                TextureFormat.RED8, 5, 5);
+        try (GpuTexture source = device.createTexture("smoke RED8 upload", copyBoth, TextureFormat.RED8, 5, 5)) {
+            ByteBuffer data = ByteBuffer.allocate(25);
+            for (int y = 0; y < 5; y++) {
+                for (int x = 0; x < 5; x++) {
+                    data.put((byte) (48 + x * 40));
+                }
+            }
+            data.flip();
+            encoder.writeToTexture(source, data, 0, 0, 5, 5);
+            encoder.copyTextureToTexture(source, red, 0, 0, 0, 0, 5, 5);
+        }
+        queueFormatCheck(device, encoder, red, "RED8", 0, 5, 5, 48);
+
+        GpuTexture hdr = device.createTexture("smoke RGBA16F target", uploadAndSample
+                | GpuTexture.USAGE_RENDER_ATTACHMENT | GpuTexture.USAGE_COPY_SRC, TextureFormat.RGBA16F, 16, 16, 2);
+        GpuTextureView hdrMip = device.createTextureView(hdr, 1, 1);
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            ByteBuffer data = stack.malloc(8 * 8 * 8);
+            // Half floats: (0.25, 0.125, 0.75, 1.0).
+            for (int i = 0; i < 64; i++) {
+                data.putShort((short) 0x3400).putShort((short) 0x3000)
+                        .putShort((short) 0x3A00).putShort((short) 0x3C00);
+            }
+            data.flip();
+            encoder.writeToTexture(hdr, data, 1, 0, 0, 8, 8);
+        }
+        try (GpuBuffer quad = createColorQuad(device, 2, 2, 6, 6, 0xFFFFFF00);
+             RenderPass pass = encoder.createRenderPass(() -> "GPU API smoke RGBA16F mip target", hdrMip, OptionalInt.empty())) {
+            pass.setPipeline(CHECK_COLOR);
+            pass.setProjection(new Matrix4f().setOrtho(0, 8, 8, 0, -1, 1));
+            pass.setTransforms(DynamicTransforms.of(new Matrix4f()));
+            pass.setVertexBuffer(quad);
+            pass.draw(0, 4);
+        }
+        queueFormatCheck(device, encoder, hdr, "RGBA16F mip1", 1, 8, 8, 0x30003400);
+        try (GpuTexture copy = device.createTexture("smoke RGBA16F copy", copyBoth, TextureFormat.RGBA16F, 8, 8)) {
+            encoder.copyTextureToTexture(hdr, copy, 1, 0, 0, 0, 0, 0, 8, 8);
+            queueFormatCheck(device, encoder, copy, "RGBA16F copy", 0, 8, 8, 0x30003400);
+        }
+
+        return new ExtendedChecks(device.createTextureView(mips), device.createTextureView(mips, 1, 1),
+                device.createTextureView(red), hdrMip, createColorQuad(device, 0, 0, 12, 12, 0xFFFFFFFF),
+                createQuad(device, 46, 8, 54, 16, false), createQuad(device, 59, 2, 79, 22, false),
+                createQuad(device, 84, 2, 109, 22, false), createQuad(device, 114, 2, 139, 22, true));
+    }
+
+    private static void queueFormatCheck(GpuDevice device, CommandEncoder encoder, GpuTexture texture,
+                                         String label, int level, int width, int height, int expectedFirst) {
+        int bytes = width * height * texture.format().bytesPerPixel();
+        GpuBuffer buffer = device.createBuffer(() -> "GPU API smoke " + label,
+                GpuBuffer.USAGE_COPY_DST | GpuBuffer.USAGE_MAP_READ, bytes);
+        encoder.copyTextureToBuffer(texture, buffer, 0, () -> {
+            try (buffer) {
+                ByteBuffer pixels = ByteBuffer.allocate(bytes).order(ByteOrder.nativeOrder());
+                buffer.read(0, pixels);
+                int first = texture.format() == TextureFormat.RED8 ? Byte.toUnsignedInt(pixels.get(0)) : pixels.getInt(0);
+                boolean matches = first == expectedFirst;
+                if (texture.format() == TextureFormat.RGBA16F) {
+                    int center = (width * (height / 2) + width / 2) * texture.format().bytesPerPixel();
+                    matches &= pixels.getLong(center) == 0x3C0000003C003C00L;
+                }
+                CRC32 crc = new CRC32();
+                crc.update(pixels.duplicate());
+                LogManager.getLogger("VulkanMod").info("GPU API smoke {} {} {} crc32={}", device.getBackendName(),
+                        label, matches ? "PASS" : "FAIL", Long.toHexString(crc.getValue()));
+            }
+        }, level, 0, 0, width, height);
+    }
+
+    private static GpuBuffer createColorQuad(GpuDevice device, float x0, float y0, float x1, float y1, int color) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            ByteBuffer data = stack.malloc(4 * DefaultVertexFormat.POSITION_COLOR.getVertexSize());
+            putVertex(data, x0, y0, color);
+            putVertex(data, x0, y1, color);
+            putVertex(data, x1, y1, color);
+            putVertex(data, x1, y0, color);
+            data.flip();
+            return device.createBuffer(() -> "GPU API smoke color quad", GpuBuffer.USAGE_VERTEX, data);
+        }
+    }
+
+    private record ExtendedChecks(GpuTextureView mips, GpuTextureView mipOne, GpuTextureView red,
+                                  GpuTextureView hdr, GpuBuffer square, GpuBuffer minifiedQuad,
+                                  GpuBuffer mipViewQuad, GpuBuffer redQuad, GpuBuffer hdrQuad) {
     }
 
     private static GpuBuffer createWaveQuad(GpuDevice device) {

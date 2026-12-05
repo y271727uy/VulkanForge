@@ -15,16 +15,18 @@ final class VkTarget {
     final VkTexture color;
     @Nullable final VkTexture depth;
     final Framebuffer framebuffer;
+    final int mipLevel;
     private final RenderPass[] passes = new RenderPass[4];
 
-    VkTarget(VkTexture color, @Nullable VkTexture depth) {
+    VkTarget(VkTexture color, @Nullable VkTexture depth, int mipLevel) {
         this.color = color;
         this.depth = depth;
-        this.framebuffer = Framebuffer.builder(color.image, depth == null ? null : depth.image).build();
+        this.mipLevel = mipLevel;
+        this.framebuffer = Framebuffer.builder(color.image, depth == null ? null : depth.image).setAttachmentMipLevel(mipLevel).build();
     }
 
     RenderPass pass() {
-        int key = (this.color.initialized ? 0 : 1) | (this.depth != null && !this.depth.initialized ? 2 : 0);
+        int key = (this.color.initialized(this.mipLevel) ? 0 : 1) | (this.depth != null && !this.depth.initialized(this.mipLevel) ? 2 : 0);
         if (this.passes[key] == null) {
             this.passes[key] = this.createPass((key & 1) != 0, (key & 2) != 0);
         }

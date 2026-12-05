@@ -23,7 +23,10 @@ public record ShaderSources(String vertex, String fragment) {
             "(?:(?:layout\\s*\\([^)]*\\)|flat|smooth|noperspective|centroid|invariant)\\s*)*(?:in|out|uniform)\\b.*");
 
     public static ShaderSources load(RenderPipeline pipeline) {
-        ResourceProvider resources = Minecraft.getInstance().getResourceManager();
+        return load(pipeline, Minecraft.getInstance().getResourceManager());
+    }
+
+    public static ShaderSources load(RenderPipeline pipeline, ResourceProvider resources) {
         return new ShaderSources(loadStage(resources, pipeline, true), loadStage(resources, pipeline, false));
     }
 

@@ -12,8 +12,8 @@ import java.util.Optional;
 
 /**
  * Immutable description of everything a draw needs besides its data: shader program, vertex layout, primitive mode
- * and fixed-function state. Backends cache custom shaders by location for the device lifetime.
- * Resource pack reloads do not recompile cached custom shaders.
+ * and fixed-function state. Resource pack reloads recompile changed custom shaders by location.
+ * When recompilation fails, the last compiled program remains active.
  *
  * @param location     identity of this pipeline, for caching and debugging
  * @param shader       name of a core shader program known to the game renderer (e.g. {@code position_color})

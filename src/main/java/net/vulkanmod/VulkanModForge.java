@@ -2,6 +2,7 @@ package net.vulkanmod;
 
 import net.vulkanmod.backend.BackendFallbackNotice;
 import net.vulkanmod.backend.BackendSelection;
+import net.vulkanmod.gpu.GpuDevice;
 import org.apache.logging.log4j.LogManager;
 
 import net.minecraft.client.gui.screens.MenuScreens;
@@ -28,6 +29,8 @@ public class VulkanModForge {
         IEventBus modEventBus = FMLJavaModLoadingContext.get().getModEventBus();
         // Registered in both backends so registry contents stay identical regardless of the selection.
         VulkanModMenus.REGISTRY.register(modEventBus);
+        DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () ->
+                modEventBus.addListener(GpuDevice::registerShaderReloadListener));
         if (BackendSelection.isOpenGl()) {
             LogManager.getLogger("VulkanMod").info("OpenGL backend selected: VulkanMod renderer is disabled for this session");
             // The VulkanMod settings screen stays available (common mixin config) so the backend can be switched

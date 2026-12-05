@@ -30,15 +30,19 @@ final class GlRenderPass implements RenderPassBackend {
     private final int[] previousViewport = new int[4];
     private int[] previousScissor;
     private boolean previousScissorEnabled;
-    private final GlTexture[] textures = new GlTexture[12];
+    private final GpuTextureView[] textures = new GpuTextureView[12];
+    private final GlTexture colorTexture;
+    private final GlTexture depthTexture;
     private RenderPipeline pipeline;
     private GlBuffer vertexBuffer;
     private GlBuffer indexBuffer;
     private VertexFormat.IndexType indexType;
 
-    GlRenderPass(GlDeviceBackend device, @Nullable GlTexture color, OptionalInt clearColor,
-                 @Nullable GlTexture depth, OptionalDouble clearDepth) {
+    GlRenderPass(GlDeviceBackend device, @Nullable GpuTextureView color, OptionalInt clearColor,
+                 @Nullable GpuTextureView depth, OptionalDouble clearDepth) {
         this.device = device;
+        this.colorTexture = color == null ? null : (GlTexture) color.texture();
+        this.depthTexture = depth == null ? null : (GlTexture) depth.texture();
         this.targeted = color != null;
         if (!this.targeted) {
             this.previousFramebuffer = 0;
@@ -95,7 +99,7 @@ final class GlRenderPass implements RenderPassBackend {
 
     @Override
     public void bindTexture(int samplerIndex, GpuTextureView view) {
-        this.textures[samplerIndex] = view == null ? null : (GlTexture) view.texture();
+        this.textures[samplerIndex] = view;
     }
 
     @Override
@@ -131,17 +135,24 @@ final class GlRenderPass implements RenderPassBackend {
 
     private void draw(DrawUniforms uniforms, Runnable commands) {
         RenderPipeline pipeline = this.pipeline;
+        int[] textureIds = new int[this.textures.length];
+        for (int i = 0; i < this.textures.length; i++) {
+            GpuTextureView view = this.textures[i];
+            if (view != null) {
+                textureIds[i] = ((GlTexture) view.texture()).samplingId(view);
+            }
+        }
         applyState(pipeline);
         try {
             if (pipeline.isCustom()) {
-                this.device.program(pipeline).draw(uniforms.custom(), this.textures, () -> this.drawVertices(commands));
+                this.device.program(pipeline).draw(uniforms.custom(), textureIds, () -> this.drawVertices(commands));
             } else {
                 ShaderInstance shader = VanillaShaders.resolve(pipeline);
                 VanillaShaders.applyStandardUniforms(shader, pipeline.vertexFormatMode(), uniforms.projection(), uniforms.transforms());
                 VanillaShaders.applyRenderSystemSamplers(shader);
-                for (int i = 0; i < this.textures.length; i++) {
-                    if (this.textures[i] != null) {
-                        shader.setSampler("Sampler" + i, this.textures[i].id);
+                for (int i = 0; i < textureIds.length; i++) {
+                    if (textureIds[i] != 0) {
+                        shader.setSampler("Sampler" + i, textureIds[i]);
                     }
                 }
                 try {
@@ -195,6 +206,12 @@ final class GlRenderPass implements RenderPassBackend {
 
     @Override
     public void close() {
+        if (this.colorTexture != null) {
+            this.colorTexture.markWritten();
+        }
+        if (this.depthTexture != null) {
+            this.depthTexture.markWritten();
+        }
         if (this.previousScissor != null) {
             int[] box = this.previousScissor;
             GlStateManager._scissorBox(box[0], box[1], box[2], box[3]);

@@ -67,8 +67,8 @@ public class Framebuffer {
         this.format = builder.format;
         this.depthFormat = builder.depthFormat;
         this.stencilFormat = builder.stencilFormat;
-        this.width = builder.width;
-        this.height = builder.height;
+        this.width = builder.useAttachmentMipExtent ? Math.max(1, builder.width >> builder.level) : builder.width;
+        this.height = builder.useAttachmentMipExtent ? Math.max(1, builder.height >> builder.level) : builder.height;
         this.linearFiltering = builder.linearFiltering;
         this.depthLinearFiltering = builder.depthLinearFiltering;
         this.attachmentCount = builder.attachmentCount;
@@ -453,6 +453,7 @@ public class Framebuffer {
         float[][] colorClearValues;
 
         int level = 0;
+        boolean useAttachmentMipExtent;
 
         public Builder(int width, int height, int colorAttachments, boolean hasDepthAttachment) {
             this(null, width, height, colorAttachments, hasDepthAttachment, false);
@@ -542,6 +543,12 @@ public class Framebuffer {
             this.level = level;
 
             return this;
+        }
+
+        /** Selects one mip of the supplied attachments and matches the framebuffer extent to it. */
+        public Builder setAttachmentMipLevel(int level) {
+            this.useAttachmentMipExtent = true;
+            return this.setLevel(level);
         }
 
         public Builder setFormat(int format) {

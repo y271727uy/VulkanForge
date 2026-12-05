@@ -1,6 +1,8 @@
 package net.vulkanmod.gpu;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
+import net.minecraftforge.client.event.RegisterClientReloadListenersEvent;
 import net.vulkanmod.backend.BackendSelection;
 import net.vulkanmod.gpu.backend.GpuDeviceBackend;
 import org.jetbrains.annotations.Nullable;
@@ -44,6 +46,15 @@ public final class GpuDevice {
         }
     }
 
+    public static void registerShaderReloadListener(RegisterClientReloadListenersEvent event) {
+        event.registerReloadListener((ResourceManagerReloadListener) resources -> {
+            if (instance != null) {
+                RenderSystem.assertOnRenderThread();
+                instance.backend.reloadShaders(resources);
+            }
+        });
+    }
+
     public String getBackendName() {
         return this.backend.getBackendName();
     }
@@ -53,6 +64,11 @@ public final class GpuDevice {
     }
 
     public GpuTexture createTexture(@Nullable String label, int usage, TextureFormat format, int width, int height) {
+        return this.createTexture(label, usage, format, width, height, 1);
+    }
+
+    public GpuTexture createTexture(@Nullable String label, int usage, TextureFormat format,
+                                    int width, int height, int mipLevels) {
         Objects.requireNonNull(format, "format");
         if (usage == 0) {
             throw new IllegalArgumentException("Texture usage must not be empty");
@@ -60,14 +76,27 @@ public final class GpuDevice {
         if (width <= 0 || height <= 0) {
             throw new IllegalArgumentException("Texture size must be positive: " + width + "x" + height);
         }
-        return this.backend.createTexture(label != null ? label : "unnamed", usage, format, width, height);
+        int maxLevels = Integer.SIZE - Integer.numberOfLeadingZeros(Math.max(width, height));
+        if (mipLevels <= 0 || mipLevels > maxLevels) {
+            throw new IllegalArgumentException("Expected 1.." + maxLevels + " mip levels, got " + mipLevels);
+        }
+        if (!this.backend.supportsTexture(format, usage, width, height, mipLevels)) {
+            throw new IllegalArgumentException(this.getBackendName() + " cannot create " + format + " texture "
+                    + width + "x" + height + " with " + mipLevels + " mip levels and usage " + usage);
+        }
+        return this.backend.createTexture(label != null ? label : "unnamed", usage, format, width, height, mipLevels);
     }
 
     public GpuTextureView createTextureView(GpuTexture texture) {
-        if (texture.isClosed()) {
-            throw new IllegalArgumentException("Texture is closed");
-        }
-        return new GpuTextureView(texture);
+        return this.createTextureView(texture, 0, texture.mipLevels());
+    }
+
+    public GpuTextureView createTextureView(GpuTexture texture, int baseMipLevel, int mipLevelCount) {
+        return new GpuTextureView(texture, baseMipLevel, mipLevelCount);
+    }
+
+    public boolean supportsDebugGroups() {
+        return this.backend.supportsDebugGroups();
     }
 
     public GpuBuffer createBuffer(@Nullable Supplier<String> label, int usage, ByteBuffer data) {

@@ -1,5 +1,7 @@
 package net.vulkanmod.gpu;
 
+import java.util.Objects;
+
 /**
  * A 2D image owned through {@link GpuDevice}; backends subclass it. Rows are addressed from row 0 of the image
  * data (what {@link CommandEncoder#writeToTexture} writes first), in both backends. Sampling defaults to nearest
@@ -16,17 +18,20 @@ public abstract class GpuTexture implements AutoCloseable {
     private final TextureFormat format;
     private final int width;
     private final int height;
+    private final int mipLevels;
+    private boolean useMipmaps;
     private FilterMode minFilter = FilterMode.NEAREST;
     private FilterMode magFilter = FilterMode.NEAREST;
     private AddressMode addressModeU = AddressMode.CLAMP_TO_EDGE;
     private AddressMode addressModeV = AddressMode.CLAMP_TO_EDGE;
 
-    protected GpuTexture(String label, int usage, TextureFormat format, int width, int height) {
+    protected GpuTexture(String label, int usage, TextureFormat format, int width, int height, int mipLevels) {
         this.label = label;
         this.usage = usage;
         this.format = format;
         this.width = width;
         this.height = height;
+        this.mipLevels = mipLevels;
     }
 
     public String label() {
@@ -49,15 +54,53 @@ public abstract class GpuTexture implements AutoCloseable {
         return this.height;
     }
 
+    public int mipLevels() {
+        return this.mipLevels;
+    }
+
+    public int width(int mipLevel) {
+        this.checkMipLevel(mipLevel);
+        return Math.max(1, this.width >> mipLevel);
+    }
+
+    public int height(int mipLevel) {
+        this.checkMipLevel(mipLevel);
+        return Math.max(1, this.height >> mipLevel);
+    }
+
+    private void checkMipLevel(int mipLevel) {
+        if (mipLevel < 0 || mipLevel >= this.mipLevels) {
+            throw new IllegalArgumentException("Mip level " + mipLevel + " is outside " + this.label
+                    + " (" + this.mipLevels + " levels)");
+        }
+    }
+
     public void setTextureFilter(FilterMode minFilter, FilterMode magFilter) {
+        this.setTextureFilter(minFilter, magFilter, false);
+    }
+
+    public void setTextureFilter(FilterMode minFilter, FilterMode magFilter, boolean useMipmaps) {
         this.checkOpen();
+        Objects.requireNonNull(minFilter, "minFilter");
+        Objects.requireNonNull(magFilter, "magFilter");
+        this.validateFilter(minFilter, magFilter);
         this.minFilter = minFilter;
         this.magFilter = magFilter;
+        this.useMipmaps = useMipmaps;
         this.applySampler();
+    }
+
+    public boolean useMipmaps() {
+        return this.useMipmaps;
+    }
+
+    protected void validateFilter(FilterMode minFilter, FilterMode magFilter) {
     }
 
     public void setAddressMode(AddressMode u, AddressMode v) {
         this.checkOpen();
+        Objects.requireNonNull(u, "u");
+        Objects.requireNonNull(v, "v");
         this.addressModeU = u;
         this.addressModeV = v;
         this.applySampler();

@@ -16,10 +16,12 @@ import java.util.OptionalInt;
 import java.util.function.Supplier;
 
 /** Records GPU work. Only one render pass may be open at a time. */
-public final class CommandEncoder {
+public final class CommandEncoder implements AutoCloseable {
     private final GpuDeviceBackend device;
     private final CommandEncoderBackend backend;
+    private final DebugGroups debugGroups = new DebugGroups();
     private boolean inRenderPass;
+    private boolean closed;
 
     CommandEncoder(GpuDeviceBackend device, CommandEncoderBackend backend) {
         this.device = device;
@@ -27,27 +29,42 @@ public final class CommandEncoder {
     }
 
     /**
-     * Writes tightly packed RGBA8 pixels ({@code width * height * 4} bytes from {@code pixels}' position) into a
-     * region of an RGBA8 texture. Not allowed while a render pass is open.
-     * <p>
-     * On Vulkan the upload runs ahead of the frame's draws, as VulkanMod's texture uploads do, so write a texture
-     * before drawing with it in a frame rather than between draws that sample it.
+     * Writes tightly packed pixels in the texture's native format at mip level zero.
+     * Vulkan uploads run before the frame's draws, so upload before sampling the texture.
      */
     public void writeToTexture(GpuTexture texture, ByteBuffer pixels, int x, int y, int width, int height) {
+        this.writeToTexture(texture, pixels, 0, x, y, width, height);
+    }
+
+    public void writeToTexture(GpuTexture texture, ByteBuffer pixels, int mipLevel, int x, int y, int width, int height) {
         this.checkNoRenderPass();
         checkTexture(texture, GpuTexture.USAGE_COPY_DST, "USAGE_COPY_DST");
-        if (texture.format() != TextureFormat.RGBA8) {
-            throw new IllegalArgumentException("Only RGBA8 textures can be written, not " + texture.format());
+        if (texture.format().isDepth()) {
+            throw new IllegalArgumentException("Pixel uploads require a colour texture, got " + texture.format());
         }
-        checkRegion(texture, x, y, width, height);
-        if (pixels.remaining() < width * height * 4) {
-            throw new IllegalArgumentException("Expected " + width * height * 4 + " bytes of pixels, got " + pixels.remaining());
+        checkRegion(texture, mipLevel, x, y, width, height);
+        long pixelCount = (long) width * height;
+        int bytesPerPixel = texture.format().bytesPerPixel();
+        if (pixelCount > pixels.remaining() / bytesPerPixel) {
+            throw new IllegalArgumentException("Expected " + pixelCount + " pixels at " + bytesPerPixel
+                    + " bytes each, got " + pixels.remaining() + " bytes");
         }
-        this.device.writeToTexture(texture, pixels, x, y, width, height);
+        ByteBuffer data = pixels.slice();
+        data.limit((int) (pixelCount * bytesPerPixel));
+        try (var ignored = this.debugGroups.open(this.device)) {
+            this.device.writeToTexture(texture, data, mipLevel, x, y, width, height);
+        }
     }
 
     /** Writes a whole RGBA {@link NativeImage} at (x, y). */
     public void writeToTexture(GpuTexture texture, NativeImage image, int x, int y) {
+        this.writeToTexture(texture, image, 0, x, y);
+    }
+
+    public void writeToTexture(GpuTexture texture, NativeImage image, int mipLevel, int x, int y) {
+        if (texture.format() != TextureFormat.RGBA8) {
+            throw new IllegalArgumentException("NativeImage uploads require RGBA8, got " + texture.format());
+        }
         if (image.format() != NativeImage.Format.RGBA) {
             throw new IllegalArgumentException("Only RGBA images can be written, not " + image.format());
         }
@@ -56,7 +73,7 @@ public final class CommandEncoder {
         try {
             // NativeImage packs RGBA bytes as little-endian ABGR ints.
             pixels.asIntBuffer().put(abgr);
-            this.writeToTexture(texture, pixels, x, y, image.getWidth(), image.getHeight());
+            this.writeToTexture(texture, pixels, mipLevel, x, y, image.getWidth(), image.getHeight());
         } finally {
             MemoryUtil.memFree(pixels);
         }
@@ -68,6 +85,16 @@ public final class CommandEncoder {
      */
     public void copyTextureToTexture(GpuTexture source, GpuTexture destination, int srcX, int srcY, int dstX, int dstY,
                                      int width, int height) {
+        this.copyTextureToTexture(source, destination, 0, srcX, srcY, dstX, dstY, width, height);
+    }
+
+    public void copyTextureToTexture(GpuTexture source, GpuTexture destination, int mipLevel,
+                                     int srcX, int srcY, int dstX, int dstY, int width, int height) {
+        this.copyTextureToTexture(source, destination, mipLevel, mipLevel, srcX, srcY, dstX, dstY, width, height);
+    }
+
+    public void copyTextureToTexture(GpuTexture source, GpuTexture destination, int sourceMipLevel, int destinationMipLevel,
+                                     int srcX, int srcY, int dstX, int dstY, int width, int height) {
         this.checkNoRenderPass();
         checkTexture(source, GpuTexture.USAGE_COPY_SRC, "USAGE_COPY_SRC");
         checkTexture(destination, GpuTexture.USAGE_COPY_DST, "USAGE_COPY_DST");
@@ -78,37 +105,46 @@ public final class CommandEncoder {
             throw new IllegalArgumentException("Copies need textures of one format: "
                     + source.format() + " -> " + destination.format());
         }
-        checkRegion(source, srcX, srcY, width, height);
-        checkRegion(destination, dstX, dstY, width, height);
-        this.device.copyTextureToTexture(source, destination, srcX, srcY, dstX, dstY, width, height);
+        checkRegion(source, sourceMipLevel, srcX, srcY, width, height);
+        checkRegion(destination, destinationMipLevel, dstX, dstY, width, height);
+        try (var ignored = this.debugGroups.open(this.device)) {
+            this.device.copyTextureToTexture(source, destination, sourceMipLevel, destinationMipLevel,
+                    srcX, srcY, dstX, dstY, width, height);
+        }
     }
 
     /**
-     * Asynchronously copies tightly packed rows in texture storage order, as RGBA8 bytes or native-order
-     * 32-bit depth floats. The destination accepts one in-flight readback at a time. On completion,
+     * Asynchronously copies tightly packed rows in texture storage order and native component byte order. The destination accepts one in-flight readback at a time. On completion,
      * {@code onDone} runs on the render thread and may read or reuse the buffer. Keep it open to read the result.
      * Call on the render thread, during a frame and between render passes.
      */
     public void copyTextureToBuffer(GpuTexture src, GpuBuffer dst, long offset, Runnable onDone,
                                     int x, int y, int width, int height) {
+        this.copyTextureToBuffer(src, dst, offset, onDone, 0, x, y, width, height);
+    }
+
+    public void copyTextureToBuffer(GpuTexture src, GpuBuffer dst, long offset, Runnable onDone,
+                                    int mipLevel, int x, int y, int width, int height) {
         RenderSystem.assertOnRenderThread();
         this.checkNoRenderPass();
         Objects.requireNonNull(onDone, "onDone");
         checkTexture(src, GpuTexture.USAGE_COPY_SRC, "USAGE_COPY_SRC");
-        checkRegion(src, x, y, width, height);
+        checkRegion(src, mipLevel, x, y, width, height);
         if (dst.isClosed() || (dst.usage() & (GpuBuffer.USAGE_COPY_DST | GpuBuffer.USAGE_MAP_READ))
                 != (GpuBuffer.USAGE_COPY_DST | GpuBuffer.USAGE_MAP_READ)) {
             throw new IllegalArgumentException("Readback requires an open USAGE_COPY_DST | USAGE_MAP_READ buffer");
         }
-        if (offset < 0 || (offset & 3L) != 0 || offset > dst.size()
-                || (long) width * height > (dst.size() - offset) / Integer.BYTES) {
-            throw new IllegalArgumentException("Readback needs a four-byte-aligned range inside the buffer");
+        int bytesPerPixel = src.format().bytesPerPixel();
+        int alignment = Math.max(Integer.BYTES, bytesPerPixel);
+        if (offset < 0 || offset % alignment != 0 || offset > dst.size()
+                || (long) width * height > (dst.size() - offset) / bytesPerPixel) {
+            throw new IllegalArgumentException("Readback needs a " + alignment + "-byte-aligned range inside the buffer");
         }
         dst.checkNoPendingReadback();
         dst.beginReadback();
-        try {
+        try (var ignored = this.debugGroups.open(this.device)) {
             this.device.copyTextureToBuffer(src, dst, offset, () -> dst.notifyReadback(onDone),
-                    dst::finishReadback, x, y, width, height);
+                    dst::finishReadback, mipLevel, x, y, width, height);
         } catch (RuntimeException | Error exception) {
             dst.finishReadback();
             throw exception;
@@ -124,16 +160,41 @@ public final class CommandEncoder {
         }
     }
 
-    private static void checkRegion(GpuTexture texture, int x, int y, int width, int height) {
-        if (x < 0 || y < 0 || width <= 0 || height <= 0 || x > texture.width() - width || y > texture.height() - height) {
+    private static void checkRegion(GpuTexture texture, int mipLevel, int x, int y, int width, int height) {
+        int mipWidth = texture.width(mipLevel);
+        int mipHeight = texture.height(mipLevel);
+        if (x < 0 || y < 0 || width <= 0 || height <= 0 || x > mipWidth - width || y > mipHeight - height) {
             throw new IllegalArgumentException("Region " + x + "," + y + " " + width + "x" + height + " is outside "
-                    + texture.label() + " (" + texture.width() + "x" + texture.height() + ")");
+                    + texture.label() + " mip " + mipLevel + " (" + mipWidth + "x" + mipHeight + ")");
         }
     }
 
     private void checkNoRenderPass() {
+        if (this.closed) {
+            throw new IllegalStateException("Command encoder is closed");
+        }
         if (this.inRenderPass) {
             throw new IllegalStateException("Close the render pass first");
+        }
+    }
+
+    public void pushDebugGroup(Supplier<String> label) {
+        this.checkNoRenderPass();
+        this.debugGroups.push(label);
+    }
+
+    public void popDebugGroup() {
+        this.checkNoRenderPass();
+        this.debugGroups.pop();
+    }
+
+    /** Optional lifecycle check for callers that use encoder debug groups. */
+    @Override
+    public void close() {
+        if (!this.closed) {
+            this.checkNoRenderPass();
+            this.debugGroups.checkBalanced();
+            this.closed = true;
         }
     }
 
@@ -155,7 +216,9 @@ public final class CommandEncoder {
                     + " is outside the buffer (" + buffer.size() + " bytes)");
         }
         if (data.hasRemaining()) {
-            this.device.writeToBuffer(buffer, offset, data);
+            try (var ignored = this.debugGroups.open(this.device)) {
+                this.device.writeToBuffer(buffer, offset, data);
+            }
         }
     }
 
@@ -180,8 +243,10 @@ public final class CommandEncoder {
         checkAttachment(colorTexture, false);
         if (depthTexture != null) {
             checkAttachment(depthTexture, true);
-            if (depthTexture.texture().width() != colorTexture.texture().width()
-                    || depthTexture.texture().height() != colorTexture.texture().height()) {
+            if (depthTexture.baseMipLevel() != colorTexture.baseMipLevel()) {
+                throw new IllegalArgumentException("Colour and depth attachments must select the same mip level");
+            }
+            if (depthTexture.width() != colorTexture.width() || depthTexture.height() != colorTexture.height()) {
                 throw new IllegalArgumentException("Colour and depth attachments differ in size");
             }
         } else if (clearDepth.isPresent()) {
@@ -192,12 +257,24 @@ public final class CommandEncoder {
 
     private RenderPass open(Supplier<String> label, @Nullable GpuTextureView color, OptionalInt clearColor,
                             @Nullable GpuTextureView depth, OptionalDouble clearDepth) {
-        if (this.inRenderPass) {
-            throw new IllegalStateException("Close the existing render pass before creating a new one");
+        this.checkNoRenderPass();
+        String name = DebugGroups.label(label);
+        DebugGroups.Scope scope = this.debugGroups.open(this.device);
+        try {
+            scope.push(this.device, name);
+            var pass = this.backend.createRenderPass(color, clearColor, depth, clearDepth);
+            this.inRenderPass = true;
+            return new RenderPass(pass, this.device, () -> {
+                try {
+                    scope.close();
+                } finally {
+                    this.inRenderPass = false;
+                }
+            });
+        } catch (RuntimeException | Error failure) {
+            scope.close();
+            throw failure;
         }
-        this.inRenderPass = true;
-        return new RenderPass(this.backend.createRenderPass(label, color, clearColor, depth, clearDepth),
-                () -> this.inRenderPass = false);
     }
 
     private static void checkAttachment(GpuTextureView view, boolean depth) {

@@ -21,8 +21,7 @@ final class GlProgram {
     private final List<Uniform> uniforms = new ArrayList<>();
     private final List<Sampler> samplers = new ArrayList<>();
 
-    GlProgram(RenderPipeline pipeline) {
-        ShaderSources sources = ShaderSources.load(pipeline);
+    GlProgram(RenderPipeline pipeline, ShaderSources sources) {
         int vertex = compile(pipeline, GL20.GL_VERTEX_SHADER, sources.vertex());
         int fragment = 0;
         int program = 0;
@@ -107,7 +106,7 @@ final class GlProgram {
         };
     }
 
-    void draw(Map<String, UniformValue> values, GlTexture[] textures, Runnable commands) {
+    void draw(Map<String, UniformValue> values, int[] textures, Runnable commands) {
         int previousProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
         int[] previousTextures = new int[this.samplers.size()];
         int boundTextures = 0;
@@ -121,8 +120,7 @@ final class GlProgram {
                 GL20.glUniform1i(sampler.location(), unit);
                 GlStateManager._activeTexture(GL13.GL_TEXTURE0 + unit);
                 previousTextures[boundTextures++] = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
-                GlTexture texture = textures[unit];
-                GlStateManager._bindTexture(texture == null ? RenderSystem.getShaderTexture(unit) : texture.id);
+                GlStateManager._bindTexture(textures[unit] == 0 ? RenderSystem.getShaderTexture(unit) : textures[unit]);
             }
             commands.run();
         } finally {

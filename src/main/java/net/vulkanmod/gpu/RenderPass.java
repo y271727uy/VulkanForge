@@ -2,6 +2,7 @@ package net.vulkanmod.gpu;
 
 import net.minecraft.client.Minecraft;
 import net.vulkanmod.gpu.backend.DrawUniforms;
+import net.vulkanmod.gpu.backend.GpuDeviceBackend;
 import net.vulkanmod.gpu.backend.RenderPassBackend;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.VertexFormat;
@@ -9,7 +10,10 @@ import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
+import java.util.function.Supplier;
 import java.util.Map;
 import java.util.Objects;
 
@@ -23,6 +27,8 @@ import java.util.Objects;
 public final class RenderPass implements AutoCloseable {
     private final RenderPassBackend backend;
     private final Runnable onClose;
+    private final GpuDeviceBackend device;
+    private final DebugGroups.Scope debugGroups = new DebugGroups.Scope();
     private RenderPipeline pipeline;
     private GpuBuffer vertexBuffer;
     private GpuBuffer indexBuffer;
@@ -32,8 +38,9 @@ public final class RenderPass implements AutoCloseable {
     private final Map<String, UniformValue> uniformOverrides = new HashMap<>();
     private boolean closed;
 
-    RenderPass(RenderPassBackend backend, Runnable onClose) {
+    RenderPass(RenderPassBackend backend, GpuDeviceBackend device, Runnable onClose) {
         this.backend = backend;
+        this.device = device;
         this.onClose = onClose;
     }
 
@@ -53,6 +60,16 @@ public final class RenderPass implements AutoCloseable {
     public void disableScissor() {
         this.checkOpen();
         this.backend.disableScissor();
+    }
+
+    public void pushDebugGroup(Supplier<String> label) {
+        this.checkOpen();
+        this.debugGroups.push(this.device, DebugGroups.label(label));
+    }
+
+    public void popDebugGroup() {
+        this.checkOpen();
+        this.debugGroups.pop();
     }
 
     public void setPipeline(RenderPipeline pipeline) {
@@ -109,28 +126,28 @@ public final class RenderPass implements AutoCloseable {
 
     public void setVertexBuffer(GpuBuffer buffer) {
         this.checkOpen();
-        if (buffer.isClosed()) {
-            throw new IllegalStateException("Vertex buffer is closed");
-        }
-        if ((buffer.usage() & GpuBuffer.USAGE_VERTEX) == 0) {
-            throw new IllegalArgumentException("Buffer was not created with USAGE_VERTEX");
-        }
-        this.vertexBuffer = buffer;
+        checkDrawBuffer(buffer, GpuBuffer.USAGE_VERTEX, "VERTEX");
         this.backend.setVertexBuffer(buffer);
+        this.vertexBuffer = buffer;
     }
 
     /** Index buffer for {@link #drawIndexed}. */
     public void setIndexBuffer(GpuBuffer buffer, VertexFormat.IndexType indexType) {
         this.checkOpen();
-        if (buffer.isClosed()) {
-            throw new IllegalStateException("Index buffer is closed");
-        }
-        if ((buffer.usage() & GpuBuffer.USAGE_INDEX) == 0) {
-            throw new IllegalArgumentException("Buffer was not created with USAGE_INDEX");
-        }
+        Objects.requireNonNull(indexType, "indexType");
+        checkDrawBuffer(buffer, GpuBuffer.USAGE_INDEX, "INDEX");
+        this.backend.setIndexBuffer(buffer, indexType);
         this.indexBuffer = buffer;
         this.indexType = indexType;
-        this.backend.setIndexBuffer(buffer, indexType);
+    }
+
+    private static void checkDrawBuffer(GpuBuffer buffer, int usage, String label) {
+        if (buffer.isClosed()) {
+            throw new IllegalArgumentException(label + " buffer is closed");
+        }
+        if ((buffer.usage() & usage) == 0) {
+            throw new IllegalArgumentException("Buffer was not created with USAGE_" + label);
+        }
     }
 
     /**
@@ -142,18 +159,58 @@ public final class RenderPass implements AutoCloseable {
         if (this.indexBuffer == null || this.indexBuffer.isClosed()) {
             throw new IllegalStateException("No usable index buffer set");
         }
-        long end = (long) (firstIndex + indexCount) * this.indexType.bytes;
-        if (baseVertex < 0 || firstIndex < 0 || indexCount <= 0 || end > this.indexBuffer.size()) {
-            throw new IllegalArgumentException("Index range " + firstIndex + "+" + indexCount + " is outside the index buffer");
-        }
-        this.backend.drawIndexed(baseVertex, firstIndex, indexCount, this.drawUniforms());
+        checkIndexRange(this.indexBuffer, this.indexType, baseVertex, firstIndex, indexCount);
+        this.backend.drawIndexed(baseVertex, firstIndex, indexCount, this.drawUniforms(this.transforms(), Map.of()));
     }
 
-    private void checkDrawable() {
+    /**
+     * Draws each entry in order with the current pipeline and textures. Entry transforms and custom uniform
+     * overrides apply only to their draw. The pass's buffer bindings are restored afterwards.
+     */
+    public void drawMultipleIndexed(List<IndexedDraw> draws) {
+        this.checkPipeline();
+        List<IndexedDraw> entries = List.copyOf(draws);
+        if (entries.isEmpty()) {
+            return;
+        }
+        List<DrawUniforms> uniformValues = new ArrayList<>(entries.size());
+        for (IndexedDraw draw : entries) {
+            checkDrawBuffer(draw.vertexBuffer(), GpuBuffer.USAGE_VERTEX, "VERTEX");
+            checkDrawBuffer(draw.indexBuffer(), GpuBuffer.USAGE_INDEX, "INDEX");
+            checkIndexRange(draw.indexBuffer(), draw.indexType(), draw.baseVertex(), draw.firstIndex(), draw.indexCount());
+            uniformValues.add(this.drawUniforms(draw.transforms() == null ? this.transforms() : draw.transforms(),
+                    this.pipeline.isCustom() ? draw.uniforms() : Map.of()));
+        }
+        try {
+            for (int i = 0; i < entries.size(); i++) {
+                IndexedDraw draw = entries.get(i);
+                this.backend.setVertexBuffer(draw.vertexBuffer());
+                this.backend.setIndexBuffer(draw.indexBuffer(), draw.indexType());
+                this.backend.drawIndexed(draw.baseVertex(), draw.firstIndex(), draw.indexCount(), uniformValues.get(i));
+            }
+        } finally {
+            this.backend.setVertexBuffer(this.vertexBuffer);
+            this.backend.setIndexBuffer(this.indexBuffer, this.indexType);
+        }
+    }
+
+    private static void checkIndexRange(GpuBuffer buffer, VertexFormat.IndexType indexType, int baseVertex,
+                                        int firstIndex, int indexCount) {
+        long end = ((long) firstIndex + indexCount) * indexType.bytes;
+        if (baseVertex < 0 || firstIndex < 0 || indexCount <= 0 || end > buffer.size()) {
+            throw new IllegalArgumentException("Index range " + firstIndex + "+" + indexCount + " is outside the index buffer");
+        }
+    }
+
+    private void checkPipeline() {
         this.checkOpen();
         if (this.pipeline == null) {
             throw new IllegalStateException("No pipeline set");
         }
+    }
+
+    private void checkDrawable() {
+        this.checkPipeline();
         if (this.vertexBuffer == null || this.vertexBuffer.isClosed()) {
             throw new IllegalStateException("No usable vertex buffer set");
         }
@@ -170,22 +227,26 @@ public final class RenderPass implements AutoCloseable {
     /** Draws vertices in order; modes without a native primitive (quads...) use generated indices. */
     public void draw(int firstVertex, int vertexCount) {
         this.checkDrawable();
-        long end = (long) (firstVertex + vertexCount) * this.pipeline.vertexFormat().getVertexSize();
+        long end = ((long) firstVertex + vertexCount) * this.pipeline.vertexFormat().getVertexSize();
         if (firstVertex < 0 || vertexCount <= 0 || end > this.vertexBuffer.size()) {
             throw new IllegalArgumentException("Draw range " + firstVertex + "+" + vertexCount + " is outside the vertex buffer");
         }
-        this.backend.draw(firstVertex, vertexCount, this.drawUniforms());
+        this.backend.draw(firstVertex, vertexCount, this.drawUniforms(this.transforms(), Map.of()));
     }
 
-    private DrawUniforms drawUniforms() {
+    private DrawUniforms drawUniforms(DynamicTransforms transforms, Map<String, UniformValue> overrides) {
         Matrix4fc projection = this.projection();
-        DynamicTransforms transforms = this.transforms();
+        for (String name : overrides.keySet()) {
+            if (!this.pipeline.uniforms().containsKey(name)) {
+                throw new IllegalArgumentException("Undeclared draw uniform '" + name + "' for " + this.pipeline.location());
+            }
+        }
         if (this.pipeline.uniforms().isEmpty()) {
             return new DrawUniforms(projection, transforms, Map.of());
         }
         Map<String, UniformValue> resolved = new HashMap<>();
         this.pipeline.uniforms().forEach((name, type) -> {
-            UniformValue value = this.uniformOverrides.get(name);
+            UniformValue value = overrides.getOrDefault(name, this.uniformOverrides.get(name));
             if (value == null) {
                 value = standardUniform(name, projection, transforms);
             }
@@ -239,8 +300,19 @@ public final class RenderPass implements AutoCloseable {
     public void close() {
         if (!this.closed) {
             this.closed = true;
-            this.backend.close();
-            this.onClose.run();
+            boolean balanced = this.debugGroups.isEmpty();
+            try {
+                try {
+                    this.debugGroups.close();
+                } finally {
+                    this.backend.close();
+                }
+            } finally {
+                this.onClose.run();
+            }
+            if (!balanced) {
+                throw new IllegalStateException("Render pass closed with unpopped debug groups");
+            }
         }
     }
 }

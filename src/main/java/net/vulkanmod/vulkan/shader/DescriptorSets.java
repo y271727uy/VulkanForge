@@ -432,7 +432,12 @@ public class DescriptorSets {
         // need not match that sampled layout until the shader actually uses the binding.
         if (writeDescriptor && descriptorUsed && imageDescriptor.isReadOnlyLayout) {
             // Vanilla textures may still have pending uploads when first bound.
-            image.readOnlyLayout(layout);
+            var sampledView = imageDescriptor.getSampledView();
+            if (sampledView == null) {
+                image.readOnlyLayout(layout);
+            } else {
+                image.readOnlyMipLayout(layout, sampledView.baseMipLevel(), sampledView.mipLevelCount());
+            }
         }
         return new DescriptorImageBinding(image, view, sampler, layout, writeDescriptor);
     }

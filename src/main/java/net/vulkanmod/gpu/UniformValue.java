@@ -16,7 +16,7 @@ public final class UniformValue {
         this.integer = integer;
     }
 
-    static UniformValue of(float... values) {
+    public static UniformValue of(float... values) {
         UniformType type = switch (values.length) {
             case 1 -> UniformType.FLOAT;
             case 2 -> UniformType.VEC2;
@@ -28,11 +28,11 @@ public final class UniformValue {
         return new UniformValue(type, values.clone(), 0);
     }
 
-    static UniformValue of(int value) {
+    public static UniformValue of(int value) {
         return new UniformValue(UniformType.INT, null, value);
     }
 
-    static UniformValue of(Matrix4fc matrix) {
+    public static UniformValue of(Matrix4fc matrix) {
         return new UniformValue(UniformType.MAT4, matrix.get(new float[16]), 0);
     }
 

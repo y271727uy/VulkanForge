@@ -467,6 +467,23 @@ public class VulkanImage {
         }
     }
 
+    /** Prepares only the levels exposed through a facade texture view. */
+    public void readOnlyMipLayout(int layout, int baseLevel, int levelCount) {
+        try (MemoryStack stack = stackPush()) {
+            VkCommandBuffer commandBuffer = null;
+            for (int level = baseLevel; level < baseLevel + levelCount; level++) {
+                if (this.getCurrentLayout(level) == layout) {
+                    continue;
+                }
+                if (commandBuffer == null) {
+                    commandBuffer = Renderer.isRecording() && Renderer.getInstance().getBoundRenderPass() == null
+                            ? Renderer.getCommandBuffer() : ImageUploadHelper.INSTANCE.getOrStartCommandBuffer().getHandle();
+                }
+                this.transitionImageLayout(stack, commandBuffer, level, layout);
+            }
+        }
+    }
+
     public void readOnlyLayout(MemoryStack stack, VkCommandBuffer commandBuffer) {
         readOnlyLayout(stack, commandBuffer, readOnlyLayoutForFormat());
     }

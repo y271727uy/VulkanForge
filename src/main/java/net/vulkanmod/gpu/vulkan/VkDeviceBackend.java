@@ -1,16 +1,19 @@
 package net.vulkanmod.gpu.vulkan;
 
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.resources.ResourceProvider;
 import net.vulkanmod.gpu.GpuBuffer;
 import net.vulkanmod.gpu.GpuTexture;
 import net.vulkanmod.gpu.RenderPipeline;
 import net.vulkanmod.gpu.TextureFormat;
 import net.vulkanmod.gpu.backend.CommandEncoderBackend;
 import net.vulkanmod.gpu.backend.GpuDeviceBackend;
+import net.vulkanmod.gpu.backend.ShaderPipelineCache;
 import org.jetbrains.annotations.Nullable;
 
 import net.vulkanmod.gl.VkGlFramebuffer;
 import net.vulkanmod.vulkan.Renderer;
+import net.vulkanmod.vulkan.device.DeviceManager;
+import net.vulkanmod.render.texture.ImageUploadHelper;
 import net.vulkanmod.vulkan.memory.MemoryManager;
 import net.vulkanmod.vulkan.texture.ImageUtil;
 import org.lwjgl.system.MemoryStack;
@@ -18,14 +21,15 @@ import org.lwjgl.vulkan.VkBufferImageCopy;
 import org.lwjgl.vulkan.VkBufferMemoryBarrier;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkImageCopy;
+import org.lwjgl.vulkan.VkImageFormatProperties;
+import org.lwjgl.vulkan.VkDebugUtilsLabelEXT;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.function.Supplier;
 
+import static org.lwjgl.vulkan.EXTDebugUtils.*;
 import static org.lwjgl.vulkan.VK10.*;
 
 /**
@@ -33,7 +37,8 @@ import static org.lwjgl.vulkan.VK10.*;
  * and the Vulkan pipelines VulkanMod builds from the game's shader programs.
  */
 public final class VkDeviceBackend implements GpuDeviceBackend {
-    private final Map<ResourceLocation, VkCustomPipeline> customPipelines = new HashMap<>();
+    private final ShaderPipelineCache<VkCustomPipeline> customPipelines =
+            new ShaderPipelineCache<>(VkCustomPipeline::new, VkCustomPipeline::retire, VkCustomPipeline::close);
     private final List<VkTarget> targets = new ArrayList<>();
     private boolean closed;
 
@@ -44,15 +49,50 @@ public final class VkDeviceBackend implements GpuDeviceBackend {
 
     @Override
     public CommandEncoderBackend createCommandEncoder() {
-        return (label, color, clearColor, depth, clearDepth) -> color == null
+        return (color, clearColor, depth, clearDepth) -> color == null
                 ? new VkRenderPassBackend(this)
-                : new VkRenderPassBackend(this, this.target((VkTexture) color.texture(), depth == null ? null : (VkTexture) depth.texture()),
-                        clearColor, clearDepth);
+                : new VkRenderPassBackend(this, this.target((VkTexture) color.texture(),
+                        depth == null ? null : (VkTexture) depth.texture(), color.baseMipLevel()), clearColor, clearDepth);
     }
 
     @Override
-    public GpuTexture createTexture(String label, int usage, TextureFormat format, int width, int height) {
-        return new VkTexture(this, label, usage, format, width, height);
+    public boolean supportsTexture(TextureFormat format, int usage, int width, int height, int mipLevels) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            var properties = VkImageFormatProperties.calloc(stack);
+            int result = vkGetPhysicalDeviceImageFormatProperties(DeviceManager.physicalDevice, VkTexture.format(format),
+                    VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL, VkTexture.usage(format, usage), 0, properties);
+            return result == VK_SUCCESS && width <= properties.maxExtent().width()
+                    && height <= properties.maxExtent().height() && mipLevels <= properties.maxMipLevels();
+        }
+    }
+
+    @Override
+    public GpuTexture createTexture(String label, int usage, TextureFormat format, int width, int height, int mipLevels) {
+        return new VkTexture(this, label, usage, format, width, height, mipLevels);
+    }
+
+    @Override
+    public boolean supportsDebugGroups() {
+        return DeviceManager.physicalDevice.getInstance().getCapabilities().VK_EXT_debug_utils;
+    }
+
+    @Override
+    public Runnable beginDebugGroup(String label) {
+        if (!this.supportsDebugGroups() || !Renderer.isRecording()) {
+            return () -> {};
+        }
+        VkCommandBuffer commandBuffer = Renderer.getCommandBuffer();
+        long frame = Renderer.getInstance().getFrameSerial();
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            var debugLabel = VkDebugUtilsLabelEXT.calloc(stack).sType$Default().pLabelName(stack.UTF8(label));
+            vkCmdBeginDebugUtilsLabelEXT(commandBuffer, debugLabel);
+        }
+        return () -> {
+            if (Renderer.isRecording() && Renderer.getCommandBuffer() == commandBuffer
+                    && Renderer.getInstance().getFrameSerial() == frame) {
+                vkCmdEndDebugUtilsLabelEXT(commandBuffer);
+            }
+        };
     }
 
     @Override
@@ -63,10 +103,10 @@ public final class VkDeviceBackend implements GpuDeviceBackend {
     }
 
     @Override
-    public void writeToTexture(GpuTexture texture, ByteBuffer pixels, int x, int y, int width, int height) {
+    public void writeToTexture(GpuTexture texture, ByteBuffer pixels, int mipLevel, int x, int y, int width, int height) {
         VkTexture vkTexture = (VkTexture) texture;
-        vkTexture.image.uploadSubTextureAsync(0, width, height, x, y, 0, 0, width, pixels);
-        vkTexture.initialized = true;
+        vkTexture.image.uploadSubTextureAsync(mipLevel, width, height, x, y, 0, 0, width, pixels);
+        vkTexture.markWritten(mipLevel);
     }
 
     /**
@@ -74,13 +114,14 @@ public final class VkDeviceBackend implements GpuDeviceBackend {
      * the draws before and after it; the interrupted render target is resumed afterwards.
      */
     @Override
-    public void copyTextureToTexture(GpuTexture source, GpuTexture destination, int srcX, int srcY, int dstX, int dstY,
-                                     int width, int height) {
+    public void copyTextureToTexture(GpuTexture source, GpuTexture destination, int sourceMipLevel, int destinationMipLevel,
+                                     int srcX, int srcY, int dstX, int dstY, int width, int height) {
         VkTexture src = (VkTexture) source;
         VkTexture dst = (VkTexture) destination;
+        ImageUploadHelper.INSTANCE.submitCommands();
         if (!Renderer.isRecording()) {
-            ImageUtil.copyImage(src.image, dst.image, 0, dstX, dstY, srcX, srcY, width, height);
-            dst.initialized = true;
+            ImageUtil.copyImage(src.image, dst.image, sourceMipLevel, destinationMipLevel, dstX, dstY, srcX, srcY, width, height);
+            dst.markWritten(destinationMipLevel);
             return;
         }
         VkGlFramebuffer previous = VkGlFramebuffer.getBoundFramebuffer();
@@ -88,54 +129,55 @@ public final class VkDeviceBackend implements GpuDeviceBackend {
         Renderer.getInstance().endRenderPass();
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkCommandBuffer commandBuffer = Renderer.getCommandBuffer();
-            int srcLayout = restingLayout(src);
-            int dstLayout = restingLayout(dst);
-            src.image.transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-            dst.image.transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            int srcLayout = restingLayout(src, sourceMipLevel);
+            int dstLayout = restingLayout(dst, destinationMipLevel);
+            src.image.transitionImageLayout(stack, commandBuffer, sourceMipLevel, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            dst.image.transitionImageLayout(stack, commandBuffer, destinationMipLevel, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 
             VkImageCopy.Buffer region = VkImageCopy.calloc(1, stack);
-            region.srcSubresource().aspectMask(src.image.aspect).mipLevel(0).baseArrayLayer(0).layerCount(1);
+            region.srcSubresource().aspectMask(src.image.aspect).mipLevel(sourceMipLevel).baseArrayLayer(0).layerCount(1);
             region.srcOffset().set(srcX, srcY, 0);
-            region.dstSubresource().aspectMask(dst.image.aspect).mipLevel(0).baseArrayLayer(0).layerCount(1);
+            region.dstSubresource().aspectMask(dst.image.aspect).mipLevel(destinationMipLevel).baseArrayLayer(0).layerCount(1);
             region.dstOffset().set(dstX, dstY, 0);
             region.extent().set(width, height, 1);
             vkCmdCopyImage(commandBuffer, src.image.getId(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                     dst.image.getId(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region);
 
-            src.image.transitionImageLayout(stack, commandBuffer, srcLayout);
-            dst.image.transitionImageLayout(stack, commandBuffer, dstLayout);
-            dst.initialized = true;
+            src.image.transitionImageLayout(stack, commandBuffer, sourceMipLevel, srcLayout);
+            dst.image.transitionImageLayout(stack, commandBuffer, destinationMipLevel, dstLayout);
+            dst.markWritten(destinationMipLevel);
         } finally {
             VkRenderPassBackend.resume(previous);
             Renderer.restoreScissor(scissor);
         }
     }
 
-    private static int restingLayout(VkTexture texture) {
-        int layout = texture.image.getCurrentLayout(0);
+    private static int restingLayout(VkTexture texture, int mipLevel) {
+        int layout = texture.image.getCurrentLayout(mipLevel);
         return layout == VK_IMAGE_LAYOUT_UNDEFINED ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : layout;
     }
 
     @Override
     public void copyTextureToBuffer(GpuTexture source, GpuBuffer destination, long offset, Runnable onDone,
-                                    Runnable onCancel, int x, int y, int width, int height) {
+                                    Runnable onCancel, int mipLevel, int x, int y, int width, int height) {
         if (!Renderer.isRecording()) {
             throw new IllegalStateException("Texture readback requires an active Vulkan frame");
         }
         VkTexture src = (VkTexture) source;
         VkReadbackBuffer dst = (VkReadbackBuffer) destination;
+        ImageUploadHelper.INSTANCE.submitCommands();
         VkGlFramebuffer previous = VkGlFramebuffer.getBoundFramebuffer();
         Renderer.Scissor scissor = Renderer.getScissor();
         Renderer renderer = Renderer.getInstance();
         renderer.endRenderPass();
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkCommandBuffer commandBuffer = Renderer.getCommandBuffer();
-            int previousLayout = restingLayout(src);
-            src.image.transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            int previousLayout = restingLayout(src, mipLevel);
+            src.image.transitionImageLayout(stack, commandBuffer, mipLevel, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
 
             VkBufferImageCopy.Buffer region = VkBufferImageCopy.calloc(1, stack);
             region.bufferOffset(offset);
-            region.imageSubresource().aspectMask(src.image.aspect).mipLevel(0).baseArrayLayer(0).layerCount(1);
+            region.imageSubresource().aspectMask(src.image.aspect).mipLevel(mipLevel).baseArrayLayer(0).layerCount(1);
             region.imageOffset().set(x, y, 0);
             region.imageExtent().set(width, height, 1);
             vkCmdCopyImageToBuffer(commandBuffer, src.image.getId(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -143,11 +185,11 @@ public final class VkDeviceBackend implements GpuDeviceBackend {
             VkBufferMemoryBarrier.Buffer barrier = VkBufferMemoryBarrier.calloc(1, stack)
                     .sType$Default().srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT).dstAccessMask(VK_ACCESS_HOST_READ_BIT)
                     .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
-                    .buffer(dst.id()).offset(offset).size((long) width * height * Integer.BYTES);
+                    .buffer(dst.id()).offset(offset).size((long) width * height * source.format().bytesPerPixel());
             vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
                     0, null, barrier, null);
 
-            src.image.transitionImageLayout(stack, commandBuffer, previousLayout);
+            src.image.transitionImageLayout(stack, commandBuffer, mipLevel, previousLayout);
             MemoryManager.getInstance().addSubmissionOp(renderer.getFrameSerial(), () -> {
                 try {
                     if (this.closed) {
@@ -175,25 +217,29 @@ public final class VkDeviceBackend implements GpuDeviceBackend {
     }
 
     VkCustomPipeline customPipeline(RenderPipeline pipeline) {
-        return this.customPipelines.computeIfAbsent(pipeline.location(), ignored -> new VkCustomPipeline(pipeline));
+        return this.customPipelines.get(pipeline);
+    }
+
+    @Override
+    public void reloadShaders(ResourceProvider resources) {
+        this.customPipelines.reload(resources);
     }
 
     @Override
     public void close() {
         this.closed = true;
-        this.customPipelines.values().forEach(VkCustomPipeline::close);
-        this.customPipelines.clear();
+        this.customPipelines.close();
         this.targets.forEach(VkTarget::close);
         this.targets.clear();
     }
 
-    private VkTarget target(VkTexture color, @Nullable VkTexture depth) {
+    private VkTarget target(VkTexture color, @Nullable VkTexture depth, int level) {
         for (VkTarget target : this.targets) {
-            if (target.color == color && target.depth == depth) {
+            if (target.color == color && target.depth == depth && target.mipLevel == level) {
                 return target;
             }
         }
-        VkTarget target = new VkTarget(color, depth);
+        VkTarget target = new VkTarget(color, depth, level);
         this.targets.add(target);
         return target;
     }

@@ -46,7 +46,7 @@ final class VkRenderPassBackend implements RenderPassBackend {
     @Nullable private final VkGlFramebuffer previousFramebuffer;
     /** False when no frame is being recorded (e.g. minimised): draws are dropped, as VulkanMod does. */
     private final boolean active;
-    private final VkTexture[] textures = new VkTexture[12];
+    private final GpuTextureView[] textures = new GpuTextureView[12];
     @Nullable private Renderer.Scissor previousScissor;
     private RenderPipeline pipeline;
     private VkGpuBuffer vertexBuffer;
@@ -131,7 +131,7 @@ final class VkRenderPassBackend implements RenderPassBackend {
 
     @Override
     public void bindTexture(int samplerIndex, GpuTextureView view) {
-        this.textures[samplerIndex] = view == null ? null : (VkTexture) view.texture();
+        this.textures[samplerIndex] = view;
     }
 
     @Override
@@ -242,9 +242,11 @@ final class VkRenderPassBackend implements RenderPassBackend {
                 }
             }
             for (int slot = 0; slot < this.textures.length; slot++) {
-                if (this.textures[slot] != null) {
+                GpuTextureView view = this.textures[slot];
+                if (view != null) {
                     previousBindings.computeIfAbsent(slot, VTextureSelector::captureBinding);
-                    VTextureSelector.bindTexture(slot, this.textures[slot].image);
+                    VkTexture texture = (VkTexture) view.texture();
+                    VTextureSelector.bindSampledView(slot, texture.image, texture.samplingView(view));
                 }
             }
             renderer.uploadAndBindUBOs(graphicsPipeline);
@@ -329,9 +331,9 @@ final class VkRenderPassBackend implements RenderPassBackend {
             Renderer.restoreScissor(this.previousScissor);
             return;
         }
-        this.target.color.initialized = true;
+        this.target.color.markWritten(this.target.mipLevel);
         if (this.target.depth != null) {
-            this.target.depth.initialized = true;
+            this.target.depth.markWritten(this.target.mipLevel);
         }
         Renderer.getInstance().endRenderPass();
         resume(this.previousFramebuffer);
