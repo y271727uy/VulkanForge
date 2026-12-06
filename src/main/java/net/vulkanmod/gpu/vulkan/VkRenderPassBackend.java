@@ -199,6 +199,9 @@ final class VkRenderPassBackend implements RenderPassBackend {
         RenderPipeline pipeline = this.pipeline;
         VertexFormat.Mode mode = pipeline.vertexFormatMode();
         VkCustomPipeline custom = pipeline.isCustom() ? this.device.customPipeline(pipeline) : null;
+        if (pipeline.isCustom() && custom == null) {
+            return; // failed to compile, already reported
+        }
         ShaderInstance shader = custom == null ? VanillaShaders.resolve(pipeline) : null;
         DrawState previousState = custom == null ? null : DrawState.capture();
         int[] previousShaderTextures = shader == null ? null : new int[this.textures.length];

@@ -6,5 +6,6 @@
   "vulkanmod.backend.fallback.dialog.title": "VulkanMod：Vulkan 启动失败",
   "vulkanmod.backend.fallback.dialog": "Vulkan 渲染器启动失败：\n%s\n\n下次启动将自动改用 OpenGL。之后可在 VulkanMod 视频设置中把渲染后端改回 Vulkan。",
   "vulkanmod.backend.fallback.toast.title": "已切换到 OpenGL",
-  "vulkanmod.backend.fallback.toast": "上次 Vulkan 未能启动。可在视频设置中改回 Vulkan。"
+  "vulkanmod.backend.fallback.toast": "上次 Vulkan 未能启动。可在视频设置中改回 Vulkan。",
+  "vulkanmod.gpu.shader.failed": "自定义着色器 %s 编译失败：%s"
 }

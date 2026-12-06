@@ -216,6 +216,7 @@ public final class VkDeviceBackend implements GpuDeviceBackend {
         }
     }
 
+    @Nullable
     VkCustomPipeline customPipeline(RenderPipeline pipeline) {
         return this.customPipelines.get(pipeline);
     }

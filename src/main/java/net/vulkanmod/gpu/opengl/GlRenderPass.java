@@ -135,6 +135,10 @@ final class GlRenderPass implements RenderPassBackend {
 
     private void draw(DrawUniforms uniforms, Runnable commands) {
         RenderPipeline pipeline = this.pipeline;
+        GlProgram program = pipeline.isCustom() ? this.device.program(pipeline) : null;
+        if (pipeline.isCustom() && program == null) {
+            return; // failed to compile, already reported
+        }
         int[] textureIds = new int[this.textures.length];
         for (int i = 0; i < this.textures.length; i++) {
             GpuTextureView view = this.textures[i];
@@ -145,7 +149,7 @@ final class GlRenderPass implements RenderPassBackend {
         applyState(pipeline);
         try {
             if (pipeline.isCustom()) {
-                this.device.program(pipeline).draw(uniforms.custom(), textureIds, () -> this.drawVertices(commands));
+                program.draw(uniforms.custom(), textureIds, () -> this.drawVertices(commands));
             } else {
                 ShaderInstance shader = VanillaShaders.resolve(pipeline);
                 VanillaShaders.applyStandardUniforms(shader, pipeline.vertexFormatMode(), uniforms.projection(), uniforms.transforms());

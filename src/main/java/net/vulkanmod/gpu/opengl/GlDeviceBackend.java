@@ -259,6 +259,7 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
         GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
     }
 
+    @Nullable
     GlProgram program(RenderPipeline pipeline) {
         return this.programs.get(pipeline);
     }

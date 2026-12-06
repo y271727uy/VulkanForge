@@ -5,13 +5,21 @@ import net.minecraft.server.packs.resources.ResourceProvider;
 import net.vulkanmod.Initializer;
 import net.vulkanmod.gpu.RenderPipeline;
 import net.vulkanmod.gpu.ShaderSources;
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 
-/** The render thread owns the cache and its compiled objects. */
+/**
+ * The render thread owns the cache and its compiled objects. A shader that fails to compile is remembered as
+ * failed (reported once, in the log and in chat) and its draws are skipped until a resource reload fixes it; after
+ * a reload a failing replacement keeps the previous working version.
+ */
 public final class ShaderPipelineCache<T> {
     private final Map<ResourceLocation, Entry<T>> entries = new HashMap<>();
     private final BiFunction<RenderPipeline, ShaderSources, T> compile;
@@ -25,11 +33,37 @@ public final class ShaderPipelineCache<T> {
         this.close = close;
     }
 
+    /** The compiled shader, or {@code null} if it failed to compile: skip the draw. */
+    @Nullable
     public T get(RenderPipeline pipeline) {
-        return this.entries.computeIfAbsent(pipeline.location(), ignored -> {
-            ShaderSources sources = ShaderSources.load(pipeline);
-            return new Entry<>(pipeline, sources, this.compile.apply(pipeline, sources));
-        }).compiled();
+        Entry<T> entry = this.entries.get(pipeline.location());
+        if (entry == null) {
+            ShaderSources sources = null;
+            T compiled = null;
+            try {
+                sources = ShaderSources.load(pipeline);
+                compiled = this.compile.apply(pipeline, sources);
+            } catch (RuntimeException failure) {
+                reportFailure(pipeline.location(), failure);
+            }
+            entry = new Entry<>(pipeline, sources, compiled);
+            this.entries.put(pipeline.location(), entry);
+        }
+        return entry.compiled();
+    }
+
+    private static void reportFailure(ResourceLocation location, RuntimeException failure) {
+        Initializer.LOGGER.error("Custom shader for pipeline {} failed to compile; its draws are skipped until a resource reload",
+                location, failure);
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.gui != null) {
+            String reason = failure.getMessage() != null ? failure.getMessage() : failure.getClass().getSimpleName();
+            if (reason.length() > 200) {
+                reason = reason.substring(0, 200) + "...";
+            }
+            minecraft.gui.getChat().addMessage(Component.translatable("vulkanmod.gpu.shader.failed", location.toString(), reason)
+                    .withStyle(ChatFormatting.RED));
+        }
     }
 
     public void reload(ResourceProvider resources) {
@@ -44,20 +78,29 @@ public final class ShaderPipelineCache<T> {
                 }
                 replacement = this.compile.apply(previous.pipeline(), sources);
             } catch (RuntimeException failure) {
-                Initializer.LOGGER.warn("Keeping the previous custom shader for pipeline {} after resource reload",
-                        cached.getKey(), failure);
+                reportFailure(cached.getKey(), failure);
+                if (previous.compiled() == null) {
+                    // Remember the failing sources so an unchanged pack is not recompiled on every reload.
+                    cached.setValue(new Entry<>(previous.pipeline(), null, null));
+                }
                 continue;
             }
             cached.setValue(new Entry<>(previous.pipeline(), sources, replacement));
-            this.retire.accept(previous.compiled());
+            if (previous.compiled() != null) {
+                this.retire.accept(previous.compiled());
+            }
             Initializer.LOGGER.info("Reloaded custom shader for pipeline {}", cached.getKey());
         }
     }
 
     public void close() {
-        this.entries.values().forEach(entry -> this.close.accept(entry.compiled()));
+        this.entries.values().forEach(entry -> {
+            if (entry.compiled() != null) {
+                this.close.accept(entry.compiled());
+            }
+        });
         this.entries.clear();
     }
 
-    private record Entry<T>(RenderPipeline pipeline, ShaderSources sources, T compiled) {}
+    private record Entry<T>(RenderPipeline pipeline, @Nullable ShaderSources sources, @Nullable T compiled) {}
 }
