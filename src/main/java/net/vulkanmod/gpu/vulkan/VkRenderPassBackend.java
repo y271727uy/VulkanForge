@@ -13,7 +13,7 @@ import net.vulkanmod.gpu.RenderPipeline;
 import net.vulkanmod.gpu.VanillaShaders;
 import net.vulkanmod.gpu.backend.DrawUniforms;
 import net.vulkanmod.gpu.backend.RenderPassBackend;
-import net.vulkanmod.compat.opengl.GlCompatState;
+import net.vulkanmod.integration.opengl.GlCompatState;
 import net.vulkanmod.vulkan.shader.descriptor.ImageDescriptor;
 import net.vulkanmod.interfaces.ShaderMixed;
 import net.vulkanmod.render.PipelineManager;

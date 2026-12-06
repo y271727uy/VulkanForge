@@ -3,7 +3,7 @@ package net.vulkanmod.mixin.render;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.Camera;
 import net.minecraft.client.renderer.FogRenderer;
-import net.vulkanmod.compat.minecraft.client.renderer.fog.FogData;
+import net.vulkanmod.integration.minecraft.client.renderer.fog.FogData;
 import net.vulkanmod.vulkan.VRenderSystem;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;

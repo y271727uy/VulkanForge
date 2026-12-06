@@ -12,7 +12,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FormattedCharSequence;
 import net.vulkanmod.Initializer;
 import net.vulkanmod.backend.BackendSelection;
-import net.vulkanmod.compat.oculus.OculusDisabledScreen;
+import net.vulkanmod.integration.oculus.OculusDisabledScreen;
 import net.minecraftforge.fml.ModList;
 import net.vulkanmod.config.UpdateChecker;
 import net.vulkanmod.config.gui.render.GuiRenderer;

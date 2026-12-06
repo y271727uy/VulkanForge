@@ -1,7 +1,7 @@
 package net.vulkanmod.config;
 
 import net.vulkanmod.Initializer;
-import net.vulkanmod.compat.embeddium.EmbeddiumCompat;
+import net.vulkanmod.integration.embeddium.EmbeddiumCompat;
 
 /**
  * Renderer settings VulkanMod shares with Embeddium. With Embeddium installed its settings file is the one source

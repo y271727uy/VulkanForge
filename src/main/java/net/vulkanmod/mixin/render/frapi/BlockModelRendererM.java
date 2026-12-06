@@ -2,10 +2,10 @@ package net.vulkanmod.mixin.render.frapi;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import net.vulkanmod.compat.frapi.api.renderer.v1.render.FabricBlockModelRenderer;
+import net.vulkanmod.integration.frapi.api.renderer.v1.render.FabricBlockModelRenderer;
 import net.minecraft.client.renderer.block.ModelBlockRenderer;
 import net.minecraft.client.renderer.block.model.BakedQuad;
-import net.vulkanmod.compat.minecraft.client.renderer.block.model.BlockStateModel;
+import net.vulkanmod.integration.minecraft.client.renderer.block.model.BlockStateModel;
 import net.vulkanmod.interfaces.ExtendedVertexBuilder;
 import net.minecraft.client.resources.model.BakedModel;
 import net.minecraft.core.BlockPos;

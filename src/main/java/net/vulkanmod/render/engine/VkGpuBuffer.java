@@ -1,6 +1,6 @@
 package net.vulkanmod.render.engine;
 
-import net.vulkanmod.compat.blaze3d.buffers.GpuBuffer;
+import net.vulkanmod.integration.blaze3d.buffers.GpuBuffer;
 
 import java.nio.ByteBuffer;
 import java.util.function.Supplier;

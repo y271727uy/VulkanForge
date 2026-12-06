@@ -3,7 +3,7 @@ package net.vulkanmod.mixin.compatibility.modernui;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import icyllis.arc3d.engine.ContextOptions;
-import net.vulkanmod.compat.modernui.ModernUiBridge;
+import net.vulkanmod.integration.modernui.ModernUiBridge;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 

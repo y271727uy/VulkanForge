@@ -129,7 +129,7 @@ public final class ExtensionBootstrap {
             @Override
             protected void apply(Void ignored, ResourceManager resourceManager, ProfilerFiller profiler) {
                 long generation = reloadGeneration.incrementAndGet();
-                net.vulkanmod.compat.create.CreateDynamicObjectContract.onResourceReload(generation);
+                net.vulkanmod.integration.create.CreateDynamicObjectContract.onResourceReload(generation);
                 ExtensionManagerImpl.INSTANCE.fireResourceReload(
                         new net.vulkanmod.api.events.ResourceReloadEvent(generation));
             }

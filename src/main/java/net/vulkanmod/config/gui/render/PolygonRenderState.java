@@ -3,8 +3,8 @@ package net.vulkanmod.config.gui.render;
 import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
-import net.vulkanmod.compat.minecraft.client.gui.render.TextureSetup;
-import net.vulkanmod.compat.minecraft.client.gui.render.state.GuiElementRenderState;
+import net.vulkanmod.integration.minecraft.client.gui.render.TextureSetup;
+import net.vulkanmod.integration.minecraft.client.gui.render.state.GuiElementRenderState;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix3x2f;
 

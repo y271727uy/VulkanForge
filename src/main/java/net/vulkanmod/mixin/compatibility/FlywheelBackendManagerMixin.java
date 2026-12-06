@@ -1,6 +1,6 @@
 package net.vulkanmod.mixin.compatibility;
 
-import net.vulkanmod.compat.flywheel.FlywheelCompatAdapter;
+import net.vulkanmod.integration.flywheel.FlywheelCompatAdapter;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;

@@ -1,9 +1,9 @@
 package net.vulkanmod.dev;
 
 import net.vulkanmod.Initializer;
-import net.vulkanmod.compat.render.GuiEntityRenderState;
-import net.vulkanmod.compat.render.GuiItemRenderState;
-import net.vulkanmod.compat.render.RenderStateSnapshot;
+import net.vulkanmod.integration.render.GuiEntityRenderState;
+import net.vulkanmod.integration.render.GuiItemRenderState;
+import net.vulkanmod.integration.render.RenderStateSnapshot;
 
 /** Development-only diagnostics for owned GUI render state and deferred scope cleanup. */
 public final class RenderStateValidation {

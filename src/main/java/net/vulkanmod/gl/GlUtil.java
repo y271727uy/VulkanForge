@@ -1,8 +1,7 @@
 package net.vulkanmod.gl;
 
-import net.vulkanmod.vulkan.Vulkan;
-import net.vulkanmod.compat.opengl.FormatCapabilitySelector;
-import net.vulkanmod.compat.opengl.GlFormatTranslator;
+import net.vulkanmod.integration.opengl.FormatCapabilitySelector;
+import net.vulkanmod.integration.opengl.GlFormatTranslator;
 import net.vulkanmod.vulkan.shader.SPIRVUtils;
 import org.apache.commons.lang3.Validate;
 import org.lwjgl.opengl.GL11;

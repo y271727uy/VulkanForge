@@ -17,13 +17,13 @@ package net.vulkanmod.render.chunk.build.frapi.render;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import net.vulkanmod.compat.frapi.api.renderer.v1.render.BlockVertexConsumerProvider;
+import net.vulkanmod.integration.frapi.api.renderer.v1.render.BlockVertexConsumerProvider;
 import net.minecraft.client.renderer.ItemBlockRenderTypes;
 import net.minecraft.client.renderer.LightTexture;
-import net.vulkanmod.compat.minecraft.client.renderer.block.model.BlockStateModel;
-import net.vulkanmod.compat.minecraft.client.renderer.chunk.ChunkSectionLayer;
+import net.vulkanmod.integration.minecraft.client.renderer.block.model.BlockStateModel;
+import net.vulkanmod.integration.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.core.BlockPos;
-import net.vulkanmod.compat.minecraft.util.ARGB;
+import net.vulkanmod.integration.minecraft.util.ARGB;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.BlockAndTintGetter;

@@ -1,8 +1,8 @@
 package net.vulkanmod.vulkan.framebuffer;
 
 import it.unimi.dsi.fastutil.objects.Reference2LongArrayMap;
-import net.vulkanmod.compat.opengl.FormatCapabilitySelector;
-import net.vulkanmod.compat.opengl.GlFormatTranslator;
+import net.vulkanmod.integration.opengl.FormatCapabilitySelector;
+import net.vulkanmod.integration.opengl.GlFormatTranslator;
 import net.vulkanmod.vulkan.Vulkan;
 import net.vulkanmod.vulkan.memory.MemoryManager;
 import net.vulkanmod.vulkan.texture.VulkanImage;

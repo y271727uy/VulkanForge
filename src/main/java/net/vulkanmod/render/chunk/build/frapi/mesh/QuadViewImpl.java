@@ -32,10 +32,10 @@ import static net.vulkanmod.render.chunk.build.frapi.mesh.EncodingFormat.VERTEX_
 import static net.vulkanmod.render.chunk.build.frapi.mesh.EncodingFormat.VERTEX_Y;
 import static net.vulkanmod.render.chunk.build.frapi.mesh.EncodingFormat.VERTEX_Z;
 
-import net.vulkanmod.compat.frapi.api.renderer.v1.mesh.ShadeMode;
-import net.vulkanmod.compat.frapi.api.util.TriState;
-import net.vulkanmod.compat.minecraft.client.renderer.chunk.ChunkSectionLayer;
-import net.vulkanmod.compat.minecraft.client.renderer.item.ItemStackRenderState;
+import net.vulkanmod.integration.frapi.api.renderer.v1.mesh.ShadeMode;
+import net.vulkanmod.integration.frapi.api.util.TriState;
+import net.vulkanmod.integration.minecraft.client.renderer.chunk.ChunkSectionLayer;
+import net.vulkanmod.integration.minecraft.client.renderer.item.ItemStackRenderState;
 import net.vulkanmod.render.chunk.cull.QuadFacing;
 import net.vulkanmod.render.model.quad.ModelQuadFlags;
 import net.vulkanmod.render.model.quad.ModelQuadView;
@@ -43,7 +43,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Vector2f;
 import org.joml.Vector3f;
-import net.vulkanmod.compat.frapi.api.renderer.v1.mesh.QuadView;
+import net.vulkanmod.integration.frapi.api.renderer.v1.mesh.QuadView;
 import net.vulkanmod.render.chunk.build.frapi.helper.ColorHelper;
 import net.vulkanmod.render.chunk.build.frapi.helper.GeometryHelper;
 import net.vulkanmod.render.chunk.build.frapi.helper.NormalHelper;

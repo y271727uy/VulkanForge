@@ -2,8 +2,8 @@ package net.vulkanmod.mixin.render;
 
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
-import net.vulkanmod.compat.render.GuiEntityRenderState;
-import net.vulkanmod.compat.render.GuiItemRenderState;
+import net.vulkanmod.integration.render.GuiEntityRenderState;
+import net.vulkanmod.integration.render.GuiItemRenderState;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;

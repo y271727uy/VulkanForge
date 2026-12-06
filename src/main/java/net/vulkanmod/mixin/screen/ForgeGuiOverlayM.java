@@ -2,7 +2,7 @@ package net.vulkanmod.mixin.screen;
 
 import net.minecraftforge.client.gui.overlay.ForgeGui;
 import net.minecraft.client.gui.GuiGraphics;
-import net.vulkanmod.compat.render.RenderStateSnapshot;
+import net.vulkanmod.integration.render.RenderStateSnapshot;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.VRenderSystem;
 import org.spongepowered.asm.mixin.Mixin;

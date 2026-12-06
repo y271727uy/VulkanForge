@@ -1,19 +1,19 @@
 package net.vulkanmod.render.chunk.build.frapi;
 
 import com.mojang.blaze3d.vertex.PoseStack;
-import net.vulkanmod.compat.frapi.api.renderer.v1.mesh.MutableMesh;
-import net.vulkanmod.compat.frapi.api.renderer.v1.render.BlockVertexConsumerProvider;
-import net.vulkanmod.compat.frapi.api.renderer.v1.render.FabricBlockModelRenderer;
-import net.vulkanmod.compat.frapi.api.renderer.v1.render.RenderLayerHelper;
+import net.vulkanmod.integration.frapi.api.renderer.v1.mesh.MutableMesh;
+import net.vulkanmod.integration.frapi.api.renderer.v1.render.BlockVertexConsumerProvider;
+import net.vulkanmod.integration.frapi.api.renderer.v1.render.FabricBlockModelRenderer;
+import net.vulkanmod.integration.frapi.api.renderer.v1.render.RenderLayerHelper;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.block.BlockRenderDispatcher;
 import net.minecraft.client.renderer.block.ModelBlockRenderer;
-import net.vulkanmod.compat.minecraft.client.renderer.block.model.BlockStateModel;
+import net.vulkanmod.integration.minecraft.client.renderer.block.model.BlockStateModel;
 import net.minecraft.client.resources.model.BakedModel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.ItemStack;
 
-import net.vulkanmod.compat.frapi.api.renderer.v1.Renderer;
+import net.vulkanmod.integration.frapi.api.renderer.v1.Renderer;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.level.BlockAndTintGetter;
 import net.minecraft.world.level.block.RenderShape;

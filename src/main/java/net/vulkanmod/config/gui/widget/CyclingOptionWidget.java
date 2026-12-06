@@ -2,7 +2,7 @@ package net.vulkanmod.config.gui.widget;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
-import net.vulkanmod.compat.minecraft.client.gui.render.TextureSetup;
+import net.vulkanmod.integration.minecraft.client.gui.render.TextureSetup;
 import net.minecraft.network.chat.Component;
 import net.vulkanmod.config.gui.render.GuiRenderer;
 import net.vulkanmod.config.option.CyclingOption;

@@ -1,9 +1,9 @@
 package net.vulkanmod.render.chunk.build.renderer;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import net.vulkanmod.compat.frapi.api.client.render.fluid.v1.FluidRenderHandler;
-import net.vulkanmod.compat.frapi.api.client.render.fluid.v1.FluidRenderHandlerRegistry;
-import net.vulkanmod.compat.frapi.api.client.render.fluid.v1.FluidRendering;
+import net.vulkanmod.integration.frapi.api.client.render.fluid.v1.FluidRenderHandler;
+import net.vulkanmod.integration.frapi.api.client.render.fluid.v1.FluidRenderHandlerRegistry;
+import net.vulkanmod.integration.frapi.api.client.render.fluid.v1.FluidRendering;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.BiomeColors;
 import net.minecraft.client.renderer.ItemBlockRenderTypes;
@@ -36,7 +36,6 @@ import net.vulkanmod.render.vertex.TerrainBufferBuilder;
 import net.vulkanmod.render.vertex.TerrainRenderType;
 import net.vulkanmod.vulkan.util.ColorUtil;
 import net.minecraftforge.client.extensions.common.IClientFluidTypeExtensions;
-import org.joml.Vector3f;
 
 @SuppressWarnings({"deprecation", "unused"})
 public class FluidRenderer implements FluidRendering.DefaultRenderer {

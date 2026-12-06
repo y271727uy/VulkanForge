@@ -1,6 +1,5 @@
 package net.vulkanmod.dev;
 
-import java.io.File;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
@@ -28,11 +27,10 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
-import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
 import net.minecraftforge.fml.loading.FMLPaths;
 import net.vulkanmod.Initializer;
-import net.vulkanmod.compat.CompatModDetection;
+import net.vulkanmod.integration.CompatModDetection;
 
 /**
  * Development-only real Create schematic driver. It is inert unless explicitly enabled.

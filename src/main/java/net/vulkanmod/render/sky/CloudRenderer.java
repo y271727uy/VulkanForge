@@ -1,7 +1,7 @@
 package net.vulkanmod.render.sky;
 
-import net.vulkanmod.compat.blaze3d.opengl.GlStateManager;
-import net.vulkanmod.compat.blaze3d.vertex.MeshData;
+import net.vulkanmod.integration.blaze3d.opengl.GlStateManager;
+import net.vulkanmod.integration.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.*;

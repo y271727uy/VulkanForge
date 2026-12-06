@@ -2,12 +2,12 @@ package net.vulkanmod.mixin;
 
 import net.vulkanmod.backend.BackendSelection;
 
-import net.vulkanmod.compat.CompatEnvironment;
-import net.vulkanmod.compat.CompatModDetection;
-import net.vulkanmod.compat.OpenGlOnlyMixinGate;
-import net.vulkanmod.compat.embeddium.EmbeddiumCompat;
-import net.vulkanmod.compat.flywheel.FlywheelCompatAdapter;
-import net.vulkanmod.compat.modernui.ModernUiCompatibility;
+import net.vulkanmod.integration.CompatEnvironment;
+import net.vulkanmod.integration.CompatModDetection;
+import net.vulkanmod.integration.OpenGlOnlyMixinGate;
+import net.vulkanmod.integration.embeddium.EmbeddiumCompat;
+import net.vulkanmod.integration.flywheel.FlywheelCompatAdapter;
+import net.vulkanmod.integration.modernui.ModernUiCompatibility;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.fml.loading.FMLLoader;
 import net.minecraftforge.fml.loading.LoadingModList;

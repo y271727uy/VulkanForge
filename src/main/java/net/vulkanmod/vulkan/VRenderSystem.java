@@ -1,11 +1,11 @@
 package net.vulkanmod.vulkan;
 
-import net.vulkanmod.compat.blaze3d.buffers.GpuBufferSlice;
+import net.vulkanmod.integration.blaze3d.buffers.GpuBufferSlice;
 import com.mojang.blaze3d.platform.Window;
 
 import net.minecraft.client.Minecraft;
-import net.vulkanmod.compat.opengl.GlCompatState;
-import net.vulkanmod.compat.minecraft.client.renderer.fog.FogData;
+import net.vulkanmod.integration.opengl.GlCompatState;
+import net.vulkanmod.integration.minecraft.client.renderer.fog.FogData;
 import net.vulkanmod.render.engine.VkGpuBuffer;
 import net.vulkanmod.vulkan.device.DeviceManager;
 import net.vulkanmod.vulkan.shader.PipelineState;
@@ -235,7 +235,7 @@ public abstract class VRenderSystem {
     public static void clear(int mask) {
         int supportedMask = GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT | GL11.GL_STENCIL_BUFFER_BIT;
         if ((mask & ~supportedMask) != 0 || mask == 0) {
-            COMPAT_STATE.errors().record(net.vulkanmod.compat.opengl.GlCompatErrors.GL_INVALID_VALUE);
+            COMPAT_STATE.errors().record(net.vulkanmod.integration.opengl.GlCompatErrors.GL_INVALID_VALUE);
             return;
         }
         Renderer renderer = Renderer.getInstance();

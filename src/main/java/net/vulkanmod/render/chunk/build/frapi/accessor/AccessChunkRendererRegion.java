@@ -16,7 +16,7 @@
 
 package net.vulkanmod.render.chunk.build.frapi.accessor;
 
-import net.vulkanmod.compat.frapi.impl.client.indigo.renderer.render.TerrainRenderContext;
+import net.vulkanmod.integration.frapi.impl.client.indigo.renderer.render.TerrainRenderContext;
 
 /**
  * Used to stash block renderer reference in local scope during

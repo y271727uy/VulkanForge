@@ -1,8 +1,8 @@
 package net.vulkanmod.dev;
 
 import net.vulkanmod.Initializer;
-import net.vulkanmod.compat.opengl.GlCompatErrors;
-import net.vulkanmod.compat.opengl.GlCompatRuntime;
+import net.vulkanmod.integration.opengl.GlCompatErrors;
+import net.vulkanmod.integration.opengl.GlCompatRuntime;
 import net.vulkanmod.gl.VkGlBuffer;
 import net.vulkanmod.gl.VkGlFramebuffer;
 import net.vulkanmod.gl.VkGlTexture;

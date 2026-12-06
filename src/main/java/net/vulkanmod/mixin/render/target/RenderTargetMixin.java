@@ -1,6 +1,6 @@
 package net.vulkanmod.mixin.render.target;
 
-import net.vulkanmod.compat.blaze3d.opengl.GlStateManager;
+import net.vulkanmod.integration.blaze3d.opengl.GlStateManager;
 import com.mojang.blaze3d.pipeline.MainTarget;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;

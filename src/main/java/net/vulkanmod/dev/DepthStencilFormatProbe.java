@@ -1,7 +1,7 @@
 package net.vulkanmod.dev;
 
-import net.vulkanmod.compat.opengl.FormatCapabilitySelector;
-import net.vulkanmod.compat.opengl.GlFormatTranslator;
+import net.vulkanmod.integration.opengl.FormatCapabilitySelector;
+import net.vulkanmod.integration.opengl.GlFormatTranslator;
 import net.vulkanmod.vulkan.device.DeviceManager;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.vulkan.VkFormatProperties;

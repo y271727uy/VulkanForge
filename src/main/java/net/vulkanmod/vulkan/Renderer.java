@@ -1,8 +1,8 @@
 package net.vulkanmod.vulkan;
 
-import net.vulkanmod.compat.blaze3d.opengl.GlStateManager;
-import net.vulkanmod.compat.opengl.GlClearMask;
-import net.vulkanmod.compat.opengl.GlStencilClear;
+import net.vulkanmod.integration.blaze3d.opengl.GlStateManager;
+import net.vulkanmod.integration.opengl.GlClearMask;
+import net.vulkanmod.integration.opengl.GlStencilClear;
 import com.mojang.blaze3d.systems.RenderSystem;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
@@ -54,7 +54,6 @@ import java.util.List;
 import java.util.Set;
 
 import static net.vulkanmod.vulkan.Vulkan.*;
-import static org.lwjgl.opengl.GL11.GL_COLOR_BUFFER_BIT;
 import static org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT;
 import static org.lwjgl.opengl.GL11.GL_STENCIL_BUFFER_BIT;
 import static org.lwjgl.system.MemoryStack.stackPush;
@@ -968,7 +967,7 @@ public class Renderer {
                 net.vulkanmod.internal.gpu.WorldCompositorManager.INSTANCE.invalidateForMemoryManagerReset();
                 ManagedGpuResourceManager.invalidateRuntimeForMemoryManagerReset();
                 net.vulkanmod.internal.overlay.OverlayRenderer.INSTANCE.invalidateForDeviceReset();
-                net.vulkanmod.compat.create.CreateDynamicObjectContract.onDeviceResourcesRecreated();
+                net.vulkanmod.integration.create.CreateDynamicObjectContract.onDeviceResourcesRecreated();
 
                 framesNum = newFramesNum;
                 MemoryManager.getInstance().freeAllBuffers();
@@ -976,7 +975,7 @@ public class Renderer {
                 createStagingBuffers();
                 allocateCommandBuffers();
 
-                net.vulkanmod.compat.create.CreateKineticBatchRenderer.recreateAfterDeviceResources();
+                net.vulkanmod.integration.create.CreateKineticBatchRenderer.recreateAfterDeviceResources();
                 net.vulkanmod.internal.overlay.OverlayRenderer.INSTANCE.recreateAfterDeviceResources();
 
                 Pipeline.recreateDescriptorSets(framesNum);
@@ -1016,7 +1015,7 @@ public class Renderer {
         mainPass.cleanUp();
         swapChain.cleanUp();
 
-        net.vulkanmod.compat.create.CreateDynamicObjectContract.shutdownPersistentResources();
+        net.vulkanmod.integration.create.CreateDynamicObjectContract.shutdownPersistentResources();
         net.vulkanmod.internal.overlay.OverlayRenderer.INSTANCE.shutdown();
         PipelineManager.destroyPipelines();
         VTextureSelector.getWhiteTexture().free();
@@ -1281,7 +1280,7 @@ public class Renderer {
                             VRenderSystem.getCompatState().frontStencil().writeMask(),
                             VRenderSystem.getCompatState().clearStencil());
                     VRenderSystem.getCompatState().errors().record(
-                            net.vulkanmod.compat.opengl.GlCompatErrors.GL_INVALID_OPERATION);
+                            net.vulkanmod.integration.opengl.GlCompatErrors.GL_INVALID_OPERATION);
                     attachments &= ~GL_STENCIL_BUFFER_BIT;
                     clearStencil = false;
                 }
@@ -1296,7 +1295,7 @@ public class Renderer {
             if ((clearDepth && (framebuffer == null || framebuffer.getDepthAttachment() == null))
                     || (clearStencil && (framebuffer == null || framebuffer.getStencilAttachment() == null))) {
                 VRenderSystem.getCompatState().errors().record(
-                        net.vulkanmod.compat.opengl.GlCompatErrors.GL_INVALID_OPERATION);
+                        net.vulkanmod.integration.opengl.GlCompatErrors.GL_INVALID_OPERATION);
                 return;
             }
             boolean combinedDepthStencil = clearDepth && clearStencil
@@ -1309,7 +1308,7 @@ public class Renderer {
             }
             catch (IllegalArgumentException ignored) {
                 VRenderSystem.getCompatState().errors().record(
-                        net.vulkanmod.compat.opengl.GlCompatErrors.GL_INVALID_VALUE);
+                        net.vulkanmod.integration.opengl.GlCompatErrors.GL_INVALID_VALUE);
                 return;
             }
             int attachmentsCount = aspectMasks.length;

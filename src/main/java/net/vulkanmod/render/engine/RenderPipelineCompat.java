@@ -1,10 +1,10 @@
 package net.vulkanmod.render.engine;
 
-import net.vulkanmod.compat.blaze3d.pipeline.BlendFunction;
+import net.vulkanmod.integration.blaze3d.pipeline.BlendFunction;
 import com.mojang.blaze3d.pipeline.RenderPipeline;
-import net.vulkanmod.compat.blaze3d.platform.DepthTestFunction;
+import net.vulkanmod.integration.blaze3d.platform.DepthTestFunction;
 import com.mojang.blaze3d.vertex.VertexFormat;
-import net.vulkanmod.compat.minecraft.client.renderer.ShaderDefines;
+import net.vulkanmod.integration.minecraft.client.renderer.ShaderDefines;
 import net.minecraft.resources.ResourceLocation;
 
 import java.lang.reflect.Field;

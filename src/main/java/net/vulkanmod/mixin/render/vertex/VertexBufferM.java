@@ -3,7 +3,7 @@ package net.vulkanmod.mixin.render.vertex;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.VertexBuffer;
 import net.minecraft.client.renderer.ShaderInstance;
-import net.vulkanmod.compat.blaze3d.vertex.MeshData;
+import net.vulkanmod.integration.blaze3d.vertex.MeshData;
 import net.vulkanmod.render.VBO;
 import org.joml.Matrix4f;
 import org.spongepowered.asm.mixin.Mixin;

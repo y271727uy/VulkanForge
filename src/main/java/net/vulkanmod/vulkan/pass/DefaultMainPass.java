@@ -1,7 +1,7 @@
 package net.vulkanmod.vulkan.pass;
 
-import net.vulkanmod.compat.blaze3d.textures.GpuTexture;
-import net.vulkanmod.compat.blaze3d.textures.GpuTextureView;
+import net.vulkanmod.integration.blaze3d.textures.GpuTexture;
+import net.vulkanmod.integration.blaze3d.textures.GpuTextureView;
 import net.vulkanmod.render.engine.VkGpuDevice;
 import net.vulkanmod.render.engine.VkGpuTexture;
 import net.vulkanmod.vulkan.Renderer;

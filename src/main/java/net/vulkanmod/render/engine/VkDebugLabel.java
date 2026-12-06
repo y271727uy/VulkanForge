@@ -1,6 +1,6 @@
 package net.vulkanmod.render.engine;
 
-import net.vulkanmod.compat.blaze3d.opengl.*;
+import net.vulkanmod.integration.blaze3d.opengl.*;
 import com.mojang.logging.LogUtils;
 import java.util.Set;
 

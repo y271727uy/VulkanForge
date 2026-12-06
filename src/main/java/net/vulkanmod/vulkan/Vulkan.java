@@ -1,7 +1,7 @@
 package net.vulkanmod.vulkan;
 
 import net.vulkanmod.Initializer;
-import net.vulkanmod.compat.opengl.GlCompatRuntime;
+import net.vulkanmod.integration.opengl.GlCompatRuntime;
 import net.vulkanmod.api.device.DeviceCapabilitySnapshot;
 import net.vulkanmod.internal.device.DeviceRequirementRegistry;
 import net.vulkanmod.internal.device.DeviceRequirementMetadataDiscovery;

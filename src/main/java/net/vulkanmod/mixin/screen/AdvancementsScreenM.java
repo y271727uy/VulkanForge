@@ -8,7 +8,7 @@ import net.minecraft.client.multiplayer.ClientAdvancements;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.advancements.Advancement;
 import net.minecraft.network.chat.Component;
-import net.vulkanmod.compat.render.RenderStateSnapshot;
+import net.vulkanmod.integration.render.RenderStateSnapshot;
 import net.vulkanmod.vulkan.VRenderSystem;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;

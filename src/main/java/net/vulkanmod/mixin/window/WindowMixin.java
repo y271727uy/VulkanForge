@@ -17,7 +17,7 @@ import net.vulkanmod.vulkan.VRenderSystem;
 import net.vulkanmod.vulkan.Vulkan;
 import net.vulkanmod.backend.BackendSelection;
 import net.vulkanmod.backend.VulkanStartFailure;
-import net.vulkanmod.compat.forge.EarlyDisplayBridge;
+import net.vulkanmod.integration.forge.EarlyDisplayBridge;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GLCapabilities;
 import org.slf4j.Logger;

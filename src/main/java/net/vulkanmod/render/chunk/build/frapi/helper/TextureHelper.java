@@ -16,7 +16,7 @@
 
 package net.vulkanmod.render.chunk.build.frapi.helper;
 
-import net.vulkanmod.compat.frapi.api.renderer.v1.mesh.MutableQuadView;
+import net.vulkanmod.integration.frapi.api.renderer.v1.mesh.MutableQuadView;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.core.Direction;
 

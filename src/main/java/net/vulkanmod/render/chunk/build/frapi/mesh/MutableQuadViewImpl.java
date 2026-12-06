@@ -17,16 +17,16 @@
 package net.vulkanmod.render.chunk.build.frapi.mesh;
 
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import net.vulkanmod.compat.frapi.api.renderer.v1.mesh.ShadeMode;
-import net.vulkanmod.compat.frapi.api.util.TriState;
+import net.vulkanmod.integration.frapi.api.renderer.v1.mesh.ShadeMode;
+import net.vulkanmod.integration.frapi.api.util.TriState;
 import net.minecraft.client.renderer.LightTexture;
-import net.vulkanmod.compat.minecraft.client.renderer.chunk.ChunkSectionLayer;
-import net.vulkanmod.compat.minecraft.client.renderer.item.ItemStackRenderState;
+import net.vulkanmod.integration.minecraft.client.renderer.chunk.ChunkSectionLayer;
+import net.vulkanmod.integration.minecraft.client.renderer.item.ItemStackRenderState;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import org.jetbrains.annotations.Nullable;
-import net.vulkanmod.compat.frapi.api.renderer.v1.mesh.QuadEmitter;
-import net.vulkanmod.compat.frapi.api.renderer.v1.mesh.QuadTransform;
-import net.vulkanmod.compat.frapi.api.renderer.v1.mesh.QuadView;
+import net.vulkanmod.integration.frapi.api.renderer.v1.mesh.QuadEmitter;
+import net.vulkanmod.integration.frapi.api.renderer.v1.mesh.QuadTransform;
+import net.vulkanmod.integration.frapi.api.renderer.v1.mesh.QuadView;
 import net.vulkanmod.render.chunk.build.frapi.helper.ColorHelper;
 import net.vulkanmod.render.chunk.build.frapi.helper.NormalHelper;
 import net.vulkanmod.render.chunk.build.frapi.helper.TextureHelper;

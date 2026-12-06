@@ -13,7 +13,7 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Mth;
 import net.vulkanmod.vulkan.Renderer;
-import net.vulkanmod.compat.render.RenderStateSnapshot;
+import net.vulkanmod.integration.render.RenderStateSnapshot;
 import net.vulkanmod.vulkan.VRenderSystem;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;

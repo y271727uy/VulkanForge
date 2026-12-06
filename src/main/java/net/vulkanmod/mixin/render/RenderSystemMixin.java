@@ -2,8 +2,8 @@ package net.vulkanmod.mixin.render;
 
 import net.vulkanmod.backend.BackendSelection;
 import net.vulkanmod.backend.VulkanStartFailure;
-import net.vulkanmod.compat.blaze3d.systems.GpuDevice;
-import net.vulkanmod.compat.opengl.GlCompatRuntime;
+import net.vulkanmod.integration.blaze3d.systems.GpuDevice;
+import net.vulkanmod.integration.opengl.GlCompatRuntime;
 import com.mojang.blaze3d.pipeline.RenderCall;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;

@@ -1,6 +1,6 @@
 package net.vulkanmod.render.engine;
 
-import net.vulkanmod.compat.blaze3d.textures.GpuTextureView;
+import net.vulkanmod.integration.blaze3d.textures.GpuTextureView;
 
 public class VkTextureView extends GpuTextureView {
     private boolean closed;

@@ -1,11 +1,11 @@
 package net.vulkanmod.render.engine;
 
-import net.vulkanmod.compat.blaze3d.buffers.GpuBuffer;
-import net.vulkanmod.compat.blaze3d.buffers.GpuBufferSlice;
+import net.vulkanmod.integration.blaze3d.buffers.GpuBuffer;
+import net.vulkanmod.integration.blaze3d.buffers.GpuBufferSlice;
 import com.mojang.blaze3d.pipeline.RenderPipeline;
-import net.vulkanmod.compat.blaze3d.systems.RenderPass;
-import net.vulkanmod.compat.blaze3d.systems.ScissorState;
-import net.vulkanmod.compat.blaze3d.textures.GpuTextureView;
+import net.vulkanmod.integration.blaze3d.systems.RenderPass;
+import net.vulkanmod.integration.blaze3d.systems.ScissorState;
+import net.vulkanmod.integration.blaze3d.textures.GpuTextureView;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import java.util.Collection;
 import java.util.HashMap;

@@ -8,7 +8,7 @@ import icyllis.arc3d.engine.ImmediateContext;
 import icyllis.arc3d.granite.Recording;
 import icyllis.modernui.mc.text.GlyphManager;
 import net.minecraft.client.gui.GuiGraphics;
-import net.vulkanmod.compat.modernui.ModernUiBridge;
+import net.vulkanmod.integration.modernui.ModernUiBridge;
 import org.apache.commons.lang3.tuple.Pair;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;

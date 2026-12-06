@@ -1,8 +1,8 @@
 package net.vulkanmod.vulkan.shader;
 
-import net.vulkanmod.compat.opengl.DepthStencilAttachmentState;
-import net.vulkanmod.compat.opengl.RasterStateTranslations;
-import net.vulkanmod.compat.opengl.StencilTranslations;
+import net.vulkanmod.integration.opengl.DepthStencilAttachmentState;
+import net.vulkanmod.integration.opengl.RasterStateTranslations;
+import net.vulkanmod.integration.opengl.StencilTranslations;
 import net.vulkanmod.vulkan.VRenderSystem;
 import net.vulkanmod.vulkan.framebuffer.RenderPass;
 
@@ -275,7 +275,7 @@ public class PipelineState {
             return s;
         }
 
-        public static int getState(net.vulkanmod.compat.opengl.GlCompatState state) {
+        public static int getState(net.vulkanmod.integration.opengl.GlCompatState state) {
             int s = 0;
             s |= state.blendEnabled() ? ENABLE_BIT : 0;
             s |= encode(BlendInfo.glToVulkanBlendFactor(state.blendSrcRgb()), SRC_RGB_OFFSET, FACTOR_MASK);

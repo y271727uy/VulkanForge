@@ -1,12 +1,12 @@
 package net.vulkanmod.vulkan.util;
 
-import net.vulkanmod.compat.blaze3d.buffers.GpuBuffer;
+import net.vulkanmod.integration.blaze3d.buffers.GpuBuffer;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.platform.NativeImage;
-import net.vulkanmod.compat.blaze3d.systems.CommandEncoder;
-import net.vulkanmod.compat.blaze3d.textures.GpuTexture;
-import net.vulkanmod.compat.blaze3d.textures.TextureFormat;
-import net.vulkanmod.compat.minecraft.util.ARGB;
+import net.vulkanmod.integration.blaze3d.systems.CommandEncoder;
+import net.vulkanmod.integration.blaze3d.textures.GpuTexture;
+import net.vulkanmod.integration.blaze3d.textures.TextureFormat;
+import net.vulkanmod.integration.minecraft.util.ARGB;
 import net.vulkanmod.gl.VkGlTexture;
 import net.vulkanmod.render.engine.VkGpuDevice;
 import net.vulkanmod.vulkan.Renderer;

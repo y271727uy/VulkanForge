@@ -1,9 +1,9 @@
 package net.vulkanmod.render.engine;
 
 import com.google.common.collect.Sets;
-import net.vulkanmod.compat.blaze3d.opengl.*;
+import net.vulkanmod.integration.blaze3d.opengl.*;
 import com.mojang.blaze3d.systems.RenderSystem;
-import net.vulkanmod.compat.blaze3d.textures.TextureFormat;
+import net.vulkanmod.integration.blaze3d.textures.TextureFormat;
 import net.vulkanmod.vulkan.shader.Pipeline;
 import net.vulkanmod.vulkan.shader.descriptor.UBO;
 import org.jetbrains.annotations.Nullable;

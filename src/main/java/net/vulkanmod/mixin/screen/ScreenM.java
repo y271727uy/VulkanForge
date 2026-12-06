@@ -3,7 +3,7 @@ package net.vulkanmod.mixin.screen;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
-import net.vulkanmod.compat.render.RenderStateSnapshot;
+import net.vulkanmod.integration.render.RenderStateSnapshot;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.VRenderSystem;
 import org.spongepowered.asm.mixin.Mixin;

@@ -2,7 +2,7 @@ package net.vulkanmod.mixin.compatibility;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import net.vulkanmod.compat.create.CreateDynamicObjectContract;
+import net.vulkanmod.integration.create.CreateDynamicObjectContract;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.Coerce;

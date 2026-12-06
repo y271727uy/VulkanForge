@@ -1,11 +1,11 @@
 package net.vulkanmod.render.engine;
 
-import net.vulkanmod.compat.blaze3d.opengl.GlStateManager;
-import net.vulkanmod.compat.blaze3d.opengl.GlTexture;
-import net.vulkanmod.compat.blaze3d.textures.AddressMode;
-import net.vulkanmod.compat.blaze3d.textures.FilterMode;
-import net.vulkanmod.compat.blaze3d.textures.GpuTexture;
-import net.vulkanmod.compat.blaze3d.textures.TextureFormat;
+import net.vulkanmod.integration.blaze3d.opengl.GlStateManager;
+import net.vulkanmod.integration.blaze3d.opengl.GlTexture;
+import net.vulkanmod.integration.blaze3d.textures.AddressMode;
+import net.vulkanmod.integration.blaze3d.textures.FilterMode;
+import net.vulkanmod.integration.blaze3d.textures.GpuTexture;
+import net.vulkanmod.integration.blaze3d.textures.TextureFormat;
 import it.unimi.dsi.fastutil.ints.*;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
 import net.minecraftforge.api.distmarker.Dist;

@@ -1,7 +1,7 @@
 package net.vulkanmod.render.chunk.build.renderer;
 
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
-import net.vulkanmod.compat.frapi.api.client.render.fluid.v1.FluidRenderHandler;
+import net.vulkanmod.integration.frapi.api.client.render.fluid.v1.FluidRenderHandler;
 
 public abstract class DefaultFluidRenderers {
 

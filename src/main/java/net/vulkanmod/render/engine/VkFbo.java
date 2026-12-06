@@ -1,7 +1,7 @@
 package net.vulkanmod.render.engine;
 
-import net.vulkanmod.compat.blaze3d.opengl.GlStateManager;
-import net.vulkanmod.compat.minecraft.util.ARGB;
+import net.vulkanmod.integration.blaze3d.opengl.GlStateManager;
+import net.vulkanmod.integration.minecraft.util.ARGB;
 import net.vulkanmod.gl.VkGlFramebuffer;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.VRenderSystem;

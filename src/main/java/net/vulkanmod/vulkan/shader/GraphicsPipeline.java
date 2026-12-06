@@ -290,7 +290,7 @@ public class GraphicsPipeline extends Pipeline {
     }
 
     private static void setStencilState(VkStencilOpState target,
-                                        net.vulkanmod.compat.opengl.DepthStencilAttachmentState.StencilFaceState source) {
+                                        net.vulkanmod.integration.opengl.DepthStencilAttachmentState.StencilFaceState source) {
         target.failOp(source.failOp())
                 .passOp(source.passOp())
                 .depthFailOp(source.depthFailOp())

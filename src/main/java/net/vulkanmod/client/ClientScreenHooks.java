@@ -7,7 +7,7 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.vulkanmod.VulkanModForge;
 import net.vulkanmod.backend.BackendSelection;
-import net.vulkanmod.compat.oculus.OculusDisabledScreen;
+import net.vulkanmod.integration.oculus.OculusDisabledScreen;
 
 @Mod.EventBusSubscriber(modid = VulkanModForge.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
 public final class ClientScreenHooks {

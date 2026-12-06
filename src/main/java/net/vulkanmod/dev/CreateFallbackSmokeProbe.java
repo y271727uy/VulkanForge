@@ -11,9 +11,9 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.vulkanmod.Initializer;
-import net.vulkanmod.compat.CompatEnvironment;
-import net.vulkanmod.compat.CompatModDetection;
-import net.vulkanmod.compat.flywheel.FlywheelCompatAdapter;
+import net.vulkanmod.integration.CompatEnvironment;
+import net.vulkanmod.integration.CompatModDetection;
+import net.vulkanmod.integration.flywheel.FlywheelCompatAdapter;
 
 import java.util.ArrayList;
 import java.util.List;

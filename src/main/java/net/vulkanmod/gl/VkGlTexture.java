@@ -54,7 +54,7 @@ public class VkGlTexture {
 
         if (boundTexture == null) {
             Initializer.LOGGER.error("Invalid id({}) value", id);
-            VRenderSystem.getCompatState().errors().record(net.vulkanmod.compat.opengl.GlCompatErrors.GL_INVALID_VALUE);
+            VRenderSystem.getCompatState().errors().record(net.vulkanmod.integration.opengl.GlCompatErrors.GL_INVALID_VALUE);
             VTextureSelector.bindTexture(vulkanmod$activeTextureIndex(), null);
             return;
         }

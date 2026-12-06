@@ -1,6 +1,6 @@
 package net.vulkanmod.render;
 
-import net.vulkanmod.compat.blaze3d.vertex.MeshData;
+import net.vulkanmod.integration.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.memory.*;

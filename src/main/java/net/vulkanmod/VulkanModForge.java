@@ -32,9 +32,9 @@ public class VulkanModForge {
         DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> {
             modEventBus.addListener(GpuDevice::registerShaderReloadListener);
             // Either backend: with Embeddium installed, its video settings screen carries VulkanMod's pages.
-            net.vulkanmod.compat.embeddium.EmbeddiumCompat.registerOptionPages();
+            net.vulkanmod.integration.embeddium.EmbeddiumCompat.registerOptionPages();
             modEventBus.addListener((net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent event) ->
-                    event.enqueueWork(net.vulkanmod.compat.embeddium.EmbeddiumCompat::onClientSetup));
+                    event.enqueueWork(net.vulkanmod.integration.embeddium.EmbeddiumCompat::onClientSetup));
         });
         if (BackendSelection.isOpenGl()) {
             LogManager.getLogger("VulkanMod").info("OpenGL backend selected: VulkanMod renderer is disabled for this session");

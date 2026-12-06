@@ -11,9 +11,9 @@ import net.vulkanmod.vulkan.framebuffer.Framebuffer;
 import net.vulkanmod.vulkan.framebuffer.RenderPass;
 import net.vulkanmod.vulkan.texture.ImageUtil;
 import net.vulkanmod.vulkan.texture.VulkanImage;
-import net.vulkanmod.compat.opengl.GlCompatErrors;
-import net.vulkanmod.compat.opengl.FramebufferAttachmentSemantics;
-import net.vulkanmod.compat.opengl.GlAttachmentLifetime;
+import net.vulkanmod.integration.opengl.GlCompatErrors;
+import net.vulkanmod.integration.opengl.FramebufferAttachmentSemantics;
+import net.vulkanmod.integration.opengl.GlAttachmentLifetime;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.EXTFramebufferObject;
@@ -85,7 +85,7 @@ public class VkGlFramebuffer {
 
     public static void bindFramebuffer(int target, int id) {
         if (target != GL30.GL_DRAW_FRAMEBUFFER && target != GL30.GL_READ_FRAMEBUFFER && target != GL30.GL_FRAMEBUFFER) {
-            VRenderSystem.getCompatState().errors().record(net.vulkanmod.compat.opengl.GlCompatErrors.GL_INVALID_ENUM);
+            VRenderSystem.getCompatState().errors().record(net.vulkanmod.integration.opengl.GlCompatErrors.GL_INVALID_ENUM);
             return;
         }
         if (id == 0) {

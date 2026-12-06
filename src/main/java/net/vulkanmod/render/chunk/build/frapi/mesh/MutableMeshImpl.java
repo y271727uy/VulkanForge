@@ -18,10 +18,10 @@ package net.vulkanmod.render.chunk.build.frapi.mesh;
 
 import java.util.function.Consumer;
 
-import net.vulkanmod.compat.frapi.api.renderer.v1.mesh.Mesh;
-import net.vulkanmod.compat.frapi.api.renderer.v1.mesh.MutableMesh;
-import net.vulkanmod.compat.frapi.api.renderer.v1.mesh.MutableQuadView;
-import net.vulkanmod.compat.frapi.api.renderer.v1.mesh.QuadEmitter;
+import net.vulkanmod.integration.frapi.api.renderer.v1.mesh.Mesh;
+import net.vulkanmod.integration.frapi.api.renderer.v1.mesh.MutableMesh;
+import net.vulkanmod.integration.frapi.api.renderer.v1.mesh.MutableQuadView;
+import net.vulkanmod.integration.frapi.api.renderer.v1.mesh.QuadEmitter;
 
 /**
  * Our implementation of {@link MutableMesh}, mainly used for optimized mesh creation.

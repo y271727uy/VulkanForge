@@ -1,7 +1,7 @@
 package net.vulkanmod.mixin.compatibility.gl;
 
 import net.vulkanmod.gl.VkGlTexture;
-import net.vulkanmod.compat.opengl.GlCompatErrors;
+import net.vulkanmod.integration.opengl.GlCompatErrors;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.VRenderSystem;
 import org.lwjgl.opengl.GL11;
