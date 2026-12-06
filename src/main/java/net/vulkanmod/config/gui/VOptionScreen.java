@@ -18,7 +18,6 @@ import net.vulkanmod.config.gui.widget.VButtonWidget;
 import net.vulkanmod.config.option.OptionPage;
 import net.vulkanmod.config.option.Options;
 import com.mojang.blaze3d.systems.RenderSystem;
-import net.vulkanmod.backend.BackendSelection;
 import net.vulkanmod.vulkan.util.ColorUtil;
 
 import java.util.ArrayList;
@@ -69,11 +68,7 @@ public class VOptionScreen extends Screen {
         );
         this.optionPages.add(page);
 
-        // Optimization and other pages configure the Vulkan renderer only.
-        if (BackendSelection.isOpenGl()) {
-            return;
-        }
-
+        // Vulkan-only options on these pages are shown disabled under OpenGL.
         page = new OptionPage(
                 Component.translatable("vulkanmod.options.pages.optimizations").getString(),
                 Options.getOptimizationOpts()

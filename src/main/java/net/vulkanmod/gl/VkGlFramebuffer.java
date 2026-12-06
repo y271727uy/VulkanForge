@@ -1,6 +1,9 @@
 package net.vulkanmod.gl;
 
 import it.unimi.dsi.fastutil.ints.Int2ReferenceOpenHashMap;
+import net.vulkanmod.gpu.vulkan.VkTarget;
+import net.vulkanmod.gpu.vulkan.VulkanTextures;
+import net.vulkanmod.render.TargetGpuRouting;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.VRenderSystem;
 import net.vulkanmod.vulkan.Vulkan;
@@ -15,6 +18,9 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.EXTFramebufferObject;
 
+import java.util.IdentityHashMap;
+import java.util.Map;
+
 import static org.lwjgl.vulkan.VK11.VK_ATTACHMENT_LOAD_OP_CLEAR;
 import static org.lwjgl.vulkan.VK11.VK_ATTACHMENT_LOAD_OP_LOAD;
 import static org.lwjgl.vulkan.VK11.VK_ATTACHMENT_STORE_OP_STORE;
@@ -27,7 +33,11 @@ public class VkGlFramebuffer {
     private static VkGlFramebuffer boundFramebuffer;
     private static VkGlFramebuffer readFramebuffer;
     private static final GlAttachmentLifetime<VulkanImage> ATTACHMENT_LIFETIME =
-            new GlAttachmentLifetime<>(image -> net.vulkanmod.vulkan.memory.MemoryManager.getInstance().addToFreeable(image));
+            new GlAttachmentLifetime<>(image -> {
+                if (TargetGpuRouting.ENABLED) VulkanTextures.closeWrapper(image);
+                image.free();
+            });
+    private static final Map<VulkanImage, Runnable> BORROWED_RETIREMENTS = new IdentityHashMap<>();
 
     public static void resetBoundFramebuffer() {
         boundFramebuffer = null;
@@ -142,11 +152,15 @@ public class VkGlFramebuffer {
         if (framebuffer == null)
             throw new NullPointerException("bound framebuffer is null");
 
-        framebuffer.detachAllAttachments();
-        // GL textures/renderbuffers own their Vulkan images; deleting the FBO only
-        // releases Vulkan framebuffer/render-pass objects. A deleted GL name is
-        // retired separately and remains alive while this FBO held a reference.
+        // Framebuffer objects don't own their images. The owners retire images when the last FBO detaches.
+        if (!TargetGpuRouting.ENABLED) framebuffer.detachAllAttachments();
+        if (TargetGpuRouting.ENABLED && framebuffer.framebuffer != null
+                && Renderer.getInstance().getBoundFramebuffer() == framebuffer.framebuffer
+                && boundFramebuffer == framebuffer) {
+            Renderer.getInstance().endRenderPass();
+        }
         framebuffer.cleanUp(false);
+        if (TargetGpuRouting.ENABLED) framebuffer.detachAllAttachments();
 
         if (boundFramebuffer == framebuffer) {
             boundFramebuffer = null;
@@ -245,11 +259,8 @@ public class VkGlFramebuffer {
                 throw new IllegalStateException("Framebuffer color blit requested without color attachments");
             }
 
-            ImageUtil.copyImage(srcFramebuffer.colorAttachment, dstFramebuffer.colorAttachment,
-                                0,
-                                dstX0, dstY0,
-                                srcX0, srcY0,
-                                width, height);
+            copyAttachment(srcFramebuffer.colorAttachment, dstFramebuffer.colorAttachment,
+                    srcX0, srcY0, dstX0, dstY0, width, height);
         }
 
         if ((mask & GL11.GL_DEPTH_BUFFER_BIT) != 0) {
@@ -257,11 +268,21 @@ public class VkGlFramebuffer {
                 throw new IllegalStateException("Framebuffer depth blit requested without depth attachments");
             }
 
-            ImageUtil.copyImage(srcFramebuffer.depthAttachment, dstFramebuffer.depthAttachment,
-                                0,
-                                dstX0, dstY0,
-                                srcX0, srcY0,
-                                width, height);
+            copyAttachment(srcFramebuffer.depthAttachment, dstFramebuffer.depthAttachment,
+                    srcX0, srcY0, dstX0, dstY0, width, height);
+        }
+    }
+
+    private static void copyAttachment(VulkanImage source, VulkanImage destination, int srcX, int srcY,
+                                       int dstX, int dstY, int width, int height) {
+        var state = VRenderSystem.getCompatState();
+        int drawName = state.drawFramebuffer();
+        int readName = state.readFramebuffer();
+        if (TargetGpuRouting.copyFramebufferRegion(source, destination, srcX, srcY, dstX, dstY, width, height)) {
+            state.bindDrawFramebuffer(drawName);
+            state.bindReadFramebuffer(readName);
+        } else {
+            ImageUtil.copyImage(source, destination, 0, dstX, dstY, srcX, srcY, width, height);
         }
     }
 
@@ -329,13 +350,35 @@ public class VkGlFramebuffer {
         ATTACHMENT_LIFETIME.retire(image);
     }
 
+    /** The API owner retires its image after all GL framebuffer attachments have let go. */
+    public static void releaseWhenDetached(VulkanImage image, Runnable release) {
+        if (ATTACHMENT_LIFETIME.referenceCount(image) == 0) {
+            release.run();
+        } else {
+            BORROWED_RETIREMENTS.put(image, release);
+        }
+    }
+
     /** Replace storage in every FBO that still references the old GL object. */
     public static void onImageReplaced(VulkanImage oldImage, VulkanImage newImage) {
+        onImageReplaced(oldImage, newImage, true);
+    }
+
+    static void onImageReplaced(VulkanImage oldImage, VulkanImage newImage, boolean retireOldImage) {
         if (oldImage == null || oldImage == newImage) {
             return;
         }
 
+        VkGlFramebuffer resume = null;
+        int readName = VRenderSystem.getCompatState().readFramebuffer();
         for (VkGlFramebuffer glFramebuffer : map.values()) {
+            if (TargetGpuRouting.ENABLED && glFramebuffer == boundFramebuffer
+                    && glFramebuffer.framebuffer == Renderer.getInstance().getBoundFramebuffer()
+                    && (glFramebuffer.colorAttachment == oldImage || glFramebuffer.depthAttachment == oldImage
+                    || glFramebuffer.stencilAttachment == oldImage)) {
+                resume = glFramebuffer;
+                Renderer.getInstance().endRenderPass();
+            }
             if (glFramebuffer.replaceAttachmentImage(oldImage, newImage)) {
                 glFramebuffer.needsUpdate = true;
                 if (glFramebuffer.framebuffer != null) {
@@ -344,11 +387,16 @@ public class VkGlFramebuffer {
                 }
             }
         }
-        ATTACHMENT_LIFETIME.retire(oldImage);
+        if (retireOldImage) ATTACHMENT_LIFETIME.retire(oldImage);
+        if (resume != null) {
+            bindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, resume.id);
+            VRenderSystem.getCompatState().bindReadFramebuffer(readName);
+        }
     }
 
     public final int id;
     Framebuffer framebuffer;
+    private VkTarget apiTarget;
     RenderPass clearRenderPass;
     RenderPass loadRenderPass;
 
@@ -458,11 +506,31 @@ public class VkGlFramebuffer {
     }
 
     public void create() {
-        if (this.colorAttachment == null && this.depthAttachment == null && this.stencilAttachment == null)
+        if (this.colorAttachment == null && this.depthAttachment == null && this.stencilAttachment == null) {
+            if (TargetGpuRouting.ENABLED) {
+                if (this == boundFramebuffer && this.framebuffer != null
+                        && Renderer.getInstance().getBoundFramebuffer() == this.framebuffer) {
+                    Renderer.getInstance().endRenderPass();
+                    boundFramebuffer = this;
+                    VRenderSystem.getCompatState().bindDrawFramebuffer(this.id);
+                }
+                this.cleanUp(false);
+                this.needsUpdate = false;
+            }
             return;
+        }
 
         if (this.framebuffer != null) {
             this.cleanUp(false);
+        }
+
+        if (TargetGpuRouting.ENABLED && this.stencilAttachment == null) {
+            this.apiTarget = VulkanTextures.compatibilityTarget(this.colorAttachment, this.depthAttachment);
+            if (this.apiTarget != null) {
+                this.framebuffer = this.apiTarget.framebuffer();
+                this.needsUpdate = false;
+                return;
+            }
         }
 
         VulkanImage depthImage = this.depthAttachment;
@@ -481,11 +549,12 @@ public class VkGlFramebuffer {
     }
 
     public RenderPass getRenderPass() {
+        if (this.apiTarget != null) return this.apiTarget.loadPass();
         return this.clearOnFirstBind ? this.clearRenderPass : this.loadRenderPass;
     }
 
     void cleanUp(boolean freeAttachments) {
-        if (framebuffer != null) {
+        if (framebuffer != null && this.apiTarget == null) {
             this.framebuffer.cleanUp(freeAttachments);
             if (this.clearRenderPass != null) {
                 this.clearRenderPass.cleanUp();
@@ -496,6 +565,7 @@ public class VkGlFramebuffer {
         }
 
         this.framebuffer = null;
+        this.apiTarget = null;
         this.clearRenderPass = null;
         this.loadRenderPass = null;
     }
@@ -506,6 +576,10 @@ public class VkGlFramebuffer {
         }
         if (oldImage != null) {
             ATTACHMENT_LIFETIME.detach(oldImage);
+            if (TargetGpuRouting.ENABLED && ATTACHMENT_LIFETIME.referenceCount(oldImage) == 0) {
+                Runnable release = BORROWED_RETIREMENTS.remove(oldImage);
+                if (release != null) release.run();
+            }
         }
         if (newImage != null) {
             ATTACHMENT_LIFETIME.attach(newImage);

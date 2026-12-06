@@ -57,3 +57,6 @@ Desktop.ini
 *.orig
 *.rej
 *~
+
+# Local compile-only mod jars (not redistributed)
+/libs/

@@ -15,7 +15,7 @@ public final class BackendFallbackNotice {
     }
 
     public static void register() {
-        if (BackendSelection.fellBackToOpenGl()) {
+        if (BackendSelection.fellBackToOpenGl() || BackendSelection.embeddiumNeedsRestart()) {
             MinecraftForge.EVENT_BUS.addListener(BackendFallbackNotice::onScreenInit);
         }
     }
@@ -26,8 +26,9 @@ public final class BackendFallbackNotice {
         }
         shown = true;
         Minecraft minecraft = Minecraft.getInstance();
+        String key = BackendSelection.embeddiumNeedsRestart() ? "vulkanmod.backend.embeddium.toast"
+                : "vulkanmod.backend.fallback.toast";
         minecraft.getToasts().addToast(SystemToast.multiline(minecraft, SystemToast.SystemToastIds.PERIODIC_NOTIFICATION,
-                Component.translatable("vulkanmod.backend.fallback.toast.title"),
-                Component.translatable("vulkanmod.backend.fallback.toast")));
+                Component.translatable(key + ".title"), Component.translatable(key)));
     }
 }

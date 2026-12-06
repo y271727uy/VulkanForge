@@ -44,7 +44,7 @@ public class BlockRenderer extends AbstractBlockRenderContext {
     private static final boolean SKIP_REDUNDANT_BLOCK_ATTRIBUTES = Boolean.parseBoolean(
             System.getProperty("vulkanmod.performance.skipRedundantBlockAttributes", "true"));
 
-    final boolean backFaceCulling = Initializer.CONFIG.backFaceCulling;
+    final boolean backFaceCulling = net.vulkanmod.config.SharedRenderSettings.backFaceCulling();
 
     private TerrainRenderType renderType;
 

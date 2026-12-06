@@ -213,7 +213,7 @@ public class DrawBuffers {
                 || terrainRenderType == TerrainRenderType.WATER;
         // Drawing every directional bucket defeats the RenderType cull contract and lets
         // opposite faces overlap.  Keep the section visibility mask authoritative.
-        boolean backFaceCulling = Initializer.CONFIG.backFaceCulling && !isTranslucent;
+        boolean backFaceCulling = net.vulkanmod.config.SharedRenderSettings.backFaceCulling() && !isTranslucent;
 
         int drawCount = 0;
 
@@ -286,7 +286,7 @@ public class DrawBuffers {
                 || terrainRenderType == TerrainRenderType.WATER;
         // Keep the directional-bucket visibility mask authoritative; translucent
         // WATER/TRANSLUCENT retains its sorted/undefined path below.
-        boolean backFaceCulling = Initializer.CONFIG.backFaceCulling && !isTranslucent;
+        boolean backFaceCulling = net.vulkanmod.config.SharedRenderSettings.backFaceCulling() && !isTranslucent;
 
         VkCommandBuffer commandBuffer = Renderer.getCommandBuffer();
         int drawCount = 0;

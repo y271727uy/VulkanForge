@@ -48,7 +48,7 @@ public class EntityRendererM<T extends Entity> {
             return frustum.isVisible(aABB);
         }
 
-        if(Initializer.CONFIG.entityCulling) {
+        if(net.vulkanmod.config.SharedRenderSettings.entityCulling()) {
             WorldRenderer worldRenderer = WorldRenderer.getInstance();
 
             Vec3 pos = aABB.getCenter();

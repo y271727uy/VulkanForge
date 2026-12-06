@@ -6,6 +6,7 @@ import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.vulkanmod.gl.VkGlFramebuffer;
 import net.vulkanmod.gl.VkGlTexture;
+import net.vulkanmod.render.TargetGpuRouting;
 import net.vulkanmod.render.engine.VkGpuTexture;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.pass.MainPass;
@@ -15,12 +16,16 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL30;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+import static org.lwjgl.vulkan.VK10.VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+import static org.lwjgl.vulkan.VK10.VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 
 @Mixin(RenderTarget.class)
 public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.RenderTargetClearAccess {
@@ -34,6 +39,8 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
     @Shadow public int filterMode;
     @Shadow @Final public boolean useDepth;
     @Shadow @Final private float[] clearChannels;
+    @Shadow public abstract void setFilterMode(int mode);
+    @Unique private TargetGpuRouting.Storage vulkanmod$storage;
 
     @Override
     public int vulkanmod$getClearArgb() {
@@ -41,8 +48,30 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
     }
 
     @Inject(method = "createBuffers", at = @At("HEAD"), cancellable = true)
-    private void vulkanmod$skipMainTargetCreateBuffers(int width, int height, boolean onMac, CallbackInfo ci) {
+    private void vulkanmod$createBuffers(int width, int height, boolean onMac, CallbackInfo ci) {
         if (!((Object) this instanceof MainTarget)) {
+            if (this.vulkanmod$storage != null) this.vulkanmod$destroyStorage();
+            if (TargetGpuRouting.ENABLED && !((RenderTarget) (Object) this).isStencilEnabled()) {
+                TargetGpuRouting.Storage storage = TargetGpuRouting.createStorage(width, height, this.useDepth);
+                if (storage != null) {
+                    this.vulkanmod$storage = storage;
+                    this.width = this.viewWidth = width;
+                    this.height = this.viewHeight = height;
+                    this.frameBufferId = storage.framebufferId();
+                    this.colorTextureId = storage.colorId();
+                    this.depthBufferId = storage.depthId();
+                    boolean complete = false;
+                    try {
+                        this.setFilterMode(GL11.GL_NEAREST);
+                        this.clear(onMac);
+                        this.unbindRead();
+                        complete = true;
+                    } finally {
+                        if (!complete) this.vulkanmod$destroyStorage();
+                    }
+                    ci.cancel();
+                }
+            }
             return;
         }
 
@@ -59,7 +88,12 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
     }
 
     @Inject(method = "destroyBuffers", at = @At("HEAD"), cancellable = true)
-    private void vulkanmod$skipMainTargetDestroyBuffers(CallbackInfo ci) {
+    private void vulkanmod$destroyBuffers(CallbackInfo ci) {
+        if (this.vulkanmod$storage != null) {
+            this.vulkanmod$destroyStorage();
+            ci.cancel();
+            return;
+        }
         if (!((Object) this instanceof MainTarget)) {
             return;
         }
@@ -69,6 +103,14 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
         this.colorTextureId = -1;
         this.depthBufferId = -1;
         ci.cancel();
+    }
+
+    @Unique
+    private void vulkanmod$destroyStorage() {
+        TargetGpuRouting.Storage storage = this.vulkanmod$storage;
+        this.vulkanmod$storage = null;
+        this.frameBufferId = this.colorTextureId = this.depthBufferId = -1;
+        storage.close();
     }
 
     /**
@@ -122,7 +164,15 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
             return;
         }
 
-        ImageUtil.copyImage(srcTexture.getVulkanImage(), dstTexture.getVulkanImage(),
+        var source = srcTexture.getVulkanImage();
+        var destination = dstTexture.getVulkanImage();
+        if (TargetGpuRouting.ENABLED && (source == destination || source.format != destination.format
+                || (source.usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) == 0
+                || (destination.usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0)) {
+            return;
+        }
+
+        ImageUtil.copyImage(source, destination,
                             0,
                             0, 0,
                             0, 0,
@@ -233,6 +283,10 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
         RenderSystem.assertOnRenderThread();
 
         if ((Object) this instanceof MainTarget || this.colorTextureId == 0) {
+            return;
+        }
+
+        if (TargetGpuRouting.blitToScreen(this.colorTextureId, width, height, disableBlend)) {
             return;
         }
 

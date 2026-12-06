@@ -30,6 +30,11 @@ public class VkGlTexture {
         texture.setVulkanImage(vulkanImage);
     }
 
+    /** Registers an image whose lifetime belongs to the target that allocated it. */
+    public static void bindBorrowedImage(int id, VulkanImage image) {
+        map.get(id).setVulkanImage(image, true);
+    }
+
     public static int genTextureId() {
         int id = ID_COUNTER;
         map.put(id, new VkGlTexture(id));
@@ -70,8 +75,11 @@ public class VkGlTexture {
     public static void glDeleteTextures(int i) {
         VkGlTexture glTexture = map.remove(i);
         VulkanImage image = glTexture != null ? glTexture.vulkanImage : null;
-        if (image != null) {
+        if (image != null && !glTexture.borrowedImage) {
             VkGlFramebuffer.onGlObjectDeleted(image);
+        }
+        if (glTexture != null && glTexture.borrowedImage && boundTexture == glTexture) {
+            bindTexture(0);
         }
     }
 
@@ -364,6 +372,7 @@ public class VkGlTexture {
 
     public final int id;
     VulkanImage vulkanImage;
+    private boolean borrowedImage;
 
     int width, height;
     int vkFormat;
@@ -380,6 +389,8 @@ public class VkGlTexture {
     }
 
     void updateParams(int level, int width, int height, int internalFormat, int type) {
+        // A storage definition makes this name GL-owned, even when the new size and format match.
+        if (this.borrowedImage) this.needsUpdate = true;
         if (level > this.maxLevel) {
             this.maxLevel = level;
 
@@ -430,8 +441,10 @@ public class VkGlTexture {
                     .createVulkanImage();
         }
 
+        boolean retireOldImage = !this.borrowedImage;
+        this.borrowedImage = false;
         this.vulkanImage = newImage;
-        VkGlFramebuffer.onImageReplaced(oldImage, newImage);
+        VkGlFramebuffer.onImageReplaced(oldImage, newImage, retireOldImage);
     }
 
     void updateSampler() {
@@ -640,14 +653,20 @@ public class VkGlTexture {
     }
 
     public void setVulkanImage(VulkanImage vulkanImage) {
+        this.setVulkanImage(vulkanImage, false);
+    }
+
+    private void setVulkanImage(VulkanImage vulkanImage, boolean borrowed) {
         VulkanImage oldImage = this.vulkanImage;
+        boolean retireOldImage = !this.borrowedImage;
+        this.borrowedImage = borrowed || (this.borrowedImage && oldImage == vulkanImage);
         this.vulkanImage = vulkanImage;
         this.width = vulkanImage.width;
         this.height = vulkanImage.height;
         this.maxLevel = Math.max(vulkanImage.mipLevels - 1, 0);
         this.vkFormat = vulkanImage.format;
         this.updateSampler();
-        VkGlFramebuffer.onImageReplaced(oldImage, vulkanImage);
+        VkGlFramebuffer.onImageReplaced(oldImage, vulkanImage, retireOldImage);
     }
 
     private record UploadPixels(@Nullable ByteBuffer buffer, boolean freeOnClose) {

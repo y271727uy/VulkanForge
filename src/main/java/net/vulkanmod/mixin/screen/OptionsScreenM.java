@@ -25,7 +25,8 @@ public class OptionsScreenM extends Screen {
 
     @Inject(method = "openScreenButton", at = @At("HEAD"), cancellable = true)
     private void injectVideoOptionScreen(Component message, Supplier<Screen> supplier, CallbackInfoReturnable<Button> cir) {
-        if (VIDEO.equals(message)) {
+        // With Embeddium installed its own video settings screen is used; VulkanMod's settings are pages of it.
+        if (VIDEO.equals(message) && !net.vulkanmod.compat.embeddium.EmbeddiumCompat.isLoaded()) {
             cir.setReturnValue(Button.builder(message, button -> this.minecraft.setScreen(new VOptionScreen(VIDEO, this)))
                     .width(150)
                     .build());

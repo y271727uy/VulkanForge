@@ -122,4 +122,9 @@ public abstract class VAbstractWidget extends GuiElement {
     public Component getTooltip() {
         return null;
     }
+
+    /** Pointer inside the widget whether or not it is active, for tooltips of disabled options. */
+    public boolean isPointerInside(double mouseX, double mouseY) {
+        return this.visible && mouseX >= this.x && mouseY >= this.y && mouseX < this.x + this.width && mouseY < this.y + this.height;
+    }
 }

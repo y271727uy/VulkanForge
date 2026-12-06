@@ -224,7 +224,8 @@ public class SwapChain extends Framebuffer {
 
     private void createDepthResources() {
         int usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-        if (net.vulkanmod.render.PostGpuRouting.supportsTransparency()) {
+        if (net.vulkanmod.render.PostGpuRouting.supportsTransparency()
+                || (net.vulkanmod.render.TargetGpuRouting.ENABLED && depthFormat == VK_FORMAT_D32_SFLOAT)) {
             usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
         }
         this.depthAttachment = VulkanImage.createDepthImage(depthFormat, this.width, this.height, usage, false, false);

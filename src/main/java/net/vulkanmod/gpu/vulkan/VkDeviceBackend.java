@@ -285,7 +285,11 @@ public final class VkDeviceBackend implements GpuDeviceBackend {
         this.targets.clear();
     }
 
-    private VkTarget target(VkTexture color, @Nullable VkTexture depth, int level) {
+    static @Nullable VkTarget compatibilityTarget(@Nullable VkTexture color, @Nullable VkTexture depth) {
+        return current == null || current.closed ? null : current.target(color, depth, 0);
+    }
+
+    private VkTarget target(@Nullable VkTexture color, @Nullable VkTexture depth, int level) {
         for (VkTarget target : this.targets) {
             if (target.color == color && target.depth == depth && target.mipLevel == level) {
                 return target;

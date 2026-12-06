@@ -1,9 +1,11 @@
 package net.vulkanmod.gpu.vulkan;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import net.vulkanmod.gpu.GpuDevice;
 import net.vulkanmod.gpu.GpuTexture;
 import net.vulkanmod.gpu.GpuTextureView;
 import net.vulkanmod.vulkan.texture.VulkanImage;
+import org.jetbrains.annotations.Nullable;
 
 /** Vulkan-only bridge for renderer code that holds VulkanMod images and draws through the GPU API. */
 public final class VulkanTextures {
@@ -18,12 +20,6 @@ public final class VulkanTextures {
         return GpuDevice.get().createTextureView(texture(image));
     }
 
-    /**
-     * The texture wrapping {@code image}, made once and kept with the image. It can be written and read back
-     * through a {@link net.vulkanmod.gpu.CommandEncoder} as far as the image's own usage allows; sampling state and
-     * lifetime stay with the image's owner. Freeing the image closes the texture, which only drops the render
-     * targets the API built on it.
-     */
     /** Whether {@link #texture} reports {@code image}'s format faithfully (its own or a byte-compatible one). */
     public static boolean supports(VulkanImage image) {
         return switch (image.format) {
@@ -34,6 +30,43 @@ public final class VulkanTextures {
         };
     }
 
+    public static VulkanImage image(GpuTexture texture) {
+        return ((VkTexture) texture).image;
+    }
+
+    /** Removes cached framebuffers before the owner queues the image for reclamation. */
+    public static void closeWrapper(VulkanImage image) {
+        if (image.gpuTexture() instanceof VkTexture wrapper) {
+            image.setGpuTexture(null);
+            wrapper.close();
+        }
+    }
+
+    /** Reuses the API framebuffer and load pass for compatible GL attachments. */
+    public static @Nullable VkTarget compatibilityTarget(@Nullable VulkanImage color, @Nullable VulkanImage depth) {
+        if (!RenderSystem.isOnRenderThread() || (color == null && depth == null) || (color != null && depth != null
+                && (color.width != depth.width || color.height != depth.height))) {
+            return null;
+        }
+        VkTexture colorTexture = attachment(color, false);
+        VkTexture depthTexture = attachment(depth, true);
+        if ((color != null && colorTexture == null) || (depth != null && depthTexture == null)) {
+            return null;
+        }
+        GpuDevice.get();
+        return VkDeviceBackend.compatibilityTarget(colorTexture, depthTexture);
+    }
+
+    private static @Nullable VkTexture attachment(@Nullable VulkanImage image, boolean depth) {
+        if (image == null || !supports(image)) return null;
+        VkTexture texture = (VkTexture) texture(image);
+        return (texture.usage() & GpuTexture.USAGE_RENDER_ATTACHMENT) != 0 && texture.format().isDepth() == depth
+                ? texture : null;
+    }
+
+    /**
+     * The cached API wrapper borrows the image and its sampler. Closing it drops the framebuffers it references.
+     */
     public static GpuTexture texture(VulkanImage image) {
         if (image.gpuTexture() instanceof VkTexture texture && !texture.isClosed()) {
             return texture;

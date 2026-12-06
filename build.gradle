@@ -191,6 +191,10 @@ mixin {
 
 repositories {
     mavenCentral()
+    // Compile-only mod jars copied locally into libs/ (git-ignored), e.g. Embeddium for its options API.
+    flatDir {
+        dirs 'libs'
+    }
 }
 
 configurations {
@@ -202,6 +206,13 @@ dependencies {
     minecraft "net.minecraftforge:forge:${project.minecraft_version}-${project.forge_version}"
 
     annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+
+    // Optional integration: VulkanMod's settings become pages of Embeddium's video settings screen.
+    // Compiled against only; pass -PwithEmbeddium to also load Embeddium in the development client.
+    compileOnly fg.deobf("blank:embeddium:0.3.31+mc1.20.1")
+    if (project.hasProperty('withEmbeddium')) {
+        runtimeOnly fg.deobf("blank:embeddium:0.3.31+mc1.20.1")
+    }
 
     def bundleLibrary = { String fixedNotation ->
         implementation(fixedNotation) {

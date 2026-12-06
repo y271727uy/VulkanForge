@@ -21,6 +21,18 @@ public class RangeOption extends Option<Integer> {
         this.step = step;
     }
 
+    public int getMin() {
+        return this.min;
+    }
+
+    public int getMax() {
+        return this.max;
+    }
+
+    public int getStep() {
+        return this.step;
+    }
+
     public RangeOption(Component name, int min, int max, int step, Consumer<Integer> setter, Supplier<Integer> getter) {
         this(name, min, max, step, (i) -> Component.literal(String.valueOf(i)), setter, getter);
     }

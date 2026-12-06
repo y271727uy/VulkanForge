@@ -9,7 +9,6 @@ import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.minecraft.client.Minecraft;
 import com.mojang.blaze3d.platform.NativeImage;
 import net.vulkanmod.Initializer;
-import net.vulkanmod.config.Config;
 import net.vulkanmod.gl.VkGlFramebuffer;
 import net.vulkanmod.mixin.window.WindowAccessor;
 import net.vulkanmod.render.PipelineManager;
@@ -171,8 +170,7 @@ public class Renderer {
 
     public Renderer() {
         device = Vulkan.getVkDevice();
-        Config config = Initializer.CONFIG != null ? Initializer.CONFIG : new Config();
-        framesNum = config.frameQueueSize;
+        framesNum = net.vulkanmod.config.SharedRenderSettings.frameQueueSize();
     }
 
     public static void setLineWidth(float width) {
@@ -334,6 +332,11 @@ public class Renderer {
         if (Vulkan.isShuttingDown()) {
             skipRendering = true;
             return;
+        }
+
+        // The render queue size can change on Embeddium's settings screen (shared setting) without a callback here.
+        if (!swapChainUpdate && net.vulkanmod.config.SharedRenderSettings.frameQueueSize() != framesNum) {
+            swapChainUpdate = true;
         }
 
         if (swapChainUpdate) {
@@ -957,7 +960,7 @@ public class Renderer {
 
             swapChain.recreate();
 
-            int newFramesNum = Initializer.CONFIG.frameQueueSize;
+            int newFramesNum = net.vulkanmod.config.SharedRenderSettings.frameQueueSize();
 
             if (framesNum != newFramesNum) {
                 UploadManager.INSTANCE.submitUploads();

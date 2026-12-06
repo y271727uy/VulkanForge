@@ -39,6 +39,7 @@ public final class BackendSelection {
     private static RenderBackend active;
     private static RenderBackend next;
     private static boolean fellBackToOpenGl;
+    private static boolean embeddiumNeedsRestart;
 
     private BackendSelection() {
     }
@@ -77,6 +78,15 @@ public final class BackendSelection {
         return fellBackToOpenGl;
     }
 
+    /**
+     * Whether this session uses OpenGL because Vulkan was selected while Embeddium's renderer was still on: its
+     * settings file has just been adjusted, and the next launch uses Vulkan.
+     */
+    public static synchronized boolean embeddiumNeedsRestart() {
+        active();
+        return embeddiumNeedsRestart;
+    }
+
     /** Called when the Vulkan start begins; the marker stays behind if it never completes. */
     public static void markVulkanInitStarted() {
         Path marker = marker();
@@ -102,6 +112,7 @@ public final class BackendSelection {
         if (writeFile(backend)) {
             next = backend;
             LOGGER.info("Rendering backend for next launch set to {} (current session: {})", backend.id(), active.id());
+            syncEmbeddium();
         }
     }
 
@@ -130,6 +141,26 @@ public final class BackendSelection {
         } else {
             active = next;
             LOGGER.info("Rendering backend: {} (from {})", active.id(), fromFile != null ? FILE_NAME : "default");
+        }
+
+        if (net.vulkanmod.compat.embeddium.EmbeddiumCompat.isLoaded()) {
+            // Embeddium read its mixin settings at this launch's start (or is about to): if they still enable its
+            // renderer, running Vulkan alongside it would crash. Use OpenGL once; the settings are fixed below.
+            if (active == RenderBackend.VULKAN
+                    && !net.vulkanmod.compat.embeddium.EmbeddiumRendererToggle.isRendererDisabled(configDir())) {
+                LOGGER.warn("Vulkan selected but Embeddium's renderer is still enabled; using OpenGL for this launch, "
+                        + "Vulkan from the next one");
+                active = RenderBackend.OPENGL;
+                embeddiumNeedsRestart = true;
+            }
+            syncEmbeddium();
+        }
+    }
+
+    /** Embeddium's mixin settings follow the backend of the next launch. */
+    private static void syncEmbeddium() {
+        if (net.vulkanmod.compat.embeddium.EmbeddiumCompat.isLoaded()) {
+            net.vulkanmod.compat.embeddium.EmbeddiumRendererToggle.sync(configDir(), next == RenderBackend.VULKAN);
         }
     }
 

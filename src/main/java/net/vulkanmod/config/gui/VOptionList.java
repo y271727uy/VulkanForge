@@ -246,7 +246,7 @@ public class VOptionList extends GuiElement {
         for (VOptionList.Entry entry : this.children) {
             var widget = entry.widget;
 
-            if (widget == null || !widget.isMouseOver(mouseX, mouseY))
+            if (widget == null || !widget.isPointerInside(mouseX, mouseY))
                 continue;
             return widget;
         }

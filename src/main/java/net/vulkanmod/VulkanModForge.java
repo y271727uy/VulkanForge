@@ -29,8 +29,13 @@ public class VulkanModForge {
         IEventBus modEventBus = FMLJavaModLoadingContext.get().getModEventBus();
         // Registered in both backends so registry contents stay identical regardless of the selection.
         VulkanModMenus.REGISTRY.register(modEventBus);
-        DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () ->
-                modEventBus.addListener(GpuDevice::registerShaderReloadListener));
+        DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> {
+            modEventBus.addListener(GpuDevice::registerShaderReloadListener);
+            // Either backend: with Embeddium installed, its video settings screen carries VulkanMod's pages.
+            net.vulkanmod.compat.embeddium.EmbeddiumCompat.registerOptionPages();
+            modEventBus.addListener((net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent event) ->
+                    event.enqueueWork(net.vulkanmod.compat.embeddium.EmbeddiumCompat::onClientSetup));
+        });
         if (BackendSelection.isOpenGl()) {
             LogManager.getLogger("VulkanMod").info("OpenGL backend selected: VulkanMod renderer is disabled for this session");
             // The VulkanMod settings screen stays available (common mixin config) so the backend can be switched

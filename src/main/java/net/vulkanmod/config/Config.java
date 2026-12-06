@@ -31,6 +31,8 @@ public class Config {
 
     public boolean backFaceCulling = true;
     public boolean textureAnimations = true;
+    /** VulkanMod's shared settings have been copied into Embeddium's once (see SharedRenderSettings). */
+    public boolean embeddiumSettingsImported = false;
 
     public void write() {
 

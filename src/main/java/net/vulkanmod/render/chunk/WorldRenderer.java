@@ -268,7 +268,7 @@ public class WorldRenderer {
             this.level.clearTintCaches();
 
             this.renderRegionCache.clear();
-            this.taskDispatcher.createThreads(Initializer.CONFIG.builderThreads);
+            this.taskDispatcher.createThreads(net.vulkanmod.config.SharedRenderSettings.builderThreads());
 
             this.graphNeedsUpdate = true;
             this.directDrawFrames = Math.max(this.directDrawFrames, 3);

@@ -33,7 +33,7 @@ public abstract class LevelRendererM {
     )
     private void vulkanmod$renderVisibleEntity(LevelRenderer instance, Entity entity, double camX, double camY, double camZ,
                                                float partialTick, PoseStack poseStack, MultiBufferSource bufferSource) {
-        if (!Initializer.CONFIG.entityCulling || this.vulkanmod$isEntityVisible(entity)) {
+        if (!net.vulkanmod.config.SharedRenderSettings.entityCulling() || this.vulkanmod$isEntityVisible(entity)) {
             this.renderEntity(entity, camX, camY, camZ, partialTick, poseStack, bufferSource);
             return;
         }
