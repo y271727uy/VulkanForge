@@ -1,4 +1,6 @@
 {
+  "vulkanmod.oculus.title": "Oculus Shader Packs",
+  "vulkanmod.oculus.disabled": "This feature is unavailable in Vulkan mode. Switch to OpenGL and restart to load shader packs with Oculus.",
   "vulkanmod.options.unknown": "Unknown",
 
   "vulkanmod.options.pages.video": "Video",

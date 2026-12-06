@@ -11,6 +11,9 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FormattedCharSequence;
 import net.vulkanmod.Initializer;
+import net.vulkanmod.backend.BackendSelection;
+import net.vulkanmod.compat.oculus.OculusDisabledScreen;
+import net.minecraftforge.fml.ModList;
 import net.vulkanmod.config.UpdateChecker;
 import net.vulkanmod.config.gui.render.GuiRenderer;
 import net.vulkanmod.config.gui.widget.VAbstractWidget;
@@ -196,6 +199,13 @@ public class VOptionScreen extends Screen {
         this.addWidget(this.applyButton);
         this.addWidget(this.doneButton);
         this.addWidget(this.supportButton);
+
+        if (BackendSelection.isVulkan() && ModList.get().isLoaded("oculus")) {
+            var oculusButton = new VButtonWidget(MARGIN, 6, 80, buttonHeight, Component.literal("Oculus"),
+                    button -> this.minecraft.setScreen(new OculusDisabledScreen(this)));
+            this.buttons.add(oculusButton);
+            this.addWidget(oculusButton);
+        }
 
         if (UpdateChecker.isUpdateAvailable()) {
             buttonWidth = minecraft.font.width(Component.translatable("vulkanmod.options.buttons.update_available")) + 10;

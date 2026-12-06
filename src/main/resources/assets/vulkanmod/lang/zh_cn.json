@@ -1,4 +1,6 @@
 {
+  "vulkanmod.oculus.title": "Oculus 光影包",
+  "vulkanmod.oculus.disabled": "Vulkan 模式下无法使用此功能。请切换到 OpenGL 并重启游戏，再使用 Oculus 加载光影包。",
   "vulkanmod.backend.vulkan": "Vulkan",
   "vulkanmod.backend.opengl": "OpenGL",
   "vulkanmod.options.backend": "渲染后端",

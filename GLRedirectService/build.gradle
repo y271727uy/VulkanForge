@@ -1,0 +1,46 @@
+plugins {
+    id 'base'
+}
+
+def classList = providers.gradleProperty('glRedirectClasses').orElse('')
+def targetsDirectory = layout.buildDirectory.dir('generated/targets')
+def resourcesDirectory = layout.buildDirectory.dir('coremod-resources')
+
+def generateTargets = tasks.register('generateCoremodTargets') {
+    inputs.property('classes', classList)
+    outputs.dir(targetsDirectory)
+
+    doLast {
+        def excludedPrefixes = ['java.', 'javax.', 'org.lwjgl.', 'net.minecraft.', 'net.minecraftforge.', 'net.vulkanmod.']
+        def classes = classList.get().split(',').collect { it.trim() }.findAll { !it.isEmpty() }.unique()
+        classes.each { name ->
+            if (!(name ==~ /[\w$]+(?:\.[\w$]+)+/) || excludedPrefixes.any { name.startsWith(it) }) {
+                throw new GradleException("Unsupported GL redirect target class ${name}")
+            }
+        }
+        def file = targetsDirectory.get().file('coremods/vulkanmod_gl_redirect_targets.json').asFile
+        file.parentFile.mkdirs()
+        file.setText(groovy.json.JsonOutput.toJson(classes), 'UTF-8')
+    }
+}
+
+def stageResources = tasks.register('stageCoremodResources', Sync) {
+    from('src/main/resources')
+    from(generateTargets)
+    into(resourcesDirectory)
+}
+
+configurations {
+    coremodResources {
+        canBeConsumed = true
+        canBeResolved = false
+    }
+}
+
+artifacts.add('coremodResources', resourcesDirectory) {
+    builtBy(stageResources)
+}
+
+tasks.named('assemble').configure {
+    dependsOn(stageResources)
+}

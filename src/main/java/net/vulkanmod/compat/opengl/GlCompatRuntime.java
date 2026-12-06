@@ -6,6 +6,7 @@ import net.vulkanmod.compat.CompatEnvironment;
 import net.vulkanmod.compat.CompatModDetection;
 import net.vulkanmod.compat.GlProviderActivationMode;
 import net.vulkanmod.compat.flywheel.FlywheelCompatAdapter;
+import net.vulkanmod.compat.modernui.ModernUiCompatibility;
 import net.vulkanmod.vulkan.VRenderSystem;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL;
@@ -38,6 +39,12 @@ public final class GlCompatRuntime {
      * deliberately leave the provider disabled.
      */
     public static void installAccordingToPolicy() {
+        if (ModernUiCompatibility.isEnabled()) {
+            // LWJGL creates Modern UI's hardware capabilities through its native function provider.
+            activationMode = GlProviderActivationMode.OFF;
+            Initializer.LOGGER.info("Modern UI bridge selected: retaining LWJGL's native GL function provider");
+            return;
+        }
         String configured = System.getProperty(PROVIDER_PROPERTY);
         boolean developmentProbe = Boolean.getBoolean(PROBE_PROPERTY);
         try {

@@ -4,7 +4,11 @@ import net.vulkanmod.backend.BackendSelection;
 
 import net.vulkanmod.compat.CompatEnvironment;
 import net.vulkanmod.compat.CompatModDetection;
+import net.vulkanmod.compat.OpenGlOnlyMixinGate;
+import net.vulkanmod.compat.embeddium.EmbeddiumCompat;
 import net.vulkanmod.compat.flywheel.FlywheelCompatAdapter;
+import net.vulkanmod.compat.modernui.ModernUiCompatibility;
+import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.fml.loading.FMLLoader;
 import net.minecraftforge.fml.loading.LoadingModList;
 import org.objectweb.asm.ClassReader;
@@ -39,8 +43,17 @@ public class MixinPlugin implements IMixinConfigPlugin {
         // This plugin belongs to the renderer config (vulkanmod.mixins.json). With the OpenGL backend selected
         // none of its mixins are applied this session; backend-neutral mixins live in vulkanmod.common.mixins.json.
         this.openGlBackend = BackendSelection.isOpenGl();
+        // Forge's script reads the resolved result when it visits a target class.
+        System.setProperty("vulkanmod.glRedirect.vulkanBackend",
+                Boolean.toString(!this.openGlBackend && FMLLoader.getDist() == Dist.CLIENT));
         if (this.openGlBackend) {
             return;
+        }
+        if (FMLLoader.getDist() == Dist.CLIENT) {
+            OpenGlOnlyMixinGate.register();
+            if (Boolean.getBoolean(ModernUiCompatibility.ENABLE_PROPERTY) && isModLoaded("modernui")) {
+                ModernUiCompatibility.enable();
+            }
         }
         this.indigoLoaded = isModLoaded(INDIGO_MOD_ID);
         CompatEnvironment environment = CompatModDetection.snapshot();
@@ -63,6 +76,21 @@ public class MixinPlugin implements IMixinConfigPlugin {
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
         if (this.openGlBackend) {
             return false;
+        }
+        if ("net.vulkanmod.mixin.compatibility.oculus.OculusMixin".equals(mixinClassName)) {
+            return isModLoaded("oculus");
+        }
+        if ("net.vulkanmod.mixin.compatibility.oculus.OculusFlywheelMixin".equals(mixinClassName)) {
+            return isModLoaded("irisflw");
+        }
+        if ("net.vulkanmod.mixin.compatibility.ChlorideEventsMixin".equals(mixinClassName)) {
+            return isModLoaded("chloride");
+        }
+        if ("net.vulkanmod.mixin.compatibility.EmbeddiumVideoOptionsMixin".equals(mixinClassName)) {
+            return isModLoaded(EmbeddiumCompat.MOD_ID);
+        }
+        if (mixinClassName.startsWith("net.vulkanmod.mixin.compatibility.modernui.")) {
+            return ModernUiCompatibility.isEnabled();
         }
         if ("net.vulkanmod.mixin.screen.ForgeGuiAuditM".equals(mixinClassName)) {
             return Boolean.getBoolean("vulkanmod.devMode")

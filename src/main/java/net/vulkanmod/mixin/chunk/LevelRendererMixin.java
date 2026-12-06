@@ -135,10 +135,10 @@ public abstract class LevelRendererMixin {
 
     /**
      * @author
-     * @reason Route section dirtiness through VulkanMod's section grid.
+     * @reason Route section dirtiness through VulkanMod's section grid. Chloride widens the target access to public.
      */
     @Overwrite
-    private void setSectionDirty(int x, int y, int z, boolean flag) {
+    public void setSectionDirty(int x, int y, int z, boolean flag) {
         this.worldRenderer.setSectionDirty(x, y, z, flag);
     }
 

@@ -7,6 +7,12 @@
   "plugin": "net.vulkanmod.mixin.MixinPlugin",
   "mixins": [],
   "client": [
+    "compatibility.oculus.OculusMixin",
+    "compatibility.oculus.OculusFlywheelMixin",
+    "compatibility.ChlorideEventsMixin",
+    "compatibility.EmbeddiumVideoOptionsMixin",
+    "compatibility.modernui.ModernUiCoreMixin",
+    "compatibility.modernui.ModernUiManagerMixin",
     "render.entity.EntityShadowOverlayM",
     "window.WindowMixin",
     "window.WindowAccessor",
