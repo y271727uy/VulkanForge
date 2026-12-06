@@ -256,7 +256,7 @@ public abstract class MinecraftMixin {
     private void forceGraphicsMode(GameConfig gameConfig, CallbackInfo ci) {
         var graphicsModeOption = this.options.graphicsMode();
 
-        if (graphicsModeOption.get() == GraphicsStatus.FABULOUS) {
+        if (graphicsModeOption.get() == GraphicsStatus.FABULOUS && !net.vulkanmod.render.PostGpuRouting.supportsTransparency()) {
             Initializer.LOGGER.error("Fabulous graphics mode not supported, forcing Fancy");
             graphicsModeOption.set(GraphicsStatus.FANCY);
         }

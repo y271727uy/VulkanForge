@@ -37,12 +37,20 @@ public abstract class ImageUtil {
     }
 
     public static void downloadTexture(VulkanImage image, long ptr) {
-        try (MemoryStack stack = stackPush()) {
-            int prevLayout = image.getCurrentLayout(0);
-            CommandPool.CommandBuffer commandBuffer = DeviceManager.getGraphicsQueue().beginCommands();
-            image.transitionImageLayout(stack, commandBuffer.getHandle(), 0, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        downloadRegion(image, 0, 0, 0, image.width, image.height, ptr);
+    }
 
-            long imageSize = (long) image.width * image.height * image.formatSize;
+    /** Copies a region of one mip level to {@code ptr} as tightly packed rows, waiting for the copy. */
+    public static void downloadRegion(VulkanImage image, int mipLevel, int x, int y, int width, int height, long ptr) {
+        try (MemoryStack stack = stackPush()) {
+            int prevLayout = image.getCurrentLayout(mipLevel);
+            if (prevLayout == VK_IMAGE_LAYOUT_UNDEFINED) {
+                prevLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            }
+            CommandPool.CommandBuffer commandBuffer = DeviceManager.getGraphicsQueue().beginCommands();
+            image.transitionImageLayout(stack, commandBuffer.getHandle(), mipLevel, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+
+            long imageSize = (long) width * height * image.formatSize;
 
             LongBuffer pStagingBuffer = stack.mallocLong(1);
             PointerBuffer pStagingAllocation = stack.pointers(0L);
@@ -50,9 +58,9 @@ public abstract class ImageUtil {
                                                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                                                      pStagingBuffer, pStagingAllocation);
 
-            copyImageToBufferCmd(stack, commandBuffer.getHandle(), pStagingBuffer.get(0), image.getId(), 0, image.width,
-                              image.height, 0, 0, 0, 0, 0);
-            image.transitionImageLayout(stack, commandBuffer.getHandle(), 0, prevLayout);
+            copyImageToBufferCmd(stack, commandBuffer.getHandle(), pStagingBuffer.get(0), image.getId(), mipLevel, width,
+                              height, x, y, 0, 0, 0);
+            image.transitionImageLayout(stack, commandBuffer.getHandle(), mipLevel, prevLayout);
 
             long fence = DeviceManager.getGraphicsQueue().submitCommands(commandBuffer);
             vkWaitForFences(DeviceManager.vkDevice, fence, true, VUtil.UINT64_MAX);

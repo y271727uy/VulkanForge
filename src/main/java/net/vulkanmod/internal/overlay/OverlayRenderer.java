@@ -75,12 +75,23 @@ public final class OverlayRenderer {
 
     public void render(OverlayRenderContext context, List<OverlayDrawListImpl.Command> commands,
                        OverlayMetricsCollector metrics) {
-        if (commands.isEmpty() || !ensureInitialized() || !Renderer.isRecording()) {
+        if (commands.isEmpty() || !Renderer.isRecording()) {
+            return;
+        }
+        if (!OverlayApiRenderer.ENABLED && !ensureInitialized()) {
             return;
         }
 
         List<Prepared> prepared = prepare(commands);
         if (prepared.isEmpty()) {
+            return;
+        }
+        if (OverlayApiRenderer.ENABLED) {
+            try {
+                OverlayApiRenderer.INSTANCE.render(context, prepared, metrics);
+            } finally {
+                releasePayloads(prepared);
+            }
             return;
         }
         try {
@@ -157,16 +168,21 @@ public final class OverlayRenderer {
                 }
             }
         } finally {
-            Map<OverlayBatchImpl.Payload, Boolean> released = new IdentityHashMap<>();
-            for (Prepared command : prepared) {
-                if (released.put(command.payload(), Boolean.TRUE) == null) {
-                    command.batch().releasePayload(command.payload());
-                }
+            releasePayloads(prepared);
+        }
+    }
+
+    private static void releasePayloads(List<Prepared> prepared) {
+        Map<OverlayBatchImpl.Payload, Boolean> released = new IdentityHashMap<>();
+        for (Prepared command : prepared) {
+            if (released.put(command.payload(), Boolean.TRUE) == null) {
+                command.batch().releasePayload(command.payload());
             }
         }
     }
 
     public synchronized void invalidateForDeviceReset() {
+        OverlayApiRenderer.INSTANCE.invalidateForDeviceReset();
         if (instanceBuffer != null) {
             instanceBuffer.invalidateAfterDeviceReset();
         }
@@ -189,6 +205,7 @@ public final class OverlayRenderer {
     }
 
     public synchronized void shutdown() {
+        OverlayApiRenderer.INSTANCE.shutdown();
         if (quadBuffers != null) {
             for (VertexBuffer quadBuffer : quadBuffers) {
                 if (quadBuffer != null && quadBuffer.getId() != 0L) {
@@ -217,18 +234,6 @@ public final class OverlayRenderer {
         lastDrawInstances = 0;
     }
 
-    /** Internal development snapshot; never exposed through the addon API. */
-    synchronized DebugSnapshot debugSnapshot() {
-        return new DebugSnapshot(lastFrameSlot, frameCapacity, growthCount,
-                lastFirstInstance, lastUploadedInstances, lastDrawInstances,
-                Renderer.getFramesNum());
-    }
-
-    record DebugSnapshot(int frameSlot, int frameCapacity, long growthCount,
-                         int firstInstance, int uploadedInstances, int drawInstances,
-                         int framesInFlight) {
-    }
-
     private boolean ensureInitialized() {
         if (pipeline == null) {
             initialize();
@@ -236,7 +241,7 @@ public final class OverlayRenderer {
         return pipeline != null && instanceBuffer != null && quadBuffers != null;
     }
 
-    private List<Prepared> prepare(List<OverlayDrawListImpl.Command> commands) {
+    private static List<Prepared> prepare(List<OverlayDrawListImpl.Command> commands) {
         Map<OverlayBatchImpl, Integer> required = new IdentityHashMap<>();
         Map<OverlayBatchImpl, OverlayBatchImpl.Payload> payloads = new IdentityHashMap<>();
         for (OverlayDrawListImpl.Command command : commands) {
@@ -343,7 +348,7 @@ public final class OverlayRenderer {
         VRenderSystem.setScissorBox(x, y, width, height);
     }
 
-    private record Prepared(OverlayBatchImpl batch, int instanceCount, int requiredUploadCount,
+    record Prepared(OverlayBatchImpl batch, int instanceCount, int requiredUploadCount,
                             OverlayScissor scissor,
                             OverlayBatchImpl.Payload payload) {
     }

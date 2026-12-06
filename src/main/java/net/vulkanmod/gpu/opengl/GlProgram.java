@@ -1,5 +1,9 @@
 package net.vulkanmod.gpu.opengl;
 
+import net.vulkanmod.gpu.GpuBuffer;
+import net.vulkanmod.gpu.backend.StorageBlocks;
+import org.lwjgl.opengl.GL31;
+import org.lwjgl.opengl.GL43;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.vulkanmod.gpu.RenderPipeline;
@@ -20,14 +24,17 @@ final class GlProgram {
     private final int id;
     private final List<Uniform> uniforms = new ArrayList<>();
     private final List<Sampler> samplers = new ArrayList<>();
+    /** Storage binding point per declared block, or -1 if the linker dropped the block. */
+    private final int[] storageBindings;
 
     GlProgram(RenderPipeline pipeline, ShaderSources sources) {
-        int vertex = compile(pipeline, GL20.GL_VERTEX_SHADER, sources.vertex());
+        int vertex = compile(pipeline, GL20.GL_VERTEX_SHADER, withStorageVersion(pipeline, sources.vertex()));
+        this.storageBindings = new int[pipeline.storageBuffers().size()];
         int fragment = 0;
         int program = 0;
         boolean success = false;
         try {
-            fragment = compile(pipeline, GL20.GL_FRAGMENT_SHADER, sources.fragment());
+            fragment = compile(pipeline, GL20.GL_FRAGMENT_SHADER, withStorageVersion(pipeline, sources.fragment()));
             program = GL20.glCreateProgram();
             GL20.glAttachShader(program, vertex);
             GL20.glAttachShader(program, fragment);
@@ -41,6 +48,7 @@ final class GlProgram {
                 throw invalid(pipeline, GL20.glGetProgramInfoLog(program));
             }
             this.readUniforms(program, pipeline);
+            this.bindStorageBlocks(program, pipeline);
             GL20.glDetachShader(program, vertex);
             GL20.glDetachShader(program, fragment);
             success = true;
@@ -54,6 +62,47 @@ final class GlProgram {
             }
         }
         this.id = program;
+    }
+
+    /**
+     * Storage blocks (and their {@code readonly} qualifier) need GLSL 4.30: a pipeline that declares them is
+     * compiled as {@code #version 430 core}, which accepts the same core-profile sources as 150.
+     */
+    private static String withStorageVersion(RenderPipeline pipeline, String source) {
+        StorageBlocks.check(pipeline, source);
+        if (pipeline.storageBuffers().isEmpty()) {
+            return source;
+        }
+        var version = java.util.regex.Pattern.compile("(?m)^\\s*#version\\s+(\\d+).*$").matcher(source);
+        if (!version.find()) {
+            throw new IllegalArgumentException("Shader source has no #version directive");
+        }
+        if (Integer.parseInt(version.group(1)) >= 430) {
+            return source;
+        }
+        return source.substring(0, version.start()) + "#version 430 core" + source.substring(version.end());
+    }
+
+    private void bindStorageBlocks(int program, RenderPipeline pipeline) {
+        if (pipeline.storageBuffers().isEmpty()) {
+            return;
+        }
+        int active = GL43.glGetProgramInterfacei(program, GL43.GL_SHADER_STORAGE_BLOCK, GL43.GL_ACTIVE_RESOURCES);
+        for (int index = 0; index < active; index++) {
+            String name = GL43.glGetProgramResourceName(program, GL43.GL_SHADER_STORAGE_BLOCK, index);
+            if (!pipeline.storageBuffers().contains(name)) {
+                throw invalid(pipeline, "Undeclared storage buffer '" + name + "'");
+            }
+        }
+        for (int binding = 0; binding < this.storageBindings.length; binding++) {
+            int block = GL43.glGetProgramResourceIndex(program, GL43.GL_SHADER_STORAGE_BLOCK, pipeline.storageBuffers().get(binding));
+            if (block == GL31.GL_INVALID_INDEX) {
+                this.storageBindings[binding] = -1;
+                continue;
+            }
+            GL43.glShaderStorageBlockBinding(program, block, binding);
+            this.storageBindings[binding] = binding;
+        }
     }
 
     private static int compile(RenderPipeline pipeline, int stage, String source) {
@@ -83,7 +132,7 @@ final class GlProgram {
                     if (!pipeline.samplers().contains(name)) {
                         throw invalid(pipeline, "Undeclared sampler '" + name + "'");
                     }
-                    this.samplers.add(new Sampler(location, RenderPipeline.samplerIndex(name)));
+                    this.samplers.add(new Sampler(location, pipeline.samplerSlot(name), RenderPipeline.numberedSamplerSlot(name) >= 0));
                 } else {
                     UniformType declared = pipeline.uniforms().get(name);
                     if (declared == null || glType(declared) != type.get(0)) {
@@ -106,7 +155,7 @@ final class GlProgram {
         };
     }
 
-    void draw(Map<String, UniformValue> values, int[] textures, Runnable commands) {
+    void draw(Map<String, UniformValue> values, int[] textures, List<GpuBuffer> storageBuffers, Runnable commands) {
         int previousProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
         int[] previousTextures = new int[this.samplers.size()];
         int boundTextures = 0;
@@ -120,10 +169,23 @@ final class GlProgram {
                 GL20.glUniform1i(sampler.location(), unit);
                 GlStateManager._activeTexture(GL13.GL_TEXTURE0 + unit);
                 previousTextures[boundTextures++] = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
-                GlStateManager._bindTexture(textures[unit] == 0 ? RenderSystem.getShaderTexture(unit) : textures[unit]);
+                int texture = textures[unit];
+                GlStateManager._bindTexture(texture != 0 || !sampler.numbered() ? texture : RenderSystem.getShaderTexture(unit));
+            }
+            for (int index = 0; index < this.storageBindings.length; index++) {
+                if (this.storageBindings[index] >= 0) {
+                    GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, this.storageBindings[index],
+                            ((GlBuffer) storageBuffers.get(index)).id);
+                }
             }
             commands.run();
         } finally {
+            // Vanilla never uses storage bindings; clear ours so no buffer stays referenced.
+            for (int binding : this.storageBindings) {
+                if (binding >= 0) {
+                    GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, binding, 0);
+                }
+            }
             for (int index = 0; index < boundTextures; index++) {
                 GlStateManager._activeTexture(GL13.GL_TEXTURE0 + this.samplers.get(index).unit());
                 GlStateManager._bindTexture(previousTextures[index]);
@@ -159,5 +221,5 @@ final class GlProgram {
     }
 
     private record Uniform(String name, int location) {}
-    private record Sampler(int location, int unit) {}
+    private record Sampler(int location, int unit, boolean numbered) {}
 }

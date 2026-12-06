@@ -2,6 +2,7 @@ package net.vulkanmod.gpu.backend;
 
 import net.minecraft.server.packs.resources.ResourceProvider;
 import net.vulkanmod.gpu.GpuBuffer;
+import net.vulkanmod.gpu.RenderPipeline;
 import net.vulkanmod.gpu.GpuTexture;
 import net.vulkanmod.gpu.TextureFormat;
 import org.jetbrains.annotations.Nullable;
@@ -17,11 +18,17 @@ public interface GpuDeviceBackend {
 
     void reloadShaders(ResourceProvider resources);
 
+    boolean preparePipeline(RenderPipeline pipeline);
+
+    void discardPipeline(RenderPipeline pipeline);
+
     boolean supportsTexture(TextureFormat format, int usage, int width, int height, int mipLevels);
 
     GpuTexture createTexture(String label, int usage, TextureFormat format, int width, int height, int mipLevels);
 
     boolean supportsDebugGroups();
+
+    boolean supportsStorageBuffers();
 
     /** Starts a native debug label and returns its matching end action. */
     Runnable beginDebugGroup(String label);
@@ -29,7 +36,12 @@ public interface GpuDeviceBackend {
     GpuBuffer createBuffer(@Nullable Supplier<String> label, int usage, ByteBuffer data);
 
     /** Tightly packed rows in the destination texture format. */
-    void writeToTexture(GpuTexture texture, ByteBuffer pixels, int mipLevel, int x, int y, int width, int height);
+    /** {@code rowLength}: pixels from one source row to the next, at least {@code width}. */
+    void writeToTexture(GpuTexture texture, ByteBuffer pixels, int mipLevel, int x, int y, int width, int height,
+                        int rowLength);
+
+    /** Blocking readback of tightly packed rows into {@code destination}. */
+    void readTexture(GpuTexture source, int mipLevel, int x, int y, int width, int height, ByteBuffer destination);
 
     void copyTextureToTexture(GpuTexture source, GpuTexture destination, int sourceMipLevel, int destinationMipLevel,
                               int srcX, int srcY, int dstX, int dstY, int width, int height);

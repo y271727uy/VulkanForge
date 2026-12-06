@@ -11,11 +11,15 @@ import org.lwjgl.vulkan.VkCommandBuffer;
 public class DrawUtil {
 
     public static void blitToScreen() {
-        fastBlit();
+        fastBlit(PipelineManager.getFastBlitPipeline());
     }
 
-    private static void fastBlit() {
-        GraphicsPipeline blitPipeline = PipelineManager.getFastBlitPipeline();
+    /** Blits an offscreen render target (a GL framebuffer), whose rows are stored the other way up. */
+    public static void blitTargetToScreen() {
+        fastBlit(PipelineManager.getTargetBlitPipeline());
+    }
+
+    private static void fastBlit(GraphicsPipeline blitPipeline) {
 
         boolean previousCull = VRenderSystem.cull;
         VRenderSystem.disableCull();

@@ -217,7 +217,8 @@ public class Vulkan {
     }
 
     static void setupDepthFormat() {
-        DEFAULT_DEPTH_FORMAT = DeviceManager.findDepthFormat(use24BitsDepthFormat);
+        // Vanilla transparency copies the main depth into GL depth targets backed by D32.
+        DEFAULT_DEPTH_FORMAT = DeviceManager.findDepthFormat(use24BitsDepthFormat && !net.vulkanmod.render.PostGpuRouting.ENABLED);
     }
 
     public static void waitIdle() {

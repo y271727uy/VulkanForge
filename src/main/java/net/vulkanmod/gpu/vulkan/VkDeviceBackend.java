@@ -16,6 +16,7 @@ import net.vulkanmod.vulkan.device.DeviceManager;
 import net.vulkanmod.render.texture.ImageUploadHelper;
 import net.vulkanmod.vulkan.memory.MemoryManager;
 import net.vulkanmod.vulkan.texture.ImageUtil;
+import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VkBufferImageCopy;
 import org.lwjgl.vulkan.VkBufferMemoryBarrier;
@@ -40,6 +41,18 @@ public final class VkDeviceBackend implements GpuDeviceBackend {
     private final ShaderPipelineCache<VkCustomPipeline> customPipelines =
             new ShaderPipelineCache<>(VkCustomPipeline::new, VkCustomPipeline::retire, VkCustomPipeline::close);
     private final List<VkTarget> targets = new ArrayList<>();
+    /** The live backend, for wrapped textures (which have none of their own) to drop cached targets. */
+    private static VkDeviceBackend current;
+
+    {
+        current = this;
+    }
+
+    static void onExternalTextureClosed(VkTexture texture) {
+        if (current != null && !current.closed) {
+            current.onTextureClosed(texture);
+        }
+    }
     private boolean closed;
 
     @Override
@@ -69,6 +82,11 @@ public final class VkDeviceBackend implements GpuDeviceBackend {
     @Override
     public GpuTexture createTexture(String label, int usage, TextureFormat format, int width, int height, int mipLevels) {
         return new VkTexture(this, label, usage, format, width, height, mipLevels);
+    }
+
+    @Override
+    public boolean supportsStorageBuffers() {
+        return true;
     }
 
     @Override
@@ -103,10 +121,33 @@ public final class VkDeviceBackend implements GpuDeviceBackend {
     }
 
     @Override
-    public void writeToTexture(GpuTexture texture, ByteBuffer pixels, int mipLevel, int x, int y, int width, int height) {
+    public void writeToTexture(GpuTexture texture, ByteBuffer pixels, int mipLevel, int x, int y, int width, int height,
+                               int rowLength) {
         VkTexture vkTexture = (VkTexture) texture;
-        vkTexture.image.uploadSubTextureAsync(mipLevel, width, height, x, y, 0, 0, width, pixels);
+        vkTexture.image.uploadSubTextureAsync(mipLevel, width, height, x, y, 0, 0, rowLength, pixels);
+        if (vkTexture.external()) {
+            // As VTextureSelector's uploads: the owner's image goes back to shader-read before it is sampled.
+            net.vulkanmod.render.texture.SpriteUpdateUtil.addTransitionedLayout(vkTexture.image);
+        }
         vkTexture.markWritten(mipLevel);
+    }
+
+    /**
+     * Submits pending uploads and, during a frame, everything recorded so far (as VulkanMod's screenshots do),
+     * then copies and waits. The interrupted render target is resumed afterwards.
+     */
+    @Override
+    public void readTexture(GpuTexture source, int mipLevel, int x, int y, int width, int height, ByteBuffer destination) {
+        VkTexture src = (VkTexture) source;
+        ImageUploadHelper.INSTANCE.submitCommands();
+        if (Renderer.isRecording()) {
+            VkGlFramebuffer previous = VkGlFramebuffer.getBoundFramebuffer();
+            Renderer.Scissor scissor = Renderer.getScissor();
+            Renderer.getInstance().flushCmds();
+            VkRenderPassBackend.resume(previous);
+            Renderer.restoreScissor(scissor);
+        }
+        ImageUtil.downloadRegion(src.image, mipLevel, x, y, width, height, MemoryUtil.memAddress(destination));
     }
 
     /**
@@ -219,6 +260,16 @@ public final class VkDeviceBackend implements GpuDeviceBackend {
     @Nullable
     VkCustomPipeline customPipeline(RenderPipeline pipeline) {
         return this.customPipelines.get(pipeline);
+    }
+
+    @Override
+    public boolean preparePipeline(RenderPipeline pipeline) {
+        return this.customPipelines.get(pipeline) != null;
+    }
+
+    @Override
+    public void discardPipeline(RenderPipeline pipeline) {
+        this.customPipelines.discard(pipeline);
     }
 
     @Override

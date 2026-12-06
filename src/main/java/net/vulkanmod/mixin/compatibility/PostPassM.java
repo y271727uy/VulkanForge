@@ -12,6 +12,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.EffectInstance;
 import net.minecraft.client.renderer.PostPass;
 import net.vulkanmod.interfaces.EffectMixed;
+import net.vulkanmod.render.PostGpuRouting;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.VRenderSystem;
 import net.vulkanmod.vulkan.shader.GraphicsPipeline;
@@ -43,6 +44,11 @@ public abstract class PostPassM {
      */
     @Overwrite
     public void process(float time) {
+        if (PostGpuRouting.process(this.effect, this.inTarget, this.outTarget, this.shaderOrthoMatrix,
+                time, this.auxAssets, this.auxNames, this.auxWidths, this.auxHeights)) {
+            return;
+        }
+
         this.inTarget.unbindWrite();
 
         float outWidth = (float) this.outTarget.width;

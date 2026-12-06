@@ -18,10 +18,16 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public class VertexBufferM {
     @Unique
     private VBO vulkanmod$vbo;
+    @Unique
+    private net.vulkanmod.render.LegacyGpuRouting.Mesh vulkanmod$mesh;
 
     @Inject(method = "<init>", at = @At("RETURN"))
     private void vulkanmod$initVbo(VertexBuffer.Usage usage, CallbackInfo ci) {
-        this.vulkanmod$vbo = new VBO(usage == VertexBuffer.Usage.STATIC);
+        if (net.vulkanmod.render.LegacyGpuRouting.ENABLED) {
+            this.vulkanmod$mesh = new net.vulkanmod.render.LegacyGpuRouting.Mesh(usage == VertexBuffer.Usage.DYNAMIC);
+        } else {
+            this.vulkanmod$vbo = new VBO(usage == VertexBuffer.Usage.STATIC);
+        }
     }
 
     @Redirect(method = "<init>", at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/platform/GlStateManager;_glGenBuffers()I"))
@@ -56,6 +62,14 @@ public class VertexBufferM {
      */
     @Overwrite
     public void upload(BufferBuilder.RenderedBuffer renderedBuffer) {
+        if (this.vulkanmod$mesh != null) {
+            try {
+                this.vulkanmod$mesh.upload(renderedBuffer);
+            } finally {
+                renderedBuffer.release();
+            }
+            return;
+        }
         try {
             BufferBuilder.DrawState drawState = renderedBuffer.drawState();
             java.nio.ByteBuffer explicitIndexBuffer = drawState.sequentialIndex() || drawState.indexOnly()
@@ -86,6 +100,10 @@ public class VertexBufferM {
      */
     @Overwrite
     public void drawWithShader(Matrix4f modelView, Matrix4f projection, ShaderInstance shader) {
+        if (this.vulkanmod$mesh != null) {
+            this.vulkanmod$mesh.drawWithShader(modelView, projection, shader);
+            return;
+        }
         this.vulkanmod$vbo.drawWithShader(modelView, projection, shader);
     }
 
@@ -95,6 +113,10 @@ public class VertexBufferM {
      */
     @Overwrite
     public void draw() {
+        if (this.vulkanmod$mesh != null) {
+            this.vulkanmod$mesh.draw();
+            return;
+        }
         this.vulkanmod$vbo.draw();
     }
 
@@ -104,6 +126,10 @@ public class VertexBufferM {
      */
     @Overwrite
     public void close() {
+        if (this.vulkanmod$mesh != null) {
+            this.vulkanmod$mesh.close();
+            return;
+        }
         this.vulkanmod$vbo.close();
     }
 }

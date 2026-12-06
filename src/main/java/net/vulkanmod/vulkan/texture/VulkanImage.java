@@ -665,6 +665,17 @@ public class VulkanImage {
         image.lastTransitionToLayout = newLayout;
     }
 
+    /** The GPU API's wrapper of this image, see {@code net.vulkanmod.gpu.vulkan.VulkanTextures#texture}. */
+    private Object gpuTexture;
+
+    public Object gpuTexture() {
+        return this.gpuTexture;
+    }
+
+    public void setGpuTexture(Object gpuTexture) {
+        this.gpuTexture = gpuTexture;
+    }
+
     public void free() {
         MemoryManager.getInstance().addToFreeable(this);
     }
@@ -672,6 +683,16 @@ public class VulkanImage {
     public void doFree() {
         if (this.id == 0L)
             return;
+
+        // Every release path ends here (GL attachment retirement calls addToFreeable directly).
+        if (this.gpuTexture instanceof AutoCloseable wrapper) {
+            this.gpuTexture = null;
+            try {
+                wrapper.close();
+            } catch (Exception e) {
+                throw new IllegalStateException("Failed to close the GPU API wrapper of " + this.name, e);
+            }
+        }
 
         vkDestroyImageView(Vulkan.getVkDevice(), this.mainImageView, null);
         this.mainImageView = 0L;

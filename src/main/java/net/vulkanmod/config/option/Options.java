@@ -251,7 +251,8 @@ public abstract class Options {
                 }),
                 new OptionBlock("", new Option<?>[]{
                         new CyclingOption<>(Component.translatable("options.graphics"),
-                                            new GraphicsStatus[]{GraphicsStatus.FAST, GraphicsStatus.FANCY},
+                                            net.vulkanmod.render.PostGpuRouting.supportsTransparency() ? GraphicsStatus.values()
+                                                    : new GraphicsStatus[]{GraphicsStatus.FAST, GraphicsStatus.FANCY},
                                             value -> minecraftOptions.graphicsMode().set(value),
                                             () -> minecraftOptions.graphicsMode().get())
                                 .setTranslator(graphicsMode -> Component.translatable(graphicsMode.getKey())),

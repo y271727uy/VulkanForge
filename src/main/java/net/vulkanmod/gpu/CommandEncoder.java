@@ -37,13 +37,25 @@ public final class CommandEncoder implements AutoCloseable {
     }
 
     public void writeToTexture(GpuTexture texture, ByteBuffer pixels, int mipLevel, int x, int y, int width, int height) {
+        this.writeToTexture(texture, pixels, mipLevel, x, y, width, height, width);
+    }
+
+    /**
+     * Like {@link #writeToTexture(GpuTexture, ByteBuffer, int, int, int, int, int)}, reading the region out of a
+     * larger image: source rows start {@code rowLength} pixels apart (GL's {@code UNPACK_ROW_LENGTH}).
+     */
+    public void writeToTexture(GpuTexture texture, ByteBuffer pixels, int mipLevel, int x, int y, int width, int height,
+                               int rowLength) {
         this.checkNoRenderPass();
+        if (rowLength < width) {
+            throw new IllegalArgumentException("Row length " + rowLength + " is shorter than the width " + width);
+        }
         checkTexture(texture, GpuTexture.USAGE_COPY_DST, "USAGE_COPY_DST");
         if (texture.format().isDepth()) {
             throw new IllegalArgumentException("Pixel uploads require a colour texture, got " + texture.format());
         }
         checkRegion(texture, mipLevel, x, y, width, height);
-        long pixelCount = (long) width * height;
+        long pixelCount = (long) (height - 1) * rowLength + width;
         int bytesPerPixel = texture.format().bytesPerPixel();
         if (pixelCount > pixels.remaining() / bytesPerPixel) {
             throw new IllegalArgumentException("Expected " + pixelCount + " pixels at " + bytesPerPixel
@@ -52,7 +64,7 @@ public final class CommandEncoder implements AutoCloseable {
         ByteBuffer data = pixels.slice();
         data.limit((int) (pixelCount * bytesPerPixel));
         try (var ignored = this.debugGroups.open(this.device)) {
-            this.device.writeToTexture(texture, data, mipLevel, x, y, width, height);
+            this.device.writeToTexture(texture, data, mipLevel, x, y, width, height, rowLength);
         }
     }
 
@@ -151,6 +163,27 @@ public final class CommandEncoder implements AutoCloseable {
         }
     }
 
+    /**
+     * Reads a region back right away into {@code destination}: tightly packed rows in texture storage order and
+     * native component byte order. This waits for the GPU (on Vulkan it submits the frame recorded so far), so
+     * keep it to legacy callers that must return pixels synchronously, such as screenshots; prefer
+     * {@link #copyTextureToBuffer}. Render thread, between render passes.
+     */
+    public void readTexture(GpuTexture source, int mipLevel, int x, int y, int width, int height, ByteBuffer destination) {
+        RenderSystem.assertOnRenderThread();
+        this.checkNoRenderPass();
+        checkTexture(source, GpuTexture.USAGE_COPY_SRC, "USAGE_COPY_SRC");
+        checkRegion(source, mipLevel, x, y, width, height);
+        if (!destination.isDirect()
+                || (long) width * height > destination.remaining() / source.format().bytesPerPixel()) {
+            throw new IllegalArgumentException("Readback needs a direct buffer of " + (long) width * height
+                    * source.format().bytesPerPixel() + " bytes");
+        }
+        try (var ignored = this.debugGroups.open(this.device)) {
+            this.device.readTexture(source, mipLevel, x, y, width, height, destination);
+        }
+    }
+
     private static void checkTexture(GpuTexture texture, int usage, String usageName) {
         if (texture.isClosed()) {
             throw new IllegalArgumentException("Texture is closed: " + texture.label());
@@ -230,6 +263,14 @@ public final class CommandEncoder implements AutoCloseable {
         return this.open(label, null, OptionalInt.empty(), null, OptionalDouble.empty());
     }
 
+    /**
+     * A pass into the current framebuffer without a debug group of its own, for adapters that open one pass per
+     * legacy draw. Encoder debug groups still apply.
+     */
+    public RenderPass createRenderPass() {
+        return this.open(null, null, OptionalInt.empty(), null, OptionalDouble.empty());
+    }
+
     public RenderPass createRenderPass(Supplier<String> label, GpuTextureView colorTexture, OptionalInt clearColor) {
         return this.createRenderPass(label, colorTexture, clearColor, null, OptionalDouble.empty());
     }
@@ -258,10 +299,12 @@ public final class CommandEncoder implements AutoCloseable {
     private RenderPass open(Supplier<String> label, @Nullable GpuTextureView color, OptionalInt clearColor,
                             @Nullable GpuTextureView depth, OptionalDouble clearDepth) {
         this.checkNoRenderPass();
-        String name = DebugGroups.label(label);
+        String name = label == null ? null : DebugGroups.label(label);
         DebugGroups.Scope scope = this.debugGroups.open(this.device);
         try {
-            scope.push(this.device, name);
+            if (name != null) {
+                scope.push(this.device, name);
+            }
             var pass = this.backend.createRenderPass(color, clearColor, depth, clearDepth);
             this.inRenderPass = true;
             return new RenderPass(pass, this.device, () -> {

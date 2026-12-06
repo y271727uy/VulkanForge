@@ -9,6 +9,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.util.GsonHelper;
 import net.vulkanmod.interfaces.EffectMixed;
+import net.vulkanmod.render.PostGpuRouting;
 import net.vulkanmod.vulkan.shader.GraphicsPipeline;
 import net.vulkanmod.vulkan.shader.Pipeline;
 import net.vulkanmod.vulkan.shader.descriptor.UBO;
@@ -29,6 +30,7 @@ import java.io.Reader;
 import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.Map;
+import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 
 @Mixin(EffectInstance.class)
@@ -38,6 +40,8 @@ public abstract class EffectInstanceM implements EffectMixed {
 
     @Shadow @Final private Map<String, Uniform> uniformMap;
     @Shadow @Final private String name;
+    @Shadow @Final private Map<String, IntSupplier> samplerMap;
+    @Unique private PostGpuRouting.Effect vulkanmod$gpuPostEffect;
 
     @Unique
     private GraphicsPipeline vulkanmod$pipeline;
@@ -54,6 +58,10 @@ public abstract class EffectInstanceM implements EffectMixed {
 
     @Inject(method = "close", at = @At("HEAD"))
     private void vulkanmod$closePipeline(CallbackInfo ci) {
+        if (this.vulkanmod$gpuPostEffect != null) {
+            this.vulkanmod$gpuPostEffect.close();
+            this.vulkanmod$gpuPostEffect = null;
+        }
         if (this.vulkanmod$pipeline != null) {
             this.vulkanmod$pipeline.scheduleCleanUp();
             this.vulkanmod$pipeline = null;
@@ -63,6 +71,16 @@ public abstract class EffectInstanceM implements EffectMixed {
     @Override
     public GraphicsPipeline getPipeline() {
         return this.vulkanmod$pipeline;
+    }
+
+    @Override
+    public PostGpuRouting.Effect getGpuPostEffect() {
+        return this.vulkanmod$gpuPostEffect;
+    }
+
+    @Override
+    public IntSupplier getPostSampler(String name) {
+        return this.samplerMap.get(name);
     }
 
     @Unique
@@ -75,12 +93,21 @@ public abstract class EffectInstanceM implements EffectMixed {
         JsonObject config;
         ResourceLocation configLocation = ResourceLocation.tryBuild(effectLocation.getNamespace(),
                 "shaders/program/" + effectLocation.getPath() + ".json");
-        try (Reader reader = resourceManager.getResourceOrThrow(configLocation).openAsReader()) {
+        var program = resourceManager.getResourceOrThrow(configLocation);
+        try (Reader reader = program.openAsReader()) {
             config = GsonHelper.parse(reader);
         }
 
         String vertexName = GsonHelper.getAsString(config, "vertex");
         String fragmentName = GsonHelper.getAsString(config, "fragment");
+        if (PostGpuRouting.ENABLED) {
+            try {
+                this.vulkanmod$gpuPostEffect = PostGpuRouting.describe(effectName, config, vertexName, fragmentName,
+                        program.sourcePackId().equals("vanilla"));
+            } catch (RuntimeException failure) {
+                VULKANMOD$LOGGER.warn("Using the legacy Vulkan post effect for {}", effectName, failure);
+            }
+        }
         String vertexSource = this.vulkanmod$readShaderSource(resourceManager, vertexName, ".vsh");
         String fragmentSource = this.vulkanmod$readShaderSource(resourceManager, fragmentName, ".fsh");
 

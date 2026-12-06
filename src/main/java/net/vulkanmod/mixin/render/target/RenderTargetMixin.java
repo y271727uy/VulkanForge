@@ -23,7 +23,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(RenderTarget.class)
-public abstract class RenderTargetMixin {
+public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.RenderTargetClearAccess {
     @Shadow public int width;
     @Shadow public int height;
     @Shadow public int viewWidth;
@@ -34,6 +34,11 @@ public abstract class RenderTargetMixin {
     @Shadow public int filterMode;
     @Shadow @Final public boolean useDepth;
     @Shadow @Final private float[] clearChannels;
+
+    @Override
+    public int vulkanmod$getClearArgb() {
+        return net.vulkanmod.render.TargetGpuRouting.argb(this.clearChannels);
+    }
 
     @Inject(method = "createBuffers", at = @At("HEAD"), cancellable = true)
     private void vulkanmod$skipMainTargetCreateBuffers(int width, int height, boolean onMac, CallbackInfo ci) {
@@ -104,6 +109,11 @@ public abstract class RenderTargetMixin {
     @Overwrite
     public void copyDepthFrom(RenderTarget renderTarget) {
         RenderSystem.assertOnRenderThreadOrInit();
+
+        if (net.vulkanmod.render.TargetGpuRouting.copyDepth(renderTarget.getDepthTextureId(), this.depthBufferId,
+                renderTarget.width, renderTarget.height, renderTarget instanceof MainTarget)) {
+            return;
+        }
 
         VkGlTexture srcTexture = VkGlTexture.getTexture(renderTarget.getDepthTextureId());
         VkGlTexture dstTexture = VkGlTexture.getTexture(this.depthBufferId);
@@ -183,6 +193,15 @@ public abstract class RenderTargetMixin {
             return;
         }
 
+        if (net.vulkanmod.render.TargetGpuRouting.clear(this.colorTextureId, this.useDepth ? this.depthBufferId : 0,
+                this.clearChannels)) {
+            // Same leftovers as the GL route. The viewport must be set while this target is bound: Vulkan picks
+            // its Y orientation from the bound framebuffer, and later bindWrite(false) calls keep it.
+            this.bindWrite(true);
+            this.unbindWrite();
+            return;
+        }
+
         this.bindWrite(true);
         com.mojang.blaze3d.platform.GlStateManager._clearColor(this.clearChannels[0], this.clearChannels[1], this.clearChannels[2], this.clearChannels[3]);
 
@@ -235,7 +254,7 @@ public abstract class RenderTargetMixin {
 
         GlStateManager._activeTexture(GL13.GL_TEXTURE0);
         GlStateManager._bindTexture(this.colorTextureId);
-        DrawUtil.blitToScreen();
+        DrawUtil.blitTargetToScreen();
 
         GlStateManager._colorMask(true, true, true, true);
         GlStateManager._depthMask(true);

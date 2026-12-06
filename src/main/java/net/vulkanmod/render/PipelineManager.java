@@ -27,7 +27,7 @@ public abstract class PipelineManager {
 
     static GraphicsPipeline
             terrainShader, terrainShaderEarlyZ,
-            fastBlitPipeline, cloudsPipeline,
+            fastBlitPipeline, targetBlitPipeline, cloudsPipeline,
             positionPipeline, positionTexPipeline,
             positionColorPipeline, positionColorNormalPipeline, positionColorLightmapPipeline,
             positionTexColorPipeline, positionColorTexPipeline,
@@ -53,6 +53,7 @@ public abstract class PipelineManager {
         terrainShaderEarlyZ = createPipeline("terrain_earlyZ", terrainVertexFormat);
         terrainShader = createPipeline("terrain", terrainVertexFormat);
         fastBlitPipeline = createPipeline("blit", CustomVertexFormat.NONE);
+        targetBlitPipeline = createPipeline("blit_target", CustomVertexFormat.NONE);
         cloudsPipeline = createPipeline("clouds", DefaultVertexFormat.POSITION_COLOR);
         positionPipeline = createCorePipeline("position", DefaultVertexFormat.POSITION);
         positionTexPipeline = createCorePipeline("position_tex", DefaultVertexFormat.POSITION_TEX);
@@ -182,6 +183,11 @@ public abstract class PipelineManager {
         return fastBlitPipeline;
     }
 
+    /** {@link #getFastBlitPipeline()} with the rows flipped, for blitting offscreen render targets. */
+    public static GraphicsPipeline getTargetBlitPipeline() {
+        return targetBlitPipeline;
+    }
+
     public static GraphicsPipeline getCloudsPipeline() {
         return cloudsPipeline;
     }
@@ -246,6 +252,7 @@ public abstract class PipelineManager {
         terrainShaderEarlyZ.cleanUp();
         terrainShader.cleanUp();
         fastBlitPipeline.cleanUp();
+        targetBlitPipeline.cleanUp();
         cloudsPipeline.cleanUp();
         positionPipeline.cleanUp();
         positionTexPipeline.cleanUp();

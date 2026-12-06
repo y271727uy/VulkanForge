@@ -26,10 +26,13 @@ final class VkTexture extends GpuTexture {
     private final BitSet initialized = new BitSet();
     private final Map<MipRange, Long> views = new HashMap<>();
     private final boolean linearFiltering;
+    /** Wraps an image owned elsewhere: sampled with the owner's view and sampler, never freed here. */
+    private final boolean external;
     private boolean closed;
 
     VkTexture(VkDeviceBackend device, String label, int usage, TextureFormat format, int width, int height, int mipLevels) {
         super(label, usage, format, width, height, mipLevels);
+        this.external = false;
         this.device = device;
         int vkFormat = format(format);
         this.image = VulkanImage.builder(width, height).setName(label).setFormat(vkFormat).setMipLevels(mipLevels)
@@ -40,6 +43,41 @@ final class VkTexture extends GpuTexture {
             this.linearFiltering = (properties.optimalTilingFeatures() & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0;
         }
         this.applySampler();
+    }
+
+    /** See {@link VulkanTextures#wrap}. */
+    VkTexture(VulkanImage image, String label) {
+        super(label, externalUsage(image), facadeFormat(image.format), image.width, image.height, Math.max(1, image.mipLevels));
+        this.external = true;
+        this.device = null;
+        this.image = image;
+        this.linearFiltering = true;
+        this.initialized.set(0, this.mipLevels());
+    }
+
+    private static int externalUsage(VulkanImage image) {
+        int usage = USAGE_TEXTURE_BINDING;
+        if ((image.usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) != 0) {
+            usage |= USAGE_RENDER_ATTACHMENT;
+        }
+        if ((image.usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0) usage |= USAGE_COPY_SRC;
+        if ((image.usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) != 0) usage |= USAGE_COPY_DST;
+        return usage;
+    }
+
+    boolean external() {
+        return this.external;
+    }
+
+    private static TextureFormat facadeFormat(int vkFormat) {
+        return switch (vkFormat) {
+            case VK_FORMAT_R8_UNORM -> TextureFormat.RED8;
+            case VK_FORMAT_R16G16B16A16_SFLOAT -> TextureFormat.RGBA16F;
+            case VK_FORMAT_D32_SFLOAT -> TextureFormat.DEPTH32F;
+            // Other 4-byte colour formats (BGRA swapchain images) are reported as RGBA8; uploads and readbacks
+            // move their bytes unchanged.
+            default -> TextureFormat.RGBA8;
+        };
     }
 
     static int format(TextureFormat format) {
@@ -71,6 +109,9 @@ final class VkTexture extends GpuTexture {
 
     @Override
     protected void applySampler() {
+        if (this.external) {
+            throw new UnsupportedOperationException("Sampling of wrapped texture " + this.label() + " belongs to its owner");
+        }
         this.image.setSampler(this.sampler(this.useMipmaps() ? this.mipLevels() : 1));
     }
 
@@ -82,7 +123,12 @@ final class VkTexture extends GpuTexture {
                 minFilter, magFilter, mipMode, count - 1);
     }
 
+    /** {@code null} samples the image's own default view and sampler (wrapped textures). */
+    @org.jetbrains.annotations.Nullable
     VTextureSelector.SampledView samplingView(GpuTextureView view) {
+        if (this.external) {
+            return null;
+        }
         int base = view.baseMipLevel();
         int count = this.useMipmaps() ? view.mipLevelCount() : 1;
         long handle;
@@ -119,6 +165,11 @@ final class VkTexture extends GpuTexture {
     public void close() {
         if (!this.closed) {
             this.closed = true;
+            if (this.external) {
+                // The image stays with its owner; only render targets built on it go.
+                VkDeviceBackend.onExternalTextureClosed(this);
+                return;
+            }
             this.device.onTextureClosed(this);
             for (long view : this.views.values()) {
                 MemoryManager.getInstance().addGpuRetirementOp(() -> vkDestroyImageView(Vulkan.getVkDevice(), view, null));

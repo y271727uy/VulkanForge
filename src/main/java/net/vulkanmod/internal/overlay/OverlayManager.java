@@ -100,7 +100,6 @@ public final class OverlayManager {
         if (!isAvailable()) {
             return;
         }
-        OverlaySmokeHarness.ensure();
         List<LayerEntry> entries = snapshot(stage);
         if (entries.isEmpty()) {
             return;
@@ -134,7 +133,6 @@ public final class OverlayManager {
             OverlayRenderer.INSTANCE.render(context, drawList.commands(), metrics);
         }
         metrics.endFrame();
-        OverlaySmokeHarness.observe(stage, metrics.snapshot(), frameIndex);
     }
 
     public OverlayMetrics metrics() {
@@ -182,7 +180,6 @@ public final class OverlayManager {
         }
         shuttingDown = true;
         runtimeReady = false;
-        OverlaySmokeHarness.shutdown();
         List<OverlayBatchImpl> batches = new ArrayList<>();
         owners.values().forEach(owner -> {
             owner.layers.values().forEach(entries -> entries.forEach(LayerEntry::close));

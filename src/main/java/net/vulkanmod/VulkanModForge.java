@@ -38,7 +38,6 @@ public class VulkanModForge {
             DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> {
                 Initializer.ensureEarlyConfig(FMLPaths.CONFIGDIR.get(), modVersion());
                 BackendFallbackNotice.register();
-                net.vulkanmod.gpu.dev.GpuApiSmokeTest.register();
             });
             return;
         }
@@ -49,7 +48,6 @@ public class VulkanModForge {
                     modVersion()
             );
             modEventBus.addListener(this::onClientSetup);
-            net.vulkanmod.gpu.dev.GpuApiSmokeTest.register();
         });
     }
 

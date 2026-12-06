@@ -33,6 +33,7 @@ import net.vulkanmod.vulkan.memory.buffer.index.AutoIndexBuffer;
 import java.util.function.Consumer;
 import org.lwjgl.opengl.GL11;
 
+import java.nio.ByteBuffer;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.OptionalDouble;
@@ -146,11 +147,19 @@ final class VkRenderPassBackend implements RenderPassBackend {
     }
 
     @Override
-    public void draw(int firstVertex, int vertexCount, DrawUniforms uniforms) {
+    public void draw(int firstVertex, int vertexCount, int instanceCount, DrawUniforms uniforms) {
+        if (this.pipeline.isLegacy()) {
+            this.drawLegacyBuffer(false, firstVertex, 0, vertexCount, instanceCount, uniforms);
+            return;
+        }
         this.record(uniforms, graphicsPipeline -> {
             VertexFormat format = this.pipeline.vertexFormat();
             VertexFormat.Mode mode = this.pipeline.vertexFormatMode();
             if (ShaderEntityVertices.extended(graphicsPipeline.getVertexFormat())) {
+                if (instanceCount != 1) {
+                    throw new UnsupportedOperationException("Instanced draws with pipeline " + graphicsPipeline.name
+                            + " (generated entity tangents) are not supported");
+                }
                 // Pipelines with generated tangents need VulkanMod's vertex expansion, done on its streamed path.
                 int stride = format.getVertexSize();
                 Renderer.getDrawer().draw(this.vertexBuffer.slice(firstVertex * stride, vertexCount * stride), mode, format, vertexCount);
@@ -163,15 +172,19 @@ final class VkRenderPassBackend implements RenderPassBackend {
                 autoIndices.checkCapacity(vertexCount);
                 IndexBuffer indices = autoIndices.getIndexBuffer();
                 vkCmdBindIndexBuffer(commandBuffer, indices.getId(), indices.getOffset(), indices.indexType.value);
-                vkCmdDrawIndexed(commandBuffer, autoIndices.getIndexCount(vertexCount), 1, 0, firstVertex, 0);
+                vkCmdDrawIndexed(commandBuffer, autoIndices.getIndexCount(vertexCount), instanceCount, 0, firstVertex, 0);
             } else {
-                vkCmdDraw(commandBuffer, vertexCount, 1, firstVertex, 0);
+                vkCmdDraw(commandBuffer, vertexCount, instanceCount, firstVertex, 0);
             }
         });
     }
 
     @Override
-    public void drawIndexed(int baseVertex, int firstIndex, int indexCount, DrawUniforms uniforms) {
+    public void drawIndexed(int baseVertex, int firstIndex, int indexCount, int instanceCount, DrawUniforms uniforms) {
+        if (this.pipeline.isLegacy()) {
+            this.drawLegacyBuffer(true, baseVertex, firstIndex, indexCount, instanceCount, uniforms);
+            return;
+        }
         this.record(uniforms, graphicsPipeline -> {
             if (ShaderEntityVertices.extended(graphicsPipeline.getVertexFormat())) {
                 throw new UnsupportedOperationException("Indexed draws with pipeline " + graphicsPipeline.name
@@ -181,8 +194,170 @@ final class VkRenderPassBackend implements RenderPassBackend {
             bindVertexBuffer(commandBuffer, this.vertexBuffer.deviceBuffer());
             vkCmdBindIndexBuffer(commandBuffer, this.indexBuffer.deviceBuffer().getId(), 0,
                     this.indexType == VertexFormat.IndexType.SHORT ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
-            vkCmdDrawIndexed(commandBuffer, indexCount, 1, firstIndex, baseVertex, 0);
+            vkCmdDrawIndexed(commandBuffer, indexCount, instanceCount, firstIndex, baseVertex, 0);
         });
+    }
+
+    @Override
+    public void drawStreamed(ByteBuffer vertices, int vertexCount, @Nullable ByteBuffer indices,
+                             VertexFormat.IndexType indexType, int indexCount, DrawUniforms uniforms) {
+        Consumer<GraphicsPipeline> commands = graphicsPipeline -> Renderer.getDrawer().draw(vertices, indices,
+                this.pipeline.vertexFormatMode(), this.pipeline.vertexFormat(), vertexCount, indexCount, indexType);
+        if (this.pipeline.isLegacy()) {
+            this.recordLegacy(uniforms, true, commands);
+        } else {
+            this.record(uniforms, commands);
+        }
+    }
+
+    /** A vertex-buffer draw with a legacy pipeline: VulkanMod's VBO routing, including tangent expansion. */
+    private void drawLegacyBuffer(boolean indexed, int base, int first, int count, int instanceCount, DrawUniforms uniforms) {
+        if (instanceCount != 1) {
+            throw new UnsupportedOperationException("Legacy pipelines do not draw instanced");
+        }
+        this.recordLegacy(uniforms, false, graphicsPipeline -> {
+            VertexFormat format = this.pipeline.vertexFormat();
+            VertexFormat.Mode mode = this.pipeline.vertexFormatMode();
+            Buffer vertices = ShaderEntityVertices.extended(graphicsPipeline.getVertexFormat())
+                    ? this.vertexBuffer.expanded(mode, format) : this.vertexBuffer.deviceBuffer();
+            VkCommandBuffer commandBuffer = Renderer.getCommandBuffer();
+            bindVertexBuffer(commandBuffer, vertices);
+            net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.DRAWS);
+            if (indexed) {
+                vkCmdBindIndexBuffer(commandBuffer, this.indexBuffer.deviceBuffer().getId(), 0,
+                        this.indexType == VertexFormat.IndexType.SHORT ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
+                vkCmdDrawIndexed(commandBuffer, count, 1, first, base, 0);
+                return;
+            }
+            AutoIndexBuffer autoIndices = Renderer.getDrawer().getAutoIndexBuffer(mode, count);
+            if (autoIndices != null) {
+                autoIndices.checkCapacity(count);
+                IndexBuffer generated = autoIndices.getIndexBuffer();
+                vkCmdBindIndexBuffer(commandBuffer, generated.getId(), generated.getOffset(), generated.indexType.value);
+                vkCmdDrawIndexed(commandBuffer, autoIndices.getIndexCount(count), 1, 0, base, 0);
+            } else {
+                vkCmdDraw(commandBuffer, count, 1, base, 0);
+            }
+        });
+    }
+
+    /**
+     * Records one draw for a {@link RenderPipeline.Legacy} pipeline exactly as VulkanMod's immediate and VBO paths
+     * do: the legacy fixed-function state, uniforms and texture bindings are used as they are, nothing is captured
+     * or restored except the matrices an explicit pass projection or transforms replace.
+     *
+     * @param streamed immediate data: falls back to the generic pipeline for the vertex format, as vanilla's
+     *                 immediate draws did, instead of VBO-style format routing
+     */
+    private void recordLegacy(DrawUniforms uniforms, boolean streamed, Consumer<GraphicsPipeline> drawCommands) {
+        if (!this.active) {
+            return;
+        }
+        RenderPipeline pipeline = this.pipeline;
+        Renderer renderer = Renderer.getInstance();
+        if (pipeline.legacy() == RenderPipeline.Legacy.BOUND) {
+            GraphicsPipeline bound = renderer.getBoundPipeline() instanceof GraphicsPipeline graphics ? graphics : null;
+            GraphicsPipeline graphicsPipeline;
+            if (streamed) {
+                // BufferUploader.draw: the pipeline last bound, rebound as is.
+                graphicsPipeline = bound;
+                if (graphicsPipeline == null) {
+                    return;
+                }
+                renderer.bindGraphicsPipeline(graphicsPipeline);
+            } else {
+                // VertexBuffer.draw: the current shader's pipeline, else the bound one, routed for the buffer's format.
+                ShaderInstance current = RenderSystem.getShader();
+                GraphicsPipeline requested = current != null ? ShaderMixed.of(current).getPipeline() : null;
+                graphicsPipeline = routeVertexFormat(requested != null ? requested : bound);
+                if (graphicsPipeline == null) {
+                    return;
+                }
+                if (bound != graphicsPipeline) {
+                    renderer.bindGraphicsPipeline(graphicsPipeline);
+                }
+            }
+            renderer.uploadAndBindUBOs(graphicsPipeline);
+            drawCommands.accept(graphicsPipeline);
+            return;
+        }
+
+        ShaderInstance shader = pipeline.shaderInstance();
+        shader.apply();
+        boolean explicit = uniforms.projection() != null || uniforms.transforms() != null;
+        try {
+            GraphicsPipeline requested = ShaderMixed.of(shader).getPipeline();
+            if (requested == null && net.vulkanmod.gl.VkGlProgram.getBoundProgram() != null
+                    && net.vulkanmod.gl.VkGlProgram.getBoundProgram().getPipeline() instanceof GraphicsPipeline program) {
+                requested = program;
+            }
+            if (requested == null && streamed) {
+                requested = PipelineManager.getImmediatePipeline(pipeline.vertexFormat());
+            }
+            GraphicsPipeline graphicsPipeline = streamed ? requested : routeVertexFormat(requested);
+            if (graphicsPipeline == null) {
+                return;
+            }
+            Matrix4f modelView = uniforms.transforms() != null ? new Matrix4f(uniforms.transforms().modelView())
+                    : RenderSystem.getModelViewMatrix();
+            Matrix4f projection = uniforms.projection() != null ? new Matrix4f(uniforms.projection())
+                    : RenderSystem.getProjectionMatrix();
+            if (explicit) {
+                // After apply(), which refills these from RenderSystem.
+                if (shader.MODEL_VIEW_MATRIX != null) shader.MODEL_VIEW_MATRIX.set(modelView);
+                if (shader.PROJECTION_MATRIX != null) shader.PROJECTION_MATRIX.set(projection);
+            }
+            VRenderSystem.applyMVP(modelView, projection);
+            if (streamed) {
+                net.vulkanmod.dev.GuiFinalAudit.draw(shader.getName(), graphicsPipeline);
+            }
+            VRenderSystem.setPrimitiveTopologyGL(pipeline.vertexFormatMode().asGLMode);
+            renderer.bindGraphicsPipeline(graphicsPipeline);
+            VTextureSelector.bindShaderTextures(graphicsPipeline);
+            renderer.uploadAndBindUBOs(graphicsPipeline);
+            drawCommands.accept(graphicsPipeline);
+        } finally {
+            if (explicit) {
+                VRenderSystem.applyMVP(RenderSystem.getModelViewMatrix(), RenderSystem.getProjectionMatrix());
+            }
+            shader.clear();
+        }
+    }
+
+    /**
+     * VulkanMod's VBO routing for a pipeline whose vertex format differs from the buffer's: entity data feeds
+     * tangent pipelines through expanded vertices; otherwise the generic pipeline for the buffer's format is used,
+     * or the draw is skipped.
+     */
+    @Nullable
+    private GraphicsPipeline routeVertexFormat(@Nullable GraphicsPipeline requested) {
+        VertexFormat source = this.pipeline.vertexFormat();
+        boolean entitySource = source == com.mojang.blaze3d.vertex.DefaultVertexFormat.NEW_ENTITY
+                || source == com.mojang.blaze3d.vertex.DefaultVertexFormat.BLOCK;
+        net.vulkanmod.render.VboRouteDiagnostics.Route route;
+        GraphicsPipeline selected;
+        if (requested == null) {
+            selected = null;
+            route = net.vulkanmod.render.VboRouteDiagnostics.Route.SKIPPED;
+        } else if (requested.getVertexFormat() == source) {
+            selected = requested;
+            route = net.vulkanmod.render.VboRouteDiagnostics.Route.EXACT_NATIVE;
+        } else if (ShaderEntityVertices.extended(requested.getVertexFormat()) && entitySource) {
+            selected = requested;
+            route = net.vulkanmod.render.VboRouteDiagnostics.Route.EXPANDED_NATIVE;
+        } else {
+            GraphicsPipeline fallback = PipelineManager.getImmediatePipeline(source);
+            boolean usable = fallback != null && (fallback.getVertexFormat() == source
+                    || (ShaderEntityVertices.extended(fallback.getVertexFormat()) && entitySource));
+            selected = usable ? fallback : null;
+            route = usable ? net.vulkanmod.render.VboRouteDiagnostics.Route.STOCK_FALLBACK
+                    : net.vulkanmod.render.VboRouteDiagnostics.Route.SKIPPED;
+        }
+        net.vulkanmod.render.VboRouteDiagnostics.record("STOCK", "<none>", source.toString(),
+                requested == null ? "<none>" : requested.name,
+                requested == null || requested.getVertexFormat() == null ? "<none>" : requested.getVertexFormat().toString(),
+                route, -1, -1);
+        return selected;
     }
 
     private static void bindVertexBuffer(VkCommandBuffer commandBuffer, Buffer buffer) {
@@ -203,7 +378,8 @@ final class VkRenderPassBackend implements RenderPassBackend {
             return; // failed to compile, already reported
         }
         ShaderInstance shader = custom == null ? VanillaShaders.resolve(pipeline) : null;
-        DrawState previousState = custom == null ? null : DrawState.capture();
+        // VRenderSystem is written directly, behind GlStateManager's cache: vanilla would never undo our values.
+        DrawState previousState = DrawState.capture();
         int[] previousShaderTextures = shader == null ? null : new int[this.textures.length];
         if (previousShaderTextures != null) {
             for (int i = 0; i < previousShaderTextures.length; i++) {
@@ -218,6 +394,7 @@ final class VkRenderPassBackend implements RenderPassBackend {
             if (custom != null) {
                 graphicsPipeline = custom.graphicsPipeline;
                 custom.writeUniforms(uniforms.custom());
+                custom.bindStorageBuffers(uniforms.storageBuffers());
             } else {
                 shader.apply();
                 VanillaShaders.applyStandardUniforms(shader, mode, uniforms.projection(), uniforms.transforms());
@@ -241,7 +418,11 @@ final class VkRenderPassBackend implements RenderPassBackend {
                 VTextureSelector.bindShaderTextures(graphicsPipeline);
             } else {
                 for (ImageDescriptor sampler : graphicsPipeline.getImageDescriptors()) {
-                    VTextureSelector.bindRenderSystemTexture(sampler.imageIdx);
+                    if (RenderPipeline.numberedSamplerSlot(sampler.name) >= 0) {
+                        VTextureSelector.bindRenderSystemTexture(sampler.imageIdx);
+                    } else {
+                        VTextureSelector.bindTexture(sampler.imageIdx, VTextureSelector.getWhiteTexture());
+                    }
                 }
             }
             for (int slot = 0; slot < this.textures.length; slot++) {
@@ -278,17 +459,19 @@ final class VkRenderPassBackend implements RenderPassBackend {
 
     private record DrawState(boolean blend, int srcRgb, int dstRgb, int srcAlpha, int dstAlpha,
                              boolean depthTest, int depthFunc, boolean depthWrite,
-                             boolean red, boolean green, boolean blue, boolean alpha, boolean cull, int topology) {
+                             boolean red, boolean green, boolean blue, boolean alpha, boolean cull, int topology, int equationRgb, int equationAlpha) {
         static DrawState capture() {
             GlCompatState state = VRenderSystem.getCompatState();
             return new DrawState(state.blendEnabled(), state.blendSrcRgb(), state.blendDstRgb(),
                     state.blendSrcAlpha(), state.blendDstAlpha(), state.depthTestEnabled(), state.depthCompareFunction(),
                     state.depthWriteMask(), state.colorMaskRed(), state.colorMaskGreen(), state.colorMaskBlue(),
-                    state.colorMaskAlpha(), state.cullEnabled(), VRenderSystem.topology);
+                    state.colorMaskAlpha(), state.cullEnabled(), VRenderSystem.topology,
+                    state.blendEquationRgb(), state.blendEquationAlpha());
         }
 
         void restore() {
             VRenderSystem.blendFuncSeparate(this.srcRgb, this.dstRgb, this.srcAlpha, this.dstAlpha);
+            VRenderSystem.blendOpSeparate(this.equationRgb, this.equationAlpha);
             VRenderSystem.depthFunc(this.depthFunc);
             VRenderSystem.depthMask(this.depthWrite);
             VRenderSystem.colorMask(this.red, this.green, this.blue, this.alpha);
@@ -303,6 +486,9 @@ final class VkRenderPassBackend implements RenderPassBackend {
         if (pipeline.blendFunction().isPresent()) {
             BlendFunction blend = pipeline.blendFunction().get();
             VRenderSystem.enableBlend();
+            if (blend.operation() != BlendFunction.Operation.INHERIT) {
+                VRenderSystem.blendOp(blend.operation().glValue());
+            }
             VRenderSystem.blendFuncSeparate(blend.sourceColor().value, blend.destColor().value,
                     blend.sourceAlpha().value, blend.destAlpha().value);
         } else {

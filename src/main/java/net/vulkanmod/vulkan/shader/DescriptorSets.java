@@ -190,7 +190,7 @@ public class DescriptorSets {
             StorageBufferDescriptor storageBuffer = pipeline.getStorageBuffers().get(j);
             long currentBufferId = storageBuffer.getBuffer().getId();
             if (this.boundStorageBuffers[j] != currentBufferId) {
-                Initializer.LOGGER.info("VULKANMOD_STORAGE_DESCRIPTOR_REFRESH pipeline={} binding={} oldBuffer={} newBuffer={} range={}",
+                Initializer.LOGGER.debug("VULKANMOD_STORAGE_DESCRIPTOR_REFRESH pipeline={} binding={} oldBuffer={} newBuffer={} range={}",
                         pipeline.name, storageBuffer.getBinding(), this.boundStorageBuffers[j], currentBufferId,
                         storageBuffer.getBuffer().getBufferSize());
                 return true;
@@ -316,7 +316,7 @@ public class DescriptorSets {
             boundStorageBuffers[j] = storageBuffer.getBuffer().getId();
 
             if (previousBufferId != boundStorageBuffers[j]) {
-                Initializer.LOGGER.info("VULKANMOD_STORAGE_DESCRIPTOR_REFRESH pipeline={} binding={} oldBuffer={} newBuffer={} range={}",
+                Initializer.LOGGER.debug("VULKANMOD_STORAGE_DESCRIPTOR_REFRESH pipeline={} binding={} oldBuffer={} newBuffer={} range={}",
                         pipeline.name, storageBuffer.getBinding(), previousBufferId, boundStorageBuffers[j],
                         storageBuffer.getBuffer().getBufferSize());
             }

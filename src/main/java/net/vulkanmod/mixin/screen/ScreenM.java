@@ -65,8 +65,6 @@ public class ScreenM {
         guiGraphics.flush();
         net.vulkanmod.internal.extension.ExtensionBootstrap.fireOverlay(
                 net.vulkanmod.api.overlay.OverlayStage.SCREEN, partialTick, mouseX, mouseY);
-        net.vulkanmod.internal.overlay.OverlaySmokeHarness.captureAfterScreen(
-                net.minecraft.client.Minecraft.getInstance());
         if (!this.vulkanmod$screenStateStack.isEmpty()) {
             this.vulkanmod$screenStateStack.pop().restore();
         }

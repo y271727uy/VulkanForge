@@ -48,11 +48,26 @@ public final class GpuDevice {
 
     public static void registerShaderReloadListener(RegisterClientReloadListenersEvent event) {
         event.registerReloadListener((ResourceManagerReloadListener) resources -> {
+            LegacyPipelines.clear();
             if (instance != null) {
                 RenderSystem.assertOnRenderThread();
                 instance.backend.reloadShaders(resources);
             }
         });
+    }
+
+    /** Compiles a custom pipeline before a caller starts work that needs it. */
+    public boolean preparePipeline(RenderPipeline pipeline) {
+        RenderSystem.assertOnRenderThread();
+        return !pipeline.isCustom() || this.backend.preparePipeline(pipeline);
+    }
+
+    /** Releases a custom pipeline if it was compiled by the current device. */
+    public static void discardPipeline(RenderPipeline pipeline) {
+        if (instance != null && pipeline.isCustom()) {
+            RenderSystem.assertOnRenderThread();
+            instance.backend.discardPipeline(pipeline);
+        }
     }
 
     public String getBackendName() {
@@ -95,6 +110,14 @@ public final class GpuDevice {
         return new GpuTextureView(texture, baseMipLevel, mipLevelCount);
     }
 
+    /**
+     * Whether pipelines may declare storage buffers ({@code layout(std430) buffer} blocks). Always true on Vulkan;
+     * OpenGL needs 4.3. Callers using them should keep a path for devices without.
+     */
+    public boolean supportsStorageBuffers() {
+        return this.backend.supportsStorageBuffers();
+    }
+
     public boolean supportsDebugGroups() {
         return this.backend.supportsDebugGroups();
     }
@@ -104,8 +127,12 @@ public final class GpuDevice {
             throw new IllegalArgumentException("Buffer usage must not be empty");
         }
         if ((usage & GpuBuffer.USAGE_MAP_READ) != 0
-                && (usage & (GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_INDEX)) != 0) {
+                && (usage & (GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_INDEX | GpuBuffer.USAGE_STORAGE
+                        | GpuBuffer.USAGE_STREAM)) != 0) {
             throw new IllegalArgumentException("USAGE_MAP_READ buffers cannot be used for drawing");
+        }
+        if ((usage & GpuBuffer.USAGE_STORAGE) != 0 && !this.backend.supportsStorageBuffers()) {
+            throw new IllegalArgumentException(this.getBackendName() + " does not support storage buffers");
         }
         if (!data.hasRemaining()) {
             throw new IllegalArgumentException("Buffer data must not be empty");

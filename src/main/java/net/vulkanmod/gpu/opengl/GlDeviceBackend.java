@@ -18,6 +18,7 @@ import net.vulkanmod.gpu.backend.ShaderPipelineCache;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
@@ -73,6 +74,11 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
     }
 
     @Override
+    public boolean supportsStorageBuffers() {
+        return GL.getCapabilities().OpenGL43;
+    }
+
+    @Override
     public boolean supportsDebugGroups() {
         return GL.getCapabilities().GL_KHR_debug;
     }
@@ -101,27 +107,30 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
         GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, id);
         GlStateManager._glBufferData(GL15.GL_ARRAY_BUFFER, data,
                 (usage & GpuBuffer.USAGE_MAP_READ) != 0 ? GL15.GL_STREAM_READ
+                        : (usage & GpuBuffer.USAGE_STREAM) != 0 ? GL15.GL_STREAM_DRAW
                         : (usage & GpuBuffer.USAGE_COPY_DST) != 0 ? GL15.GL_DYNAMIC_DRAW : GL15.GL_STATIC_DRAW);
         GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
         return new GlBuffer(usage, data.remaining(), id);
     }
 
     @Override
-    public void writeToTexture(GpuTexture texture, ByteBuffer pixels, int mipLevel, int x, int y, int width, int height) {
+    public void writeToTexture(GpuTexture texture, ByteBuffer pixels, int mipLevel, int x, int y, int width, int height,
+                               int rowLength) {
         GlTexture glTexture = (GlTexture) texture;
         if (mipLevel == 0 || (x == 0 && y == 0 && width == texture.width(mipLevel) && height == texture.height(mipLevel))) {
-            uploadLevel(glTexture, pixels, mipLevel, x, y, width, height);
+            uploadLevel(glTexture, pixels, mipLevel, x, y, width, height, rowLength);
             return;
         }
         // This also works on drivers that accept a direct non-base subimage upload but leave stale texels.
         try (GlTexture upload = new GlTexture(this, texture.label() + " mip upload",
                 GpuTexture.USAGE_COPY_SRC, texture.format(), width, height, 1)) {
-            uploadLevel(upload, pixels, 0, 0, 0, width, height);
+            uploadLevel(upload, pixels, 0, 0, 0, width, height, rowLength);
             this.copyTextureToTexture(upload, glTexture, 0, mipLevel, 0, 0, x, y, width, height);
         }
     }
 
-    private static void uploadLevel(GlTexture texture, ByteBuffer pixels, int level, int x, int y, int width, int height) {
+    private static void uploadLevel(GlTexture texture, ByteBuffer pixels, int level, int x, int y, int width, int height,
+                                    int rowLength) {
         GlTextureFormat format = GlTextureFormat.of(texture.format());
         int previousTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         int previousUnpackBuffer = GL11.glGetInteger(GL21.GL_PIXEL_UNPACK_BUFFER_BINDING);
@@ -131,6 +140,9 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
             GlStateManager._glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, 0);
             GlStateManager._bindTexture(texture.id);
             setTightPixelStore(UNPACK_PARAMETERS);
+            if (rowLength != width) {
+                GlStateManager._pixelStore(GL12.GL_UNPACK_ROW_LENGTH, rowLength);
+            }
             if (level == 0) {
                 GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, x, y, width, height,
                         format.pixelFormat(), format.pixelType(), nativePixels);
@@ -222,6 +234,25 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
         }
     }
 
+    @Override
+    public void readTexture(GpuTexture source, int mipLevel, int x, int y, int width, int height, ByteBuffer destination) {
+        int framebuffer = this.textureFramebuffer((GlTexture) source, mipLevel);
+        int previousRead = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+        int previousPackBuffer = GL11.glGetInteger(GL21.GL_PIXEL_PACK_BUFFER_BINDING);
+        int[] previousPack = savePixelStore(PACK_PARAMETERS);
+        try {
+            GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, framebuffer);
+            GlStateManager._glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER, 0);
+            setTightPixelStore(PACK_PARAMETERS);
+            GlTextureFormat format = GlTextureFormat.of(source.format());
+            GL11.glReadPixels(x, y, width, height, format.pixelFormat(), format.pixelType(), destination);
+        } finally {
+            restorePixelStore(PACK_PARAMETERS, previousPack);
+            GlStateManager._glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER, previousPackBuffer);
+            GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousRead);
+        }
+    }
+
     private void onRenderTick(TickEvent.RenderTickEvent event) {
         if (event.phase != TickEvent.Phase.START) {
             return;
@@ -255,6 +286,10 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
     @Override
     public void writeToBuffer(GpuBuffer buffer, long offset, ByteBuffer data) {
         GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, ((GlBuffer) buffer).id);
+        if ((buffer.usage() & GpuBuffer.USAGE_STREAM) != 0 && offset == 0 && data.remaining() == buffer.size()) {
+            // Whole rewrite: orphan the old storage so the driver need not wait for draws still reading it.
+            GL15.glBufferData(GL15.GL_ARRAY_BUFFER, buffer.size(), GL15.GL_STREAM_DRAW);
+        }
         GL15.glBufferSubData(GL15.GL_ARRAY_BUFFER, offset, data);
         GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
     }
@@ -262,6 +297,16 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
     @Nullable
     GlProgram program(RenderPipeline pipeline) {
         return this.programs.get(pipeline);
+    }
+
+    @Override
+    public boolean preparePipeline(RenderPipeline pipeline) {
+        return this.programs.get(pipeline) != null;
+    }
+
+    @Override
+    public void discardPipeline(RenderPipeline pipeline) {
+        this.programs.discard(pipeline);
     }
 
     @Override

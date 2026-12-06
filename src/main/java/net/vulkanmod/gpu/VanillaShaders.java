@@ -17,6 +17,9 @@ public final class VanillaShaders {
     }
 
     public static ShaderInstance resolve(RenderPipeline pipeline) {
+        if (pipeline.shaderInstance() != null) {
+            return pipeline.shaderInstance();
+        }
         ShaderInstance shader = Minecraft.getInstance().gameRenderer.getShader(pipeline.shader());
         if (shader == null) {
             throw new IllegalStateException("Unknown core shader '" + pipeline.shader() + "' for pipeline " + pipeline.location());

@@ -10,6 +10,7 @@ import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -19,7 +20,8 @@ import java.util.Objects;
 
 /**
  * A sequence of draws into one framebuffer. Each draw uses the full state of the current {@link RenderPipeline};
- * state set by a pass is left in place when it closes, as later legacy rendering sets its own.
+ * the fixed-function state legacy rendering last set (blend, depth, colour mask, cull) is back in place once the
+ * pass closes, since vanilla code assumes values such as its LEQUAL depth test persist.
  * <p>
  * Shader values: the projection ({@link #setProjection}) and the {@link DynamicTransforms} belong to the pass and
  * are not shared with legacy rendering. Unset, a draw takes them from RenderSystem as it is at that draw.
@@ -35,7 +37,10 @@ public final class RenderPass implements AutoCloseable {
     private VertexFormat.IndexType indexType;
     @Nullable private Matrix4fc projection;
     @Nullable private DynamicTransforms transforms;
+    private final Map<String, GpuTextureView> textureBindings = new HashMap<>();
+    private final String[] samplerNames = new String[12];
     private final Map<String, UniformValue> uniformOverrides = new HashMap<>();
+    private final Map<String, GpuBuffer> storageBuffers = new HashMap<>();
     private boolean closed;
 
     RenderPass(RenderPassBackend backend, GpuDeviceBackend device, Runnable onClose) {
@@ -76,15 +81,26 @@ public final class RenderPass implements AutoCloseable {
         this.checkOpen();
         this.pipeline = Objects.requireNonNull(pipeline, "pipeline");
         this.backend.setPipeline(pipeline);
+        for (int slot = 0; slot < this.samplerNames.length; slot++) {
+            this.samplerNames[slot] = "Sampler" + slot;
+        }
+        if (pipeline.isCustom()) {
+            for (String sampler : pipeline.samplers()) {
+                this.samplerNames[pipeline.samplerSlot(sampler)] = sampler;
+            }
+        }
+        for (int slot = 0; slot < this.samplerNames.length; slot++) {
+            this.backend.bindTexture(slot, this.textureBindings.get(this.samplerNames[slot]));
+        }
     }
 
     /**
-     * Binds a texture to one of the core shader samplers ({@code Sampler0}..{@code Sampler11}), overriding the
-     * RenderSystem texture for draws in this pass; {@code null} goes back to the RenderSystem texture.
+     * Binds a numbered sampler or a name declared by a custom pipeline. A null view clears this pass's override.
+     * Numbered samplers otherwise read from RenderSystem.
      */
     public void bindTexture(String samplerName, @Nullable GpuTextureView view) {
         this.checkOpen();
-        int index = RenderPipeline.samplerIndex(samplerName);
+        RenderPipeline.validateSamplerName(samplerName);
         if (view != null) {
             if (view.isClosed()) {
                 throw new IllegalArgumentException("Texture is closed: " + view.texture().label());
@@ -93,7 +109,33 @@ public final class RenderPass implements AutoCloseable {
                 throw new IllegalArgumentException("Texture was not created with USAGE_TEXTURE_BINDING: " + view.texture().label());
             }
         }
-        this.backend.bindTexture(index, view);
+        if (view == null) {
+            this.textureBindings.remove(samplerName);
+        } else {
+            this.textureBindings.put(samplerName, view);
+        }
+        for (int slot = 0; slot < this.samplerNames.length; slot++) {
+            if (samplerName.equals(this.samplerNames[slot])) {
+                this.backend.bindTexture(slot, view);
+                break;
+            }
+        }
+    }
+
+    /**
+     * Binds a buffer to one of the pipeline's storage blocks ({@link RenderPipeline.Builder#withStorageBuffer}) for
+     * later draws in this pass; {@code null} unbinds it. Writing the buffer later is safe: draws recorded before
+     * keep the earlier contents.
+     */
+    public void bindStorageBuffer(String name, @Nullable GpuBuffer buffer) {
+        this.checkOpen();
+        Objects.requireNonNull(name, "name");
+        if (buffer == null) {
+            this.storageBuffers.remove(name);
+            return;
+        }
+        checkDrawBuffer(buffer, GpuBuffer.USAGE_STORAGE, "STORAGE");
+        this.storageBuffers.put(name, buffer);
     }
 
     /** Overrides a custom uniform for subsequent draws in this pass. Matrix components are column-major. */
@@ -155,12 +197,28 @@ public final class RenderPass implements AutoCloseable {
      * the primitives the mode is drawn as ({@code QUADS} draw as triangles, like vanilla's own index buffers).
      */
     public void drawIndexed(int baseVertex, int firstIndex, int indexCount) {
+        this.drawIndexed(baseVertex, firstIndex, indexCount, 1);
+    }
+
+    /**
+     * Draws the index range {@code instanceCount} times. Shaders tell instances apart with {@code gl_InstanceID},
+     * counted from 0 in every draw, and usually read per-instance data from a storage buffer.
+     */
+    public void drawIndexed(int baseVertex, int firstIndex, int indexCount, int instanceCount) {
         this.checkDrawable();
+        checkInstanceCount(instanceCount);
         if (this.indexBuffer == null || this.indexBuffer.isClosed()) {
             throw new IllegalStateException("No usable index buffer set");
         }
         checkIndexRange(this.indexBuffer, this.indexType, baseVertex, firstIndex, indexCount);
-        this.backend.drawIndexed(baseVertex, firstIndex, indexCount, this.drawUniforms(this.transforms(), Map.of()));
+        this.backend.drawIndexed(baseVertex, firstIndex, indexCount, instanceCount,
+                this.drawUniforms(this.transforms, Map.of()));
+    }
+
+    private static void checkInstanceCount(int instanceCount) {
+        if (instanceCount <= 0) {
+            throw new IllegalArgumentException("Instance count must be positive, got " + instanceCount);
+        }
     }
 
     /**
@@ -178,7 +236,7 @@ public final class RenderPass implements AutoCloseable {
             checkDrawBuffer(draw.vertexBuffer(), GpuBuffer.USAGE_VERTEX, "VERTEX");
             checkDrawBuffer(draw.indexBuffer(), GpuBuffer.USAGE_INDEX, "INDEX");
             checkIndexRange(draw.indexBuffer(), draw.indexType(), draw.baseVertex(), draw.firstIndex(), draw.indexCount());
-            uniformValues.add(this.drawUniforms(draw.transforms() == null ? this.transforms() : draw.transforms(),
+            uniformValues.add(this.drawUniforms(draw.transforms() == null ? this.transforms : draw.transforms(),
                     this.pipeline.isCustom() ? draw.uniforms() : Map.of()));
         }
         try {
@@ -186,7 +244,7 @@ public final class RenderPass implements AutoCloseable {
                 IndexedDraw draw = entries.get(i);
                 this.backend.setVertexBuffer(draw.vertexBuffer());
                 this.backend.setIndexBuffer(draw.indexBuffer(), draw.indexType());
-                this.backend.drawIndexed(draw.baseVertex(), draw.firstIndex(), draw.indexCount(), uniformValues.get(i));
+                this.backend.drawIndexed(draw.baseVertex(), draw.firstIndex(), draw.indexCount(), 1, uniformValues.get(i));
             }
         } finally {
             this.backend.setVertexBuffer(this.vertexBuffer);
@@ -220,35 +278,61 @@ public final class RenderPass implements AutoCloseable {
         return this.projection != null ? this.projection : new Matrix4f(RenderSystem.getProjectionMatrix());
     }
 
-    private DynamicTransforms transforms() {
-        return this.transforms != null ? this.transforms : DynamicTransforms.fromRenderSystem();
-    }
-
     /** Draws vertices in order; modes without a native primitive (quads...) use generated indices. */
     public void draw(int firstVertex, int vertexCount) {
+        this.draw(firstVertex, vertexCount, 1);
+    }
+
+    /** Draws the vertex range {@code instanceCount} times; see {@link #drawIndexed(int, int, int, int)}. */
+    public void draw(int firstVertex, int vertexCount, int instanceCount) {
         this.checkDrawable();
+        checkInstanceCount(instanceCount);
         long end = ((long) firstVertex + vertexCount) * this.pipeline.vertexFormat().getVertexSize();
         if (firstVertex < 0 || vertexCount <= 0 || end > this.vertexBuffer.size()) {
             throw new IllegalArgumentException("Draw range " + firstVertex + "+" + vertexCount + " is outside the vertex buffer");
         }
-        this.backend.draw(firstVertex, vertexCount, this.drawUniforms(this.transforms(), Map.of()));
+        this.backend.draw(firstVertex, vertexCount, instanceCount, this.drawUniforms(this.transforms, Map.of()));
+    }
+
+    /**
+     * Draws data used up before returning (vanilla's immediate draws): {@code vertexCount} vertices of the
+     * pipeline's format, and {@code indexCount} indices from {@code indices}, or generated ones for the pipeline's
+     * mode when {@code indices} is null.
+     */
+    public void drawStreamed(ByteBuffer vertices, int vertexCount, @Nullable ByteBuffer indices,
+                             VertexFormat.IndexType indexType, int indexCount) {
+        this.checkPipeline();
+        if (vertexCount <= 0 || (long) vertexCount * this.pipeline.vertexFormat().getVertexSize() > vertices.remaining()) {
+            throw new IllegalArgumentException("Streamed draw of " + vertexCount + " vertices exceeds its data");
+        }
+        if (indices != null && (indexCount <= 0 || (long) indexCount * indexType.bytes > indices.remaining())) {
+            throw new IllegalArgumentException("Streamed draw of " + indexCount + " indices exceeds its data");
+        }
+        this.backend.drawStreamed(vertices, vertexCount, indices, indexType, indexCount,
+                this.drawUniforms(this.transforms, Map.of()));
     }
 
     private DrawUniforms drawUniforms(DynamicTransforms transforms, Map<String, UniformValue> overrides) {
+        if (this.pipeline.isLegacy()) {
+            // Legacy uniforms stay as legacy code set them; only explicit pass values override (null otherwise).
+            return new DrawUniforms(this.projection, this.transforms, Map.of(), List.of());
+        }
+        DynamicTransforms resolvedTransforms = transforms != null ? transforms : DynamicTransforms.fromRenderSystem();
         Matrix4fc projection = this.projection();
         for (String name : overrides.keySet()) {
             if (!this.pipeline.uniforms().containsKey(name)) {
                 throw new IllegalArgumentException("Undeclared draw uniform '" + name + "' for " + this.pipeline.location());
             }
         }
+        List<GpuBuffer> storage = this.resolveStorageBuffers();
         if (this.pipeline.uniforms().isEmpty()) {
-            return new DrawUniforms(projection, transforms, Map.of());
+            return new DrawUniforms(projection, resolvedTransforms, Map.of(), storage);
         }
         Map<String, UniformValue> resolved = new HashMap<>();
         this.pipeline.uniforms().forEach((name, type) -> {
             UniformValue value = overrides.getOrDefault(name, this.uniformOverrides.get(name));
             if (value == null) {
-                value = standardUniform(name, projection, transforms);
+                value = standardUniform(name, projection, resolvedTransforms);
             }
             String label = "Uniform '" + name + "' for pipeline " + this.pipeline.location();
             if (value == null) {
@@ -259,7 +343,24 @@ public final class RenderPass implements AutoCloseable {
             }
             resolved.put(name, value);
         });
-        return new DrawUniforms(projection, transforms, Map.copyOf(resolved));
+        return new DrawUniforms(projection, resolvedTransforms, Map.copyOf(resolved), storage);
+    }
+
+    private List<GpuBuffer> resolveStorageBuffers() {
+        List<String> names = this.pipeline.storageBuffers();
+        if (names.isEmpty()) {
+            return List.of();
+        }
+        List<GpuBuffer> buffers = new ArrayList<>(names.size());
+        for (String name : names) {
+            GpuBuffer buffer = this.storageBuffers.get(name);
+            if (buffer == null || buffer.isClosed()) {
+                throw new IllegalStateException("Storage buffer '" + name + "' for pipeline " + this.pipeline.location()
+                        + " is not bound; call bindStorageBuffer before drawing");
+            }
+            buffers.add(buffer);
+        }
+        return List.copyOf(buffers);
     }
 
     private static UniformValue standardUniform(String name, Matrix4fc projection, DynamicTransforms transforms) {

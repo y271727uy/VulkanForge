@@ -60,14 +60,24 @@ public abstract class MNativeImage {
         VulkanImage texture = VTextureSelector.getBoundTexture();
         int sourceComponents = this.format.components();
 
+        boolean api = net.vulkanmod.render.TextureGpuRouting.active(texture, true);
         if (texture != null && texture.formatSize == 4 && sourceComponents != 4) {
             ByteBuffer converted = vulkanmod$convertToRgba(unpackSkipPixels, unpackSkipRows, widthIn, heightIn);
 
             try {
-                VTextureSelector.uploadSubTexture(level, widthIn, heightIn, xOffset, yOffset, 0, 0, widthIn, converted);
+                if (api) {
+                    net.vulkanmod.render.TextureGpuRouting.upload(texture, level, xOffset, yOffset, widthIn, heightIn,
+                            converted, widthIn);
+                } else {
+                    VTextureSelector.uploadSubTexture(level, widthIn, heightIn, xOffset, yOffset, 0, 0, widthIn, converted);
+                }
             } finally {
                 MemoryUtil.memFree(converted);
             }
+        } else if (api) {
+            long skip = ((long) unpackSkipRows * this.width + unpackSkipPixels) * sourceComponents;
+            net.vulkanmod.render.TextureGpuRouting.upload(texture, level, xOffset, yOffset, widthIn, heightIn,
+                    MemoryUtil.memByteBuffer(this.pixels + skip, (int) (this.size - skip)), this.width);
         } else {
             VTextureSelector.uploadSubTexture(level, widthIn, heightIn, xOffset, yOffset, unpackSkipRows, unpackSkipPixels, this.width, this.vulkanmod$buffer);
         }
@@ -144,7 +154,13 @@ public abstract class MNativeImage {
     public void downloadTexture(int level, boolean removeAlpha) {
         RenderSystem.assertOnRenderThread();
 
-        ImageUtil.downloadTexture(VTextureSelector.getBoundTexture(0), this.pixels);
+        if (net.vulkanmod.render.TextureGpuRouting.active(VTextureSelector.getBoundTexture(0), false)) {
+            // GL semantics: the requested level, at this image's size.
+            net.vulkanmod.render.TextureGpuRouting.read(VTextureSelector.getBoundTexture(0), level, 0, 0,
+                    this.width, this.height, this.pixels);
+        } else {
+            ImageUtil.downloadTexture(VTextureSelector.getBoundTexture(0), this.pixels);
+        }
 
         if (removeAlpha && this.format.hasAlpha()) {
             if (this.format != NativeImage.Format.RGBA) {

@@ -35,8 +35,6 @@ public abstract class ForgeGuiOverlayM {
         graphics.flush();
         net.vulkanmod.internal.extension.ExtensionBootstrap.fireOverlay(
                 net.vulkanmod.api.overlay.OverlayStage.HUD, partialTick, -1, -1);
-        net.vulkanmod.internal.overlay.OverlaySmokeHarness.capturePending(
-                net.minecraft.client.Minecraft.getInstance());
         if (!this.vulkanmod$overlayHudStateStack.isEmpty()) {
             this.vulkanmod$overlayHudStateStack.pop().restore();
         }

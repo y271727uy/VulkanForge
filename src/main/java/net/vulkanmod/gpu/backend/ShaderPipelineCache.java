@@ -93,6 +93,16 @@ public final class ShaderPipelineCache<T> {
         }
     }
 
+    public void discard(RenderPipeline pipeline) {
+        Entry<T> entry = this.entries.get(pipeline.location());
+        if (entry != null && entry.pipeline() == pipeline) {
+            this.entries.remove(pipeline.location());
+            if (entry.compiled() != null) {
+                this.retire.accept(entry.compiled());
+            }
+        }
+    }
+
     public void close() {
         this.entries.values().forEach(entry -> {
             if (entry.compiled() != null) {

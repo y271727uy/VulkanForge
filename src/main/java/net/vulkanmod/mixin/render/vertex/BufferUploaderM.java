@@ -27,6 +27,15 @@ public class BufferUploaderM {
     public static void drawWithShader(BufferBuilder.RenderedBuffer renderedBuffer) {
         RenderSystem.assertOnRenderThread();
 
+        if (net.vulkanmod.render.LegacyGpuRouting.ENABLED) {
+            try {
+                net.vulkanmod.render.LegacyGpuRouting.drawImmediate(renderedBuffer, true);
+            } finally {
+                renderedBuffer.release();
+            }
+            return;
+        }
+
         try {
             BufferBuilder.DrawState drawState = renderedBuffer.drawState();
             if (drawState.vertexCount() <= 0) {
@@ -93,6 +102,15 @@ public class BufferUploaderM {
     @Overwrite
     public static void draw(BufferBuilder.RenderedBuffer renderedBuffer) {
         RenderSystem.assertOnRenderThread();
+
+        if (net.vulkanmod.render.LegacyGpuRouting.ENABLED) {
+            try {
+                net.vulkanmod.render.LegacyGpuRouting.drawImmediate(renderedBuffer, false);
+            } finally {
+                renderedBuffer.release();
+            }
+            return;
+        }
 
         try {
             BufferBuilder.DrawState drawState = renderedBuffer.drawState();
