@@ -7,7 +7,7 @@ src = open(root + '/src/main/java/net/vulkanmod/integration/opengl/GlCoreFunctio
 T = {'int':'I','float':'F','double':'D','boolean':'Z','long':'J','void':'V',
      'ByteBuffer':'Ljava/nio/ByteBuffer;','IntBuffer':'Ljava/nio/IntBuffer;','CharSequence':'Ljava/lang/CharSequence;',
      'GLDebugMessageCallbackI':'Lorg/lwjgl/opengl/GLDebugMessageCallbackI;',
-     'FloatBuffer':'Ljava/nio/FloatBuffer;','float[]':'[F','int[]':'[I'}
+     'FloatBuffer':'Ljava/nio/FloatBuffer;','float[]':'[F','int[]':'[I','String':'Ljava/lang/String;'}
 FQ = {'ByteBuffer':'java.nio.ByteBuffer','IntBuffer':'java.nio.IntBuffer','FloatBuffer':'java.nio.FloatBuffer',
       'GLDebugMessageCallbackI':'org.lwjgl.opengl.GLDebugMessageCallbackI'}
 funcs = []
@@ -58,6 +58,9 @@ if CB in d:
     # restore the hand-written anchor (last entry, no trailing comma) so the block can be re-inserted
     d = d.replace('java.util.Map.entry("glGetIntegerv", new Counters()),\n    );',
                   'java.util.Map.entry("glGetIntegerv", new Counters())\n    );')
+# Hand-written counters (e.g. glGetProgramInfoLog(II)) already cover overloads sharing their name; a duplicate key
+# would make Map.ofEntries fail at class initialisation.
+hand_counters = set(re.findall(r'Map\.entry\("(\w+)"', d))
 def jt(t): return FQ.get(t, t)
 body = [BEGIN]
 for name, desc, ret, ps in funcs:
@@ -74,7 +77,7 @@ d = d.replace(anchor, ''.join(body) + anchor)
 canchor = '            java.util.Map.entry("glGetIntegerv", new Counters())\n'
 assert canchor in d
 d = d.replace(canchor, '            java.util.Map.entry("glGetIntegerv", new Counters()),\n' + CB +
-              ',\n'.join(f'            java.util.Map.entry("{n}", new Counters())' for n in names) + '\n' + CE)
+              ',\n'.join(f'            java.util.Map.entry("{n}", new Counters())' for n in names if n not in hand_counters) + '\n' + CE)
 open(dp, 'w', encoding='utf-8', newline='\n').write(d)
 # test stub
 stub = ['package net.vulkanmod.integration.opengl;',
@@ -86,7 +89,7 @@ stub = ['package net.vulkanmod.integration.opengl;',
         '        if (GlProgramRuntime.failure != null) throw GlProgramRuntime.failure;',
         '        if (GlProgramRuntime.linkageFailure != null) throw GlProgramRuntime.linkageFailure;',
         '    }']
-RET = {'int':'GlProgramRuntime.intResult', 'boolean':'GlProgramRuntime.intResult != 0', 'ByteBuffer':'MAPPED'}
+RET = {'int':'GlProgramRuntime.intResult', 'boolean':'GlProgramRuntime.intResult != 0', 'ByteBuffer':'MAPPED', 'String':'GlProgramRuntime.stringResult'}
 for name, desc, ret, ps in funcs:
     sig = ', '.join(jt(t) + ' ' + n for t, n in ps)
     args = ''.join(', ' + n for _, n in ps)

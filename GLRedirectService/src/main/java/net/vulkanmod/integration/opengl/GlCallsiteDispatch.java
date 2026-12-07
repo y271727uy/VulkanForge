@@ -55,6 +55,7 @@ public final class GlCallsiteDispatch {
             java.util.Map.entry("glBindBufferBase", new Counters()),
             java.util.Map.entry("glBindBufferRange", new Counters()),
             java.util.Map.entry("glBindRenderbuffer", new Counters()),
+            java.util.Map.entry("glBindSampler", new Counters()),
             java.util.Map.entry("glBindTexture", new Counters()),
             java.util.Map.entry("glBindVertexArray", new Counters()),
             java.util.Map.entry("glBlendEquation", new Counters()),
@@ -80,6 +81,8 @@ public final class GlCallsiteDispatch {
             java.util.Map.entry("glDeleteVertexArrays", new Counters()),
             java.util.Map.entry("glDepthFunc", new Counters()),
             java.util.Map.entry("glDepthMask", new Counters()),
+            java.util.Map.entry("glFinish", new Counters()),
+            java.util.Map.entry("glFlush", new Counters()),
             java.util.Map.entry("glFramebufferRenderbuffer", new Counters()),
             java.util.Map.entry("glFramebufferTexture2D", new Counters()),
             java.util.Map.entry("glFrontFace", new Counters()),
@@ -92,6 +95,7 @@ public final class GlCallsiteDispatch {
             java.util.Map.entry("glGetBufferSubData", new Counters()),
             java.util.Map.entry("glGetError", new Counters()),
             java.util.Map.entry("glGetInteger", new Counters()),
+            java.util.Map.entry("glGetString", new Counters()),
             java.util.Map.entry("glGetTexImage", new Counters()),
             java.util.Map.entry("glGetTexLevelParameteri", new Counters()),
             java.util.Map.entry("glGetTexParameteri", new Counters()),
@@ -99,20 +103,36 @@ public final class GlCallsiteDispatch {
             java.util.Map.entry("glHint", new Counters()),
             java.util.Map.entry("glIsEnabled", new Counters()),
             java.util.Map.entry("glLineWidth", new Counters()),
+            java.util.Map.entry("glLoadIdentity", new Counters()),
+            java.util.Map.entry("glLoadMatrixf", new Counters()),
             java.util.Map.entry("glMapBuffer", new Counters()),
+            java.util.Map.entry("glMatrixMode", new Counters()),
+            java.util.Map.entry("glMultMatrixf", new Counters()),
+            java.util.Map.entry("glOrtho", new Counters()),
             java.util.Map.entry("glPixelStorei", new Counters()),
             java.util.Map.entry("glPolygonOffset", new Counters()),
             java.util.Map.entry("glPopDebugGroup", new Counters()),
+            java.util.Map.entry("glPopMatrix", new Counters()),
             java.util.Map.entry("glPushDebugGroup", new Counters()),
+            java.util.Map.entry("glPushMatrix", new Counters()),
             java.util.Map.entry("glRenderbufferStorage", new Counters()),
+            java.util.Map.entry("glRotated", new Counters()),
+            java.util.Map.entry("glRotatef", new Counters()),
+            java.util.Map.entry("glScaled", new Counters()),
+            java.util.Map.entry("glScalef", new Counters()),
             java.util.Map.entry("glShaderStorageBlockBinding", new Counters()),
             java.util.Map.entry("glStencilFunc", new Counters()),
+            java.util.Map.entry("glStencilFuncSeparate", new Counters()),
             java.util.Map.entry("glStencilMask", new Counters()),
+            java.util.Map.entry("glStencilMaskSeparate", new Counters()),
             java.util.Map.entry("glStencilOp", new Counters()),
+            java.util.Map.entry("glStencilOpSeparate", new Counters()),
             java.util.Map.entry("glTexImage2D", new Counters()),
             java.util.Map.entry("glTexParameterf", new Counters()),
             java.util.Map.entry("glTexParameteri", new Counters()),
             java.util.Map.entry("glTexSubImage2D", new Counters()),
+            java.util.Map.entry("glTranslated", new Counters()),
+            java.util.Map.entry("glTranslatef", new Counters()),
             java.util.Map.entry("glUniformBlockBinding", new Counters()),
             java.util.Map.entry("glUnmapBuffer", new Counters()),
             java.util.Map.entry("glViewport", new Counters()),
@@ -641,6 +661,94 @@ public final class GlCallsiteDispatch {
 
     public static void glDeleteVertexArrays(int array) {
         runService("glDeleteVertexArrays", () -> GlCoreFunctions.glDeleteVertexArrays(array));
+    }
+
+    public static void glFlush() {
+        runService("glFlush", () -> GlCoreFunctions.glFlush());
+    }
+
+    public static void glFinish() {
+        runService("glFinish", () -> GlCoreFunctions.glFinish());
+    }
+
+    public static String glGetString(int name) {
+        return callService("glGetString", () -> GlCoreFunctions.glGetString(name));
+    }
+
+    public static String glGetShaderInfoLog(int shader) {
+        return callService("glGetShaderInfoLog", () -> GlCoreFunctions.glGetShaderInfoLog(shader));
+    }
+
+    public static String glGetProgramInfoLog(int program) {
+        return callService("glGetProgramInfoLog", () -> GlCoreFunctions.glGetProgramInfoLog(program));
+    }
+
+    public static void glStencilFuncSeparate(int face, int function, int reference, int mask) {
+        runService("glStencilFuncSeparate", () -> GlCoreFunctions.glStencilFuncSeparate(face, function, reference, mask));
+    }
+
+    public static void glStencilMaskSeparate(int face, int mask) {
+        runService("glStencilMaskSeparate", () -> GlCoreFunctions.glStencilMaskSeparate(face, mask));
+    }
+
+    public static void glStencilOpSeparate(int face, int fail, int depthFail, int pass) {
+        runService("glStencilOpSeparate", () -> GlCoreFunctions.glStencilOpSeparate(face, fail, depthFail, pass));
+    }
+
+    public static void glBindSampler(int unit, int sampler) {
+        runService("glBindSampler", () -> GlCoreFunctions.glBindSampler(unit, sampler));
+    }
+
+    public static void glMatrixMode(int mode) {
+        runService("glMatrixMode", () -> GlCoreFunctions.glMatrixMode(mode));
+    }
+
+    public static void glPushMatrix() {
+        runService("glPushMatrix", () -> GlCoreFunctions.glPushMatrix());
+    }
+
+    public static void glPopMatrix() {
+        runService("glPopMatrix", () -> GlCoreFunctions.glPopMatrix());
+    }
+
+    public static void glLoadIdentity() {
+        runService("glLoadIdentity", () -> GlCoreFunctions.glLoadIdentity());
+    }
+
+    public static void glOrtho(double left, double right, double bottom, double top, double zNear, double zFar) {
+        runService("glOrtho", () -> GlCoreFunctions.glOrtho(left, right, bottom, top, zNear, zFar));
+    }
+
+    public static void glTranslatef(float x, float y, float z) {
+        runService("glTranslatef", () -> GlCoreFunctions.glTranslatef(x, y, z));
+    }
+
+    public static void glTranslated(double x, double y, double z) {
+        runService("glTranslated", () -> GlCoreFunctions.glTranslated(x, y, z));
+    }
+
+    public static void glScalef(float x, float y, float z) {
+        runService("glScalef", () -> GlCoreFunctions.glScalef(x, y, z));
+    }
+
+    public static void glScaled(double x, double y, double z) {
+        runService("glScaled", () -> GlCoreFunctions.glScaled(x, y, z));
+    }
+
+    public static void glRotatef(float angle, float x, float y, float z) {
+        runService("glRotatef", () -> GlCoreFunctions.glRotatef(angle, x, y, z));
+    }
+
+    public static void glRotated(double angle, double x, double y, double z) {
+        runService("glRotated", () -> GlCoreFunctions.glRotated(angle, x, y, z));
+    }
+
+    public static void glMultMatrixf(java.nio.FloatBuffer matrix) {
+        runService("glMultMatrixf", () -> GlCoreFunctions.glMultMatrixf(matrix));
+    }
+
+    public static void glLoadMatrixf(java.nio.FloatBuffer matrix) {
+        runService("glLoadMatrixf", () -> GlCoreFunctions.glLoadMatrixf(matrix));
     }
 
     public static void glPushDebugGroup(int source, int id, CharSequence message) {

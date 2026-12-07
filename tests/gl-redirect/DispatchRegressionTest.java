@@ -182,7 +182,7 @@ public final class DispatchRegressionTest {
         }
         GlProgramRuntime.intResult = 73;
         // 29 audited program/state services + getCapabilities + 91 generated LWJGL-shaped adapters.
-        check(methods == 121, "all 121 strict services exercised: " + methods);
+        check(methods == 143, "all 143 strict services exercised: " + methods);
     }
 
     private static void testCapabilities() {

@@ -78,6 +78,7 @@ $bufferSources = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'buffer-s
 $bufferSources += @('src/main/java/net/vulkanmod/gl/VkGlBuffer.java',
     'src/main/java/net/vulkanmod/gl/GlBufferLimits.java',
     'src/main/java/net/vulkanmod/integration/opengl/GlCompatErrors.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlCompatStrings.java',
     'src/main/java/net/vulkanmod/integration/opengl/GlBufferUniformBlock.java',
     'src/main/java/net/vulkanmod/integration/opengl/shader/GlUniformBlocks.java',
     'tests/gl-redirect/UniformBlockLayoutRegressionTest.java',

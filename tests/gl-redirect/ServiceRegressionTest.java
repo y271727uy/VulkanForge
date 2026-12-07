@@ -72,7 +72,16 @@ public final class ServiceRegressionTest implements Opcodes {
         check(!rules.isMapped("org/lwjgl/opengl/GL30C", "glMapBufferRange", "(IJJI)Ljava/nio/ByteBuffer;"),
                 "mapBufferRange remains an explicit gap");
         check(!rules.isMapped("org/lwjgl/opengl/GL11", "glBindTexture", "(IJ)V"), "family keeps the exact descriptor");
-        check(!rules.isMapped("org/lwjgl/opengl/GL11", "glFinish", "()V"), "glFinish stays a gap: no truthful completion semantics");
+        check(rules.isMapped("org/lwjgl/opengl/GL11", "glFinish", "()V"), "glFinish mapped to real submit-and-wait completion");
+        check(!rules.isMapped("org/lwjgl/opengl/GL33", "glGenSamplers", "()I"), "sampler objects stay a gap");
+        check(rules.isMapped("org/lwjgl/opengl/GL20C", "glAttachShader", "(II)V")
+                && rules.isMapped("org/lwjgl/opengl/GL43", "glDeleteShader", "(I)V"), "shader attach/delete widened to the family");
+        for (String removed : List.of("glMatrixMode(I)V", "glPushMatrix()V", "glOrtho(DDDDDD)V", "glTranslatef(FFF)V",
+                "glMultMatrixf(Ljava/nio/FloatBuffer;)V")) {
+            int split = removed.indexOf('(');
+            check(rules.isMapped("org/lwjgl/opengl/GL11", removed.substring(0, split), removed.substring(split)),
+                    "core-profile-removed command mapped (INVALID_OPERATION, no effect): " + removed);
+        }
         check(rules.isMapped(GlRedirectRules.GL_STATE_MANAGER, "glAttachShader", "(II)V")
                 && !rules.isMapped(GlRedirectRules.GL_STATE_MANAGER, "glBindTexture", "(II)V"), "GlStateManager stays exact");
         for (String prefix : List.of("net.raphimc.immediatelyfast.Foo", "me.srrapero720.chloride.Foo", "com.moepus.flerovium.Foo",
@@ -124,12 +133,12 @@ public final class ServiceRegressionTest implements Opcodes {
 
         ClassNode mixed = newClass("thirdparty/Mixed");
         direct(mixed, "bind", "org/lwjgl/opengl/GL30", "glBindFramebuffer", "(II)V");
-        direct(mixed, "gen", "org/lwjgl/opengl/GL11", "glFinish", "()V");
+        direct(mixed, "gen", "org/lwjgl/opengl/GL33", "glGenSamplers", "()I");
         byte[] before = bytes(mixed);
         result = rewriter.rewrite(mixed);
         check(result.outcome() == GlCallRewriter.Outcome.INCOMPLETE && result.unmapped() == 1, "mixed class incomplete: " + result);
         check(Arrays.equals(before, bytes(mixed)), "incomplete class bytecode untouched");
-        check(result.missing().equals(List.of("org/lwjgl/opengl/GL11.glFinish()V")), "missing signature reported: " + result.missing());
+        check(result.missing().equals(List.of("org/lwjgl/opengl/GL33.glGenSamplers()I")), "missing signature reported: " + result.missing());
         check(result.direct() == 0, "no rewrite counted for an incomplete class");
 
         ClassNode wrongShape = newClass("thirdparty/WrongShape");

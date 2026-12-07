@@ -289,7 +289,7 @@ public final class GlRedirectRegressionTest implements Opcodes {
         Harness h = new Harness();
         ScriptObjectMirror data = (ScriptObjectMirror) h.engine.get("__mapping");
         ScriptObjectMirror mappings = (ScriptObjectMirror) data.get("mappings");
-        check(mappings.size() == 124, "full approved mapping count: " + mappings.size());
+        check(mappings.size() == 148, "full approved mapping count: " + mappings.size());
         ClassNode node = newClass(FIXTURE);
         List<String> names = new ArrayList<>();
         List<String> descriptors = new ArrayList<>();
@@ -326,8 +326,8 @@ public final class GlRedirectRegressionTest implements Opcodes {
             lambda.instructions.add(new InsnNode(ARETURN));
         }
         h.transform(node);
-        check(redirectedCount(node) == 250, "all 124 sources direct/LDC plus two original-style shader create indy handles");
-        check(summaryCounter(2) == 124 && summaryCounter(3) == 124 && summaryCounter(5) == 0,
+        check(redirectedCount(node) == 298, "all 148 sources direct/LDC plus two original-style shader create indy handles");
+        check(summaryCounter(2) == 148 && summaryCounter(3) == 148 && summaryCounter(5) == 0,
                 "complete surface summary includes exact MC source aliases");
         byte[] classfile = bytes(node);
         StringWriter errors = new StringWriter();
@@ -545,8 +545,9 @@ public final class GlRedirectRegressionTest implements Opcodes {
         addDirect(mixed, "bind", "GL30", true);
         addLdc(mixed, "handle", "GL30", false);
         MethodNode gap = method(mixed, "gap", "()V");
-        // glFinish stays unmapped: there is no truthful GPU-completion semantics behind it yet.
-        gap.instructions.add(new MethodInsnNode(INVOKESTATIC, "org/lwjgl/opengl/GL11", "glFinish", "()V", false));
+        // Sampler objects are not implemented: glGenSamplers stays unmapped.
+        gap.instructions.add(new MethodInsnNode(INVOKESTATIC, "org/lwjgl/opengl/GL33", "glGenSamplers", "()I", false));
+        gap.instructions.add(new InsnNode(POP));
         gap.instructions.add(new InsnNode(RETURN));
         byte[] before = bytes(mixed);
         h.transform(mixed);
@@ -555,7 +556,7 @@ public final class GlRedirectRegressionTest implements Opcodes {
         check(logsContain("reason=incomplete") || logsContain("incomplete"), "incomplete reason logged");
         check(summaryCounter(2) == 0 && summaryCounter(3) == 0 && summaryCounter(5) == 1, "summary reports zero rewrites, one gap");
         check(ASMAPI.EVENTS.stream().anyMatch(e -> e.template().startsWith("VULKANMOD_GL_REDIRECT_MISSING")
-                && String.valueOf(e.arguments()[1]).contains("org/lwjgl/opengl/GL11.glFinish()V")), "missing signature reported");
+                && String.valueOf(e.arguments()[1]).contains("org/lwjgl/opengl/GL33.glGenSamplers()I")), "missing signature reported");
 
         // An unmapped GlStateManager call is already Vulkan-backed and must not block an otherwise covered class.
         Harness gsm = new Harness();

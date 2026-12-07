@@ -14,11 +14,9 @@ final class SemanticGlProviderStrings implements GlProviderStrings {
     private boolean freed;
 
     SemanticGlProviderStrings() {
-        pin(GL11.GL_VENDOR, "VulkanMod");
-        pin(GL11.GL_RENDERER, "VulkanMod Vulkan Compatibility Renderer");
-        pin(GL11.GL_VERSION, "3.0 VulkanMod Compatibility");
-        pin(GL20.GL_SHADING_LANGUAGE_VERSION, "1.50 VulkanMod Compatibility");
-        pin(GL11.GL_EXTENSIONS, "");
+        for (int name : new int[]{GL11.GL_VENDOR, GL11.GL_RENDERER, GL11.GL_VERSION, GL20.GL_SHADING_LANGUAGE_VERSION, GL11.GL_EXTENSIONS}) {
+            pin(name, GlCompatStrings.get(name));
+        }
     }
 
     private void pin(int name, String value) {

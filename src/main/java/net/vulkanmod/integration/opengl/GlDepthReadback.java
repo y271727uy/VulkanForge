@@ -4,7 +4,6 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import net.vulkanmod.gl.VkGlFramebuffer;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.VRenderSystem;
-import net.vulkanmod.vulkan.shader.Pipeline;
 import net.vulkanmod.vulkan.texture.ImageUtil;
 import net.vulkanmod.vulkan.texture.VulkanImage;
 
@@ -47,34 +46,10 @@ public final class GlDepthReadback {
                 // do not clamp, synthesize a depth, flush, or claim a completed GPU read.
                 return;
             }
-            int readId = state.readFramebuffer(), drawId = state.drawFramebuffer();
-            Pipeline pipeline = renderer.getBoundPipeline();
-            int vx = state.viewportX(), vy = state.viewportY(), vw = state.viewportWidth(), vh = state.viewportHeight();
-            int sx = state.scissorX(), sy = state.scissorY(), sw = state.scissorWidth(), sh = state.scissorHeight();
-            boolean scissor = state.scissorEnabled();
-            boolean cull = state.cullEnabled();
-            Renderer.Scissor physicalScissor = Renderer.getScissor();
-            float depth;
-            // This submits and waits all recorded scene draws, then leaves a fresh command buffer without a pass.
-            renderer.flushForReadback();
-            try {
-                depth = decodeDepth(ImageUtil.downloadDepthPixel(image, x, vkY), image.format);
-            } finally {
-                if (Renderer.isRecording()) {
-                    if (drawId != 0) {
-                        VkGlFramebuffer.bindFramebuffer(0x8CA9, drawId); // GL_DRAW_FRAMEBUFFER, LOAD on resume
-                    } else {
-                        renderer.getMainPass().rebindMainTarget();
-                    }
-                    VkGlFramebuffer.bindFramebuffer(0x8CA8, readId); // GL_READ_FRAMEBUFFER
-                    VRenderSystem.setViewport(vx, vy, vw, vh);
-                    VRenderSystem.setScissorBox(sx, sy, sw, sh);
-                    if (scissor) VRenderSystem.enableScissor(); else VRenderSystem.disableScissor();
-                    if (physicalScissor != null) Renderer.restoreScissor(physicalScissor);
-                    if (cull) VRenderSystem.enableCull(); else VRenderSystem.disableCull();
-                    renderer.restoreGraphicsPipeline(pipeline);
-                }
-            }
+            int readId = state.readFramebuffer();
+            // Submits and waits all recorded scene draws, reads, then restores the GL-visible render state.
+            float depth = GlFrameSync.submitAndWait(
+                    () -> decodeDepth(ImageUtil.downloadDepthPixel(image, x, vkY), image.format));
             dest.put(dest.position(), depth);
             long sequence = COMPLETED.incrementAndGet();
             lastRead = new ReadResult(sequence, readId, image.getId(), image.format, image.width, image.height,

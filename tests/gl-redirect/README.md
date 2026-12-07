@@ -106,3 +106,17 @@ This checks block-name/index/GL-binding APIs, cross-stage matching, descriptor s
 in addition to existing generic shader cases. Unlike the tests above, it uses cached shaderc natives, but
 still needs no GL context, Vulkan renderer, or game. See [buffer/UBO delivery report](<tests/gl-redirect/BUFFER_UBO_REPORT.md>)
 for the coverage comparison, remaining gaps, exact supported subset, and the GPU/game verification boundary.
+
+## Synchronisation, identification and core-profile-removed commands
+
+- `glFinish` really completes: `GlFrameSync.submitAndWait` submits and waits for every recorded command, then
+  restores framebuffers, viewport, scissor, cull and pipeline (the same path depth readback uses). `glFlush` is a
+  no-op because recorded work is always submitted by frame end. The dispatch adapters of `glGetTexImage` and
+  `glCopyTexSubImage2D` synchronise the same way first, since their transfers are separate submissions that would
+  otherwise miss the frame's earlier draws (VulkanMod's own GlStateManager path is unchanged).
+- `glGetString` answers from `GlCompatStrings`, the single source also used by the semantic provider.
+- `glBindSampler(unit, 0)` is accepted; any non-zero name is `GL_INVALID_OPERATION` (sampler objects do not exist).
+- Fixed-function matrix commands (`glMatrixMode`, `glPush/PopMatrix`, `glLoadIdentity`, `glOrtho`, `glTranslate*`,
+  `glScale*`, `glRotate*`, `glMultMatrixf`, `glLoadMatrixf`) behave as in Minecraft's own 3.2 core, forward-compatible
+  context: `GL_INVALID_OPERATION`, no effect.
+- The generator skips counter names that already have a hand-written counter (overloads share one counter).

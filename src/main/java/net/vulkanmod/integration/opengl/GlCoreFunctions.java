@@ -23,6 +23,8 @@ public final class GlCoreFunctions {
     private static final int GL_DONT_CARE = 0x1100;
     private static final int GL_FASTEST = 0x1101;
     private static final int GL_NICEST = 0x1102;
+    private static final int GL_INFO_LOG_LENGTH = 0x8B84;
+    private static final int MAX_TEXTURE_UNITS = 32; // GlCompatState's texture unit count
     private static int vertexArrays;
 
     private GlCoreFunctions() {
@@ -106,7 +108,9 @@ public final class GlCoreFunctions {
 
     public static void glGetTexImage(int target, int level, int format, int type, long pixels) {
         if (!boundTexture2D(target)) return;
-        VkGlTexture.getTexImage(target, level, format, type, pixels);
+        // The download runs in its own submission; draws into this texture recorded earlier in the frame must be
+        // complete first, or the read observes stale contents.
+        GlFrameSync.submitAndWait(() -> { VkGlTexture.getTexImage(target, level, format, type, pixels); return null; });
     }
 
     public static void glGetTexImage(int target, int level, int format, int type, ByteBuffer pixels) {
@@ -119,7 +123,8 @@ public final class GlCoreFunctions {
 
     public static void glCopyTexSubImage2D(int target, int level, int xOffset, int yOffset, int x, int y, int width, int height) {
         if (!boundTexture2D(target)) return;
-        VkGlTexture.copyTexSubImage2D(target, level, xOffset, yOffset, x, y, width, height);
+        // Same ordering requirement: the copy is its own submission and must see the frame's earlier draws.
+        GlFrameSync.submitAndWait(() -> { VkGlTexture.copyTexSubImage2D(target, level, xOffset, yOffset, x, y, width, height); return null; });
     }
 
     // --- buffers -----------------------------------------------------------------------------------------------
@@ -204,6 +209,61 @@ public final class GlCoreFunctions {
     public static void glDeleteVertexArrays(int array) {
         if (array != 0 && VRenderSystem.getCompatState().vertexArray() == array) VRenderSystem.getCompatState().bindVertexArray(0);
     }
+
+    // --- synchronisation, identification, programs, stencil, samplers ----------------------------------------------
+    /** Recorded work is submitted at frame end at the latest, which is all glFlush promises. */
+    public static void glFlush() { }
+
+    /** Really submits and waits for every recorded command (frame recording resumes with restored state). */
+    public static void glFinish() { GlFrameSync.finish(); }
+
+    public static String glGetString(int name) {
+        String value = GlCompatStrings.get(name);
+        if (value == null) error(GlCompatErrors.GL_INVALID_ENUM);
+        return value;
+    }
+
+    /** LWJGL's single-argument forms query GL_INFO_LOG_LENGTH first, exactly as LWJGL itself does. */
+    public static String glGetShaderInfoLog(int shader) {
+        return GlProgramRuntime.glGetShaderInfoLog(shader, GlProgramRuntime.glGetShaderi(shader, GL_INFO_LOG_LENGTH));
+    }
+
+    public static String glGetProgramInfoLog(int program) {
+        return GlProgramRuntime.glGetProgramInfoLog(program, GlProgramRuntime.glGetProgrami(program, GL_INFO_LOG_LENGTH));
+    }
+
+    public static void glStencilFuncSeparate(int face, int function, int reference, int mask) { VRenderSystem.stencilFuncSeparate(face, function, reference, mask); }
+    public static void glStencilMaskSeparate(int face, int mask) { VRenderSystem.stencilMaskSeparate(face, mask); }
+    public static void glStencilOpSeparate(int face, int fail, int depthFail, int pass) { VRenderSystem.stencilOpSeparate(face, fail, depthFail, pass); }
+
+    /**
+     * Sampler objects are not implemented (glGenSamplers is unmapped), so no non-zero name can exist: binding one is
+     * GL_INVALID_OPERATION. Binding 0 selects the texture's own parameters, which is the only state the layer has.
+     */
+    public static void glBindSampler(int unit, int sampler) {
+        if (unit < 0 || unit >= MAX_TEXTURE_UNITS) error(GlCompatErrors.GL_INVALID_VALUE);
+        else if (sampler != 0) error(GlCompatErrors.GL_INVALID_OPERATION);
+    }
+
+    // --- commands removed from the core profile -----------------------------------------------------------------
+    // Minecraft 1.17+ runs a 3.2 core, forward-compatible context, where the fixed-function matrix stack does not
+    // exist: such calls generate GL_INVALID_OPERATION and change nothing (GL 3.0 spec, appendix E). The layer behaves
+    // like that context instead of inventing a matrix stack that nothing in a core pipeline would consume.
+    public static void glMatrixMode(int mode) { removed(); }
+    public static void glPushMatrix() { removed(); }
+    public static void glPopMatrix() { removed(); }
+    public static void glLoadIdentity() { removed(); }
+    public static void glOrtho(double left, double right, double bottom, double top, double zNear, double zFar) { removed(); }
+    public static void glTranslatef(float x, float y, float z) { removed(); }
+    public static void glTranslated(double x, double y, double z) { removed(); }
+    public static void glScalef(float x, float y, float z) { removed(); }
+    public static void glScaled(double x, double y, double z) { removed(); }
+    public static void glRotatef(float angle, float x, float y, float z) { removed(); }
+    public static void glRotated(double angle, double x, double y, double z) { removed(); }
+    public static void glMultMatrixf(FloatBuffer matrix) { removed(); }
+    public static void glLoadMatrixf(FloatBuffer matrix) { removed(); }
+
+    private static void removed() { error(GlCompatErrors.GL_INVALID_OPERATION); }
 
     // --- unadvertised entry points --------------------------------------------------------------------------------
     // KHR_debug / GL 4.3 are not advertised (GlCompatCapabilities), so calling these is a client error. They have no

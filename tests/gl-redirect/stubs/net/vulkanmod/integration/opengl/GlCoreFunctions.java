@@ -94,6 +94,28 @@ public final class GlCoreFunctions {
     public static int glGenVertexArrays() { call("glGenVertexArrays"); return GlProgramRuntime.intResult; }
     public static void glBindVertexArray(int array) { call("glBindVertexArray", array); }
     public static void glDeleteVertexArrays(int array) { call("glDeleteVertexArrays", array); }
+    public static void glFlush() { call("glFlush"); }
+    public static void glFinish() { call("glFinish"); }
+    public static String glGetString(int name) { call("glGetString", name); return GlProgramRuntime.stringResult; }
+    public static String glGetShaderInfoLog(int shader) { call("glGetShaderInfoLog", shader); return GlProgramRuntime.stringResult; }
+    public static String glGetProgramInfoLog(int program) { call("glGetProgramInfoLog", program); return GlProgramRuntime.stringResult; }
+    public static void glStencilFuncSeparate(int face, int function, int reference, int mask) { call("glStencilFuncSeparate", face, function, reference, mask); }
+    public static void glStencilMaskSeparate(int face, int mask) { call("glStencilMaskSeparate", face, mask); }
+    public static void glStencilOpSeparate(int face, int fail, int depthFail, int pass) { call("glStencilOpSeparate", face, fail, depthFail, pass); }
+    public static void glBindSampler(int unit, int sampler) { call("glBindSampler", unit, sampler); }
+    public static void glMatrixMode(int mode) { call("glMatrixMode", mode); }
+    public static void glPushMatrix() { call("glPushMatrix"); }
+    public static void glPopMatrix() { call("glPopMatrix"); }
+    public static void glLoadIdentity() { call("glLoadIdentity"); }
+    public static void glOrtho(double left, double right, double bottom, double top, double zNear, double zFar) { call("glOrtho", left, right, bottom, top, zNear, zFar); }
+    public static void glTranslatef(float x, float y, float z) { call("glTranslatef", x, y, z); }
+    public static void glTranslated(double x, double y, double z) { call("glTranslated", x, y, z); }
+    public static void glScalef(float x, float y, float z) { call("glScalef", x, y, z); }
+    public static void glScaled(double x, double y, double z) { call("glScaled", x, y, z); }
+    public static void glRotatef(float angle, float x, float y, float z) { call("glRotatef", angle, x, y, z); }
+    public static void glRotated(double angle, double x, double y, double z) { call("glRotated", angle, x, y, z); }
+    public static void glMultMatrixf(java.nio.FloatBuffer matrix) { call("glMultMatrixf", matrix); }
+    public static void glLoadMatrixf(java.nio.FloatBuffer matrix) { call("glLoadMatrixf", matrix); }
     public static void glPushDebugGroup(int source, int id, CharSequence message) { call("glPushDebugGroup", source, id, message); }
     public static void glPushDebugGroup(int source, int id, java.nio.ByteBuffer message) { call("glPushDebugGroup", source, id, message); }
     public static void glPopDebugGroup() { call("glPopDebugGroup"); }
