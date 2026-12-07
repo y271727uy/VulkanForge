@@ -1,6 +1,9 @@
 package net.vulkanmod.integration.opengl;
 
 import net.vulkanmod.vulkan.VRenderSystem;
+import net.vulkanmod.gl.GlBufferLimits;
+import net.vulkanmod.gl.VkGlBuffer;
+import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
@@ -57,6 +60,15 @@ public final class GlCompatQueries {
     }
 
     public static int scalar(int pname) {
+        switch (pname) {
+            case GL31.GL_UNIFORM_BUFFER_BINDING: return VkGlBuffer.getUniformBufferBinding();
+            case GL31.GL_MAX_UNIFORM_BUFFER_BINDINGS: return GlBufferLimits.UNIFORM_BUFFER_BINDINGS;
+            case GL31.GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT: return GlBufferLimits.UNIFORM_BUFFER_OFFSET_ALIGNMENT;
+            case GL31.GL_MAX_UNIFORM_BLOCK_SIZE: return GlBufferLimits.MAX_UNIFORM_BLOCK_SIZE;
+            case GL31.GL_MAX_VERTEX_UNIFORM_BLOCKS, GL31.GL_MAX_FRAGMENT_UNIFORM_BLOCKS:
+                return GlBufferLimits.MAX_EXTERNAL_UNIFORM_BLOCKS;
+            case GL31.GL_MAX_COMBINED_UNIFORM_BLOCKS: return 2 * GlBufferLimits.MAX_EXTERNAL_UNIFORM_BLOCKS;
+        }
         if (pname == GL30.GL_MAJOR_VERSION) {
             return COMPATIBILITY_MAJOR;
         }
@@ -74,7 +86,11 @@ public final class GlCompatQueries {
     }
 
     private static boolean isSupportedScalar(int pname) {
-        return pname == GL30.GL_MAJOR_VERSION || pname == GL30.GL_MINOR_VERSION
+        return pname == GL31.GL_UNIFORM_BUFFER_BINDING || pname == GL31.GL_MAX_UNIFORM_BUFFER_BINDINGS
+                || pname == GL31.GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT || pname == GL31.GL_MAX_UNIFORM_BLOCK_SIZE
+                || pname == GL31.GL_MAX_VERTEX_UNIFORM_BLOCKS || pname == GL31.GL_MAX_FRAGMENT_UNIFORM_BLOCKS
+                || pname == GL31.GL_MAX_COMBINED_UNIFORM_BLOCKS
+                || pname == GL30.GL_MAJOR_VERSION || pname == GL30.GL_MINOR_VERSION
                 || pname == GL30.GL_NUM_EXTENSIONS || pname == GL30.GL_CONTEXT_FLAGS
                 || pname == GL32.GL_CONTEXT_PROFILE_MASK || pname == GL11.GL_MAX_TEXTURE_SIZE
                 || pname == GL13.GL_ACTIVE_TEXTURE || pname == GL11.GL_TEXTURE_BINDING_2D

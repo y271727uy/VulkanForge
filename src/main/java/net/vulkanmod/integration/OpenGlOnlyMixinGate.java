@@ -15,6 +15,9 @@ public final class OpenGlOnlyMixinGate {
                         || mixin.startsWith("top.leonx.irisflw.mixin.")
                         || mixin.startsWith("top.leonx.irisflw.forge.mixin.")
                         || mixin.startsWith("me.srrapero720.chloride.mixins.")
-                        || mixin.startsWith("com.moepus.flerovium.mixins."));
+                        || mixin.startsWith("com.moepus.flerovium.mixins.")
+                        // Cancel rendering hooks, not ImmediatelyFast's plugin or Forge mod construction.
+                        || mixin.startsWith("net.raphimc.immediatelyfast.injection.mixins.")
+                        || mixin.startsWith("net.raphimc.immediatelyfast.forge.injection.mixins."));
     }
 }

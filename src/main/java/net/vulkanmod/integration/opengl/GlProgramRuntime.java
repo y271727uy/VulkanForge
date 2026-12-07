@@ -48,6 +48,8 @@ public final class GlProgramRuntime {
         Renderer.getInstance().restoreGraphicsPipeline(null);
     }
     public static int glGetUniformLocation(int program, CharSequence name) { return store().getUniformLocation(program, name); }
+    public static int glGetUniformBlockIndex(int program, CharSequence name) { return store().getUniformBlockIndex(program, name); }
+    public static void glUniformBlockBinding(int program, int blockIndex, int binding) { store().uniformBlockBinding(program, blockIndex, binding); }
     public static void glUniform1f(int location, float a) { store().uniformFloats(location, a); }
     public static void glUniform2f(int location, float a, float b) { store().uniformFloats(location, a, b); }
     public static void glUniform3f(int location, float a, float b, float c) { store().uniformFloats(location, a, b, c); }
@@ -123,7 +125,10 @@ public final class GlProgramRuntime {
         if (pipelines == null) pipelines = new GlProgramPipelines();
         VRenderSystem.setPrimitiveTopologyGL(state.mode().asGLMode);
         try {
-            pipelines.prepare(store(), executable, state.format());
+            if (pipelines.prepare(store(), executable, state.format()) == null) {
+                Renderer.getInstance().restoreGraphicsPipeline(null);
+                return true;
+            }
             ByteBuffer indices = state.sequentialIndex() || state.indexOnly() ? null : renderedBuffer.indexBuffer();
             Renderer.getDrawer().draw(renderedBuffer.vertexBuffer(), indices,
                     state.mode(), state.format(), state.vertexCount(), state.indexCount(), state.indexType());

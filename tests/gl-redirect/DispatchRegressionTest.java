@@ -77,6 +77,7 @@ public final class DispatchRegressionTest {
         } catch (IllegalArgumentException expected) { assertions++; }
         testScissorPolicy();
         testAllStrictServices();
+        testCapabilities();
         System.out.println("PASS real dispatch: " + assertions + " assertions (snapshot deltas, no reset)");
     }
     private static void testScissorPolicy() {
@@ -113,7 +114,7 @@ public final class DispatchRegressionTest {
 
     private static void testAllStrictServices() {
         RenderSystem.onRenderThread = true; Renderer.ready = true;
-        java.util.Set<String> legacy = java.util.Set.of("glBindFramebuffer", "glCheckFramebufferStatus", "glScissor");
+        java.util.Set<String> legacy = java.util.Set.of("glBindFramebuffer", "glCheckFramebufferStatus", "glScissor", "capability");
         int methods = 0;
         for (var method : GlCallsiteDispatch.class.getDeclaredMethods()) {
             if (!java.lang.reflect.Modifier.isPublic(method.getModifiers()) || legacy.contains(method.getName())) continue;
@@ -124,9 +125,16 @@ public final class DispatchRegressionTest {
             for (int i = 0; i < types.length; i++) {
                 Class<?> type = types[i];
                 args[i] = type == int.class ? 19 + i : type == long.class ? 99999999999L + i
-                        : type == float.class ? (Object) (1.5f + i) : type == boolean.class ? false
+                        : type == float.class ? (Object) (1.5f + i) : type == double.class ? (Object) (0.5 + i)
+                        : type == boolean.class ? false
                         : type == CharSequence.class ? "uniform" : type == java.nio.FloatBuffer.class
-                        ? java.nio.FloatBuffer.allocate(16) : java.nio.IntBuffer.allocate(4);
+                        ? java.nio.FloatBuffer.allocate(16) : type == java.nio.ByteBuffer.class
+                        ? java.nio.ByteBuffer.allocate(16) : type == org.lwjgl.opengl.GLDebugMessageCallbackI.class
+                        ? (org.lwjgl.opengl.GLDebugMessageCallbackI) (a, b, c, d, e, f, g) -> { }
+                        : type == float[].class ? new float[]{1.25f, -2.5f}
+                        : type == int[].class ? new int[]{19, -31}
+                        : type == java.nio.IntBuffer.class ? java.nio.IntBuffer.allocate(4) : null;
+                if (args[i] == null) throw new AssertionError("Unhandled service argument: " + type);
             }
             // Status zero is a legitimate compile/link result returned by the real service, not a dispatch fault.
             GlProgramRuntime.intResult = 0;
@@ -134,6 +142,12 @@ public final class DispatchRegressionTest {
             Object result = invoke(method, args, null);
             delta(before, name, 1, 1, 0, 0, 0);
             if (method.getReturnType() == int.class) check(result.equals(0), name + " preserves real zero/false result");
+            if (method.getReturnType() == boolean.class) check(result.equals(false), name + " preserves real false result");
+            if (method.getReturnType() == java.nio.ByteBuffer.class) check(result == GlCoreFunctions.MAPPED, name + " returns the service buffer");
+            if (!legacy.contains(name) && !java.util.Set.of("glEnable", "glDisable", "glLogicOp", "glReadPixels").contains(name)) {
+                check(name.equals(GlProgramRuntime.lastFunction) && java.util.Arrays.equals(args, GlProgramRuntime.lastArgs),
+                        name + " forwards to the same-named service with unchanged arguments");
+            }
             if (method.getReturnType() == String.class) check(result.equals(GlProgramRuntime.stringResult), name + " preserves diagnostics");
             RenderSystem.onRenderThread = false;
             before = GlCallsiteDispatch.diagnostics(name);
@@ -167,7 +181,22 @@ public final class DispatchRegressionTest {
             }
         }
         GlProgramRuntime.intResult = 73;
-        check(methods == 29, "all 29 new fixed services exercised");
+        // 29 audited program/state services + getCapabilities + 91 generated LWJGL-shaped adapters.
+        check(methods == 121, "all 121 strict services exercised: " + methods);
+    }
+
+    private static void testCapabilities() {
+        // The stub's native flags are all true; the compatibility layer must answer from its own policy only.
+        check(GlCompatCapabilities.supported().isEmpty(), "no GL version or extension is claimed yet");
+        for (String flag : java.util.List.of("OpenGL11", "OpenGL33", "OpenGL43", "GL_KHR_debug", "GL_ARB_compute_shader", "", "nonsense")) {
+            check(!GlCallsiteDispatch.capability(flag), "capability answered honestly: " + flag);
+        }
+        RenderSystem.onRenderThread = false; Renderer.ready = false;
+        int errors = VRenderSystem.getCompatState().errors().count;
+        check(!GlCallsiteDispatch.capability("OpenGL43"), "capability query is pure: any thread, renderer absent");
+        check(VRenderSystem.getCompatState().errors().count == errors, "capability query records no GL error");
+        RenderSystem.onRenderThread = true; Renderer.ready = true;
+        check(GlCallsiteDispatch.getCapabilities() == org.lwjgl.opengl.GL.CURRENT, "LWJGL capabilities object returned unchanged");
     }
 
     private static Object invoke(java.lang.reflect.Method method, Object[] args, Class<? extends Throwable> expected) {

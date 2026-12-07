@@ -10,6 +10,7 @@
     "compatibility.oculus.OculusMixin",
     "compatibility.oculus.OculusFlywheelMixin",
     "compatibility.ChlorideEventsMixin",
+    "compatibility.ImmediatelyFastForgeMixin",
     "compatibility.EmbeddiumVideoOptionsMixin",
     "compatibility.EmbeddiumAddonOptionsMixin",
     "compatibility.sdmcore.SdmImGuiHandlerMixin",

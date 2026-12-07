@@ -61,6 +61,7 @@ public final class GlRedirectRegressionTest implements Opcodes {
         testBootstrapAndCondy();
         testDiagnostics();
         testAllOrNothing();
+        testCapabilityReads();
         testServiceOwnership();
         System.out.println("PASS real JS/ASM/JVM: " + assertions + " assertions; Forge 5.2.4 ClassFilter, ASM 9.8, Nashorn 15.4");
     }
@@ -270,14 +271,15 @@ public final class GlRedirectRegressionTest implements Opcodes {
         ClassNode negative = newClass(FIXTURE);
         MethodNode m = method(negative, "negativeScissor", "()V");
         List<AbstractInsnNode> original = List.of(
-                new MethodInsnNode(INVOKESTATIC, "org/lwjgl/opengl/GL11C", "glScissor", "(IIII)V", false),
-                new MethodInsnNode(INVOKESTATIC, "org/lwjgl/opengl/GL30", "glScissor", "(IIII)V", false),
+                // Not GL version-family members: the LWJGL entry class and an extension class.
+                new MethodInsnNode(INVOKESTATIC, "org/lwjgl/opengl/GL", "glScissor", "(IIII)V", false),
+                new MethodInsnNode(INVOKESTATIC, "org/lwjgl/opengl/ARBViewportArray", "glScissor", "(IIII)V", false),
                 new MethodInsnNode(INVOKESTATIC, "org/lwjgl/opengl/GL11", "glScissor", "(III)V", false),
                 new MethodInsnNode(INVOKEVIRTUAL, "org/lwjgl/opengl/GL11", "glScissor", "(IIII)V", false),
                 new MethodInsnNode(INVOKESTATIC, "org/lwjgl/opengl/GL11", "glScissor", "(IIII)V", true),
                 new LdcInsnNode(new Handle(H_INVOKEVIRTUAL, "org/lwjgl/opengl/GL11", "glScissor", "(IIII)V", false)),
                 new LdcInsnNode(new Handle(H_INVOKESTATIC, "org/lwjgl/opengl/GL11", "glScissor", "(IIII)V", true)),
-                new LdcInsnNode(new Handle(H_INVOKESTATIC, "org/lwjgl/opengl/GL11C", "glScissor", "(IIII)V", false)));
+                new LdcInsnNode(new Handle(H_INVOKESTATIC, "org/lwjgl/opengl/GL50", "glScissor", "(IIII)V", false)));
         for (var insn : original) m.instructions.add(insn);
         negativeHarness.transform(negative);
         check(redirectedCount(negative) == 0, "scissor owner/descriptor/opcode/interface/tag negative cases remain untouched");
@@ -287,7 +289,7 @@ public final class GlRedirectRegressionTest implements Opcodes {
         Harness h = new Harness();
         ScriptObjectMirror data = (ScriptObjectMirror) h.engine.get("__mapping");
         ScriptObjectMirror mappings = (ScriptObjectMirror) data.get("mappings");
-        check(mappings.size() == 37, "full approved mapping count");
+        check(mappings.size() == 124, "full approved mapping count: " + mappings.size());
         ClassNode node = newClass(FIXTURE);
         List<String> names = new ArrayList<>();
         List<String> descriptors = new ArrayList<>();
@@ -295,6 +297,10 @@ public final class GlRedirectRegressionTest implements Opcodes {
         for (Object value : mappings.values()) {
             ScriptObjectMirror entry = (ScriptObjectMirror) value;
             String owner = String.valueOf(entry.get("source_owner"));
+            // Family entries are exercised through a core-profile owner (direct) and a legacy owner (handle).
+            boolean family = owner.equals("org/lwjgl/opengl/GL*");
+            String handleOwner = family ? "org/lwjgl/opengl/GL11" : owner;
+            if (family) owner = index % 2 == 0 ? "org/lwjgl/opengl/GL33C" : "org/lwjgl/opengl/GL45C";
             String name = String.valueOf(entry.get("name"));
             String desc = String.valueOf(entry.get("descriptor"));
             names.add(name); descriptors.add(desc);
@@ -307,7 +313,7 @@ public final class GlRedirectRegressionTest implements Opcodes {
             method.instructions.add(new MethodInsnNode(INVOKESTATIC, owner, name, desc, false));
             method.instructions.add(new InsnNode(Type.getReturnType(desc).getOpcode(IRETURN)));
             MethodNode handle = method(node, "handle" + index, "()Ljava/lang/invoke/MethodHandle;");
-            handle.instructions.add(new LdcInsnNode(new Handle(H_INVOKESTATIC, owner, name, desc, false)));
+            handle.instructions.add(new LdcInsnNode(new Handle(H_INVOKESTATIC, handleOwner, name, desc, false)));
             handle.instructions.add(new InsnNode(ARETURN));
             index++;
         }
@@ -320,8 +326,8 @@ public final class GlRedirectRegressionTest implements Opcodes {
             lambda.instructions.add(new InsnNode(ARETURN));
         }
         h.transform(node);
-        check(redirectedCount(node) == 76, "all 37 sources direct/LDC plus two original-style shader create indy handles");
-        check(summaryCounter(2) == 37 && summaryCounter(3) == 37 && summaryCounter(5) == 0,
+        check(redirectedCount(node) == 250, "all 124 sources direct/LDC plus two original-style shader create indy handles");
+        check(summaryCounter(2) == 124 && summaryCounter(3) == 124 && summaryCounter(5) == 0,
                 "complete surface summary includes exact MC source aliases");
         byte[] classfile = bytes(node);
         StringWriter errors = new StringWriter();
@@ -368,6 +374,8 @@ public final class GlRedirectRegressionTest implements Opcodes {
             case Type.FLOAT -> float.class;
             case Type.LONG -> long.class;
             case Type.BOOLEAN -> boolean.class;
+            case Type.DOUBLE -> double.class;
+            case Type.ARRAY -> Class.forName(type.getDescriptor().replace('/', '.'));
             default -> Class.forName(type.getClassName());
         };
     }
@@ -377,9 +385,14 @@ public final class GlRedirectRegressionTest implements Opcodes {
         if (type == float.class) return 1.25f + index;
         if (type == long.class) return 1234567890123L + index;
         if (type == boolean.class) return false;
+        if (type == double.class) return 0.75 + index;
+        if (type == java.nio.ByteBuffer.class) return java.nio.ByteBuffer.allocate(16);
+        if (type == org.lwjgl.opengl.GLDebugMessageCallbackI.class) return null;
         if (type == CharSequence.class) return "uniform-name";
         if (type == java.nio.FloatBuffer.class) return java.nio.FloatBuffer.allocate(16);
         if (type == java.nio.IntBuffer.class) return java.nio.IntBuffer.allocate(4);
+        if (type == float[].class) return new float[]{1.25f, -2.5f};
+        if (type == int[].class) return new int[]{17, -23};
         throw new AssertionError("unhandled fixture argument: " + type);
     }
 
@@ -388,11 +401,11 @@ public final class GlRedirectRegressionTest implements Opcodes {
         ClassNode node = newClass(FIXTURE);
         MethodNode m = method(node, "negative", "()V");
         for (String name : List.of("glEnable", "glDisable", "glLogicOp")) {
-            m.instructions.add(new MethodInsnNode(INVOKESTATIC, "org/lwjgl/opengl/GL21", name, "(I)V", false));
+            m.instructions.add(new MethodInsnNode(INVOKESTATIC, "org/lwjgl/opengl/ARBImaging", name, "(I)V", false));
             m.instructions.add(new MethodInsnNode(INVOKESTATIC, "org/lwjgl/opengl/GL20", name, "(J)V", false));
             m.instructions.add(new MethodInsnNode(INVOKESTATIC, "org/lwjgl/opengl/GL20", name, "(I)V", true));
         }
-        m.instructions.add(new MethodInsnNode(INVOKESTATIC, "org/lwjgl/opengl/GL31", "glBindFramebuffer", "(II)V", false));
+        m.instructions.add(new MethodInsnNode(INVOKESTATIC, "org/lwjgl/opengl/ARBFramebufferObject", "glBindFramebuffer", "(II)V", false));
         m.instructions.add(new MethodInsnNode(INVOKESTATIC, "org/lwjgl/opengl/GL30", "glBindFramebuffer", "(IJ)V", false));
         m.instructions.add(new MethodInsnNode(INVOKESTATIC, "org/lwjgl/opengl/GL30", "nglBindFramebuffer", "(II)V", false));
         m.instructions.add(new MethodInsnNode(INVOKEVIRTUAL, "org/lwjgl/opengl/GL30", "glBindFramebuffer", "(II)V", false));
@@ -494,6 +507,37 @@ public final class GlRedirectRegressionTest implements Opcodes {
         throw new AssertionError("missing class summary");
     }
 
+    private static void testCapabilityReads() throws Exception {
+        Harness h = new Harness();
+        ClassNode node = newClass(FIXTURE);
+        MethodNode m = method(node, "debugAvailable", "()Z");
+        m.instructions.add(new MethodInsnNode(INVOKESTATIC, "org/lwjgl/opengl/GL", "getCapabilities", "()Lorg/lwjgl/opengl/GLCapabilities;", false));
+        m.instructions.add(new FieldInsnNode(GETFIELD, "org/lwjgl/opengl/GLCapabilities", "GL_KHR_debug", "Z"));
+        m.instructions.add(new InsnNode(IRETURN));
+        h.transform(node);
+        check(redirectedCount(node) == 2, "getCapabilities and the flag read both reach the dispatch");
+        check(summaryCounter(2) == 1 && summaryCounter(9) == 1, "summary counts one direct call and one capability read");
+        byte[] classfile = bytes(node);
+        StringWriter problems = new StringWriter();
+        CheckClassAdapter.verify(new ClassReader(classfile), GlRedirectRegressionTest.class.getClassLoader(), false, new PrintWriter(problems));
+        check(problems.toString().isBlank(), "capability rewrite ASM verification: " + problems);
+        Class<?> loaded = new Loader().define(classfile);
+        check(Boolean.FALSE.equals(loaded.getMethod("debugAvailable").invoke(null)),
+                "redirected class sees the compatibility layer's answer, not the native driver's true");
+        h.transform(node);
+        check(Arrays.equals(classfile, bytes(node)), "capability rewrite idempotent");
+
+        ClassNode address = newClass(FIXTURE);
+        MethodNode a = method(address, "debugAddress", "()J");
+        a.instructions.add(new MethodInsnNode(INVOKESTATIC, "org/lwjgl/opengl/GL", "getCapabilities", "()Lorg/lwjgl/opengl/GLCapabilities;", false));
+        a.instructions.add(new FieldInsnNode(GETFIELD, "org/lwjgl/opengl/GLCapabilities", "glPushDebugGroup", "J"));
+        a.instructions.add(new InsnNode(LRETURN));
+        byte[] before = bytes(address);
+        h.transform(address);
+        check(Arrays.equals(before, bytes(address)), "function-address field keeps the class incomplete and untouched");
+        check(logsContain("GLCapabilities.glPushDebugGroup"), "address field reported as missing");
+    }
+
     private static void testAllOrNothing() throws Exception {
         // One covered and one uncovered GL call: rewriting only the first would leave the second on a missing GL context.
         Harness h = new Harness();
@@ -501,8 +545,8 @@ public final class GlRedirectRegressionTest implements Opcodes {
         addDirect(mixed, "bind", "GL30", true);
         addLdc(mixed, "handle", "GL30", false);
         MethodNode gap = method(mixed, "gap", "()V");
-        gap.instructions.add(new MethodInsnNode(INVOKESTATIC, "org/lwjgl/opengl/GL15", "glGenBuffers", "()I", false));
-        gap.instructions.add(new InsnNode(POP));
+        // glFinish stays unmapped: there is no truthful GPU-completion semantics behind it yet.
+        gap.instructions.add(new MethodInsnNode(INVOKESTATIC, "org/lwjgl/opengl/GL11", "glFinish", "()V", false));
         gap.instructions.add(new InsnNode(RETURN));
         byte[] before = bytes(mixed);
         h.transform(mixed);
@@ -511,7 +555,7 @@ public final class GlRedirectRegressionTest implements Opcodes {
         check(logsContain("reason=incomplete") || logsContain("incomplete"), "incomplete reason logged");
         check(summaryCounter(2) == 0 && summaryCounter(3) == 0 && summaryCounter(5) == 1, "summary reports zero rewrites, one gap");
         check(ASMAPI.EVENTS.stream().anyMatch(e -> e.template().startsWith("VULKANMOD_GL_REDIRECT_MISSING")
-                && String.valueOf(e.arguments()[1]).contains("org/lwjgl/opengl/GL15.glGenBuffers()I")), "missing signature reported");
+                && String.valueOf(e.arguments()[1]).contains("org/lwjgl/opengl/GL11.glFinish()V")), "missing signature reported");
 
         // An unmapped GlStateManager call is already Vulkan-backed and must not block an otherwise covered class.
         Harness gsm = new Harness();

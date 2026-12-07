@@ -21,7 +21,7 @@ public final class ServiceRegressionTest implements Opcodes {
     private static int assertions;
 
     public static void main(String[] args) throws Exception {
-        if (args.length != 2) throw new IllegalArgumentException("mappings exclusions required");
+        if (args.length != 3) throw new IllegalArgumentException("mappings exclusions lwjgl-opengl-jar required");
         mappings = Files.readString(Path.of(args[0]));
         exclusions = Files.readString(Path.of(args[1]));
         rules = GlRedirectRules.load(mappings, exclusions);
@@ -29,6 +29,8 @@ public final class ServiceRegressionTest implements Opcodes {
         testRewriter();
         testScanner();
         testSourceCoverage();
+        testCapabilityReads();
+        testCapabilityPolicy(java.nio.file.Path.of(args[2]));
         System.out.println("PASS service core: " + assertions + " assertions");
     }
 
@@ -47,6 +49,32 @@ public final class ServiceRegressionTest implements Opcodes {
             check(exclusion != null && exclusion.id().equals(blacklisted[1]), "mod blacklisted: " + blacklisted[0]);
         }
         check(rules.exclusionForMods(List.of("ldlib", "guideme")) == null, "LDLib/GuideME stay automatic");
+        for (String owner : List.of("GL11", "GL11C", "GL15", "GL30C", "GL33C", "GL43C", "GL45C", "GL46")) {
+            check(rules.isMapped("org/lwjgl/opengl/" + owner, "glBindTexture", "(II)V"), "version family member mapped: " + owner);
+            check(rules.isMapped("org/lwjgl/opengl/" + owner, "glUniform2f", "(IFF)V"), "existing service widened to family: " + owner);
+        }
+        for (String owner : List.of("GL", "GL50", "GL11CX", "ARBFramebufferObject", "EXTFramebufferObject", "GL*")) {
+            check(!rules.isMapped("org/lwjgl/opengl/" + owner, "glBindTexture", "(II)V"), "not a version family member: " + owner);
+        }
+        for (String owner : List.of("GL15", "GL15C", "GL30", "GL31C", "GL43", "GL45C")) {
+            for (String[] signature : new String[][]{
+                    {"glBufferData", "(ILjava/nio/FloatBuffer;I)V"}, {"glBufferData", "(I[FI)V"},
+                    {"glBufferSubData", "(IJLjava/nio/ByteBuffer;)V"}, {"glBufferSubData", "(IJLjava/nio/FloatBuffer;)V"},
+                    {"glBufferSubData", "(IJ[F)V"}, {"glBufferSubData", "(IJ[I)V"}, {"nglBufferSubData", "(IJJJ)V"},
+                    {"glGetBufferSubData", "(IJ[F)V"}, {"glGetBufferSubData", "(IJLjava/nio/ByteBuffer;)V"},
+                    {"glBindBufferBase", "(III)V"}, {"glBindBufferRange", "(IIIJJ)V"},
+                    {"glGetUniformBlockIndex", "(ILjava/lang/CharSequence;)I"}, {"glUniformBlockBinding", "(III)V"},
+                    {"glShaderStorageBlockBinding", "(III)V"}, {"glCreateBuffers", "()I"}}) {
+                check(rules.isMapped("org/lwjgl/opengl/" + owner, signature[0], signature[1]),
+                        "buffer family descriptor mapped: " + owner + '.' + signature[0] + signature[1]);
+            }
+        }
+        check(!rules.isMapped("org/lwjgl/opengl/GL30C", "glMapBufferRange", "(IJJI)Ljava/nio/ByteBuffer;"),
+                "mapBufferRange remains an explicit gap");
+        check(!rules.isMapped("org/lwjgl/opengl/GL11", "glBindTexture", "(IJ)V"), "family keeps the exact descriptor");
+        check(!rules.isMapped("org/lwjgl/opengl/GL11", "glFinish", "()V"), "glFinish stays a gap: no truthful completion semantics");
+        check(rules.isMapped(GlRedirectRules.GL_STATE_MANAGER, "glAttachShader", "(II)V")
+                && !rules.isMapped(GlRedirectRules.GL_STATE_MANAGER, "glBindTexture", "(II)V"), "GlStateManager stays exact");
         for (String prefix : List.of("net.raphimc.immediatelyfast.Foo", "me.srrapero720.chloride.Foo", "com.moepus.flerovium.Foo",
                 "top.leonx.irisflw.Foo", "org.embeddedt.embeddium_integrity.Foo", "io.github.douira.glsl_transformer.Foo")) {
             check(rules.exclusionFor(prefix) != null, "blacklisted package excluded wherever it comes from: " + prefix);
@@ -54,7 +82,7 @@ public final class ServiceRegressionTest implements Opcodes {
         String[] badMappings = {
                 mappings.replaceFirst("\"schema_version\": 1", "\"schema_version\": 2"),
                 mappings.replaceFirst("net/vulkanmod/integration/opengl/GlCallsiteDispatch", "evil/Target"),
-                mappings.replaceFirst("\"source_owner\": \"org/lwjgl/opengl/GL11\"", "\"source_owner\": \"java/lang/System\""),
+                mappings.replaceFirst("\"source_owner\": \"org/lwjgl/opengl/GL\\*\"","\"source_owner\": \"java/lang/System\""),
                 "{\"schema_version\":1,\"mappings\":[]}",
                 "{\"schema_version\":1,\"mappings\":[{\"source_owner\":\"org/lwjgl/opengl/GL11\",\"name\":\"a\",\"descriptor\":\"()V\",\"target_owner\":\"" + DISPATCH + "\",\"target_name\":\"b\"}]}",
                 "{\"schema_version\":1,\"mappings\":[{\"source_owner\":\"org/lwjgl/opengl/GL11\",\"name\":\"a\",\"descriptor\":\"()V\",\"target_owner\":\"" + DISPATCH + "\",\"target_name\":\"a\"},"
@@ -96,12 +124,12 @@ public final class ServiceRegressionTest implements Opcodes {
 
         ClassNode mixed = newClass("thirdparty/Mixed");
         direct(mixed, "bind", "org/lwjgl/opengl/GL30", "glBindFramebuffer", "(II)V");
-        direct(mixed, "gen", "org/lwjgl/opengl/GL15", "glGenBuffers", "()I");
+        direct(mixed, "gen", "org/lwjgl/opengl/GL11", "glFinish", "()V");
         byte[] before = bytes(mixed);
         result = rewriter.rewrite(mixed);
         check(result.outcome() == GlCallRewriter.Outcome.INCOMPLETE && result.unmapped() == 1, "mixed class incomplete: " + result);
         check(Arrays.equals(before, bytes(mixed)), "incomplete class bytecode untouched");
-        check(result.missing().equals(List.of("org/lwjgl/opengl/GL15.glGenBuffers()I")), "missing signature reported: " + result.missing());
+        check(result.missing().equals(List.of("org/lwjgl/opengl/GL11.glFinish()V")), "missing signature reported: " + result.missing());
         check(result.direct() == 0, "no rewrite counted for an incomplete class");
 
         ClassNode wrongShape = newClass("thirdparty/WrongShape");
@@ -118,8 +146,10 @@ public final class ServiceRegressionTest implements Opcodes {
         f.instructions.add(new FieldInsnNode(GETFIELD, "org/lwjgl/opengl/GLCapabilities", "OpenGL30", "Z"));
         f.instructions.add(new InsnNode(IRETURN));
         result = rewriter.rewrite(caps);
-        check(result.outcome() == GlCallRewriter.Outcome.INCOMPLETE
-                && result.missing().get(0).equals("org/lwjgl/opengl/GLCapabilities.OpenGL30:Z"), "capability field is part of the contract: " + result);
+        // Capability flags are part of the contract: answered by the compatibility layer, never by the driver,
+        // even when the caps object came from elsewhere (here a parameter).
+        check(result.outcome() == GlCallRewriter.Outcome.REWRITTEN && result.capabilities() == 1 && result.direct() == 0,
+                "capability flag read from any caps object is answered by the layer: " + result);
 
         ClassNode condy = newClass("thirdparty/Condy");
         direct(condy, "bind", "org/lwjgl/opengl/GL30", "glBindFramebuffer", "(II)V");
@@ -176,10 +206,11 @@ public final class ServiceRegressionTest implements Opcodes {
     }
 
     private static void testSourceCoverage() {
+        // glIsTexture(II)V is a fixture name kept outside the mapping table, so only source coverage can cover it.
         // Mini LWJGL hierarchy: GL11C <- GL11 <- GL15 <- GL30, and GL11C <- GL33C (core chain bypasses GL11).
         GlSourceCoverage coverage = new GlSourceCoverage();
-        coverage.addLwjglClass(glClass("org/lwjgl/opengl/GL11C", "java/lang/Object", "glBindTexture(II)V"));
-        coverage.addLwjglClass(glClass("org/lwjgl/opengl/GL11", "org/lwjgl/opengl/GL11C", "glBindTexture(II)V"));
+        coverage.addLwjglClass(glClass("org/lwjgl/opengl/GL11C", "java/lang/Object", "glIsTexture(II)V"));
+        coverage.addLwjglClass(glClass("org/lwjgl/opengl/GL11", "org/lwjgl/opengl/GL11C", "glIsTexture(II)V"));
         coverage.addLwjglClass(glClass("org/lwjgl/opengl/GL15", "org/lwjgl/opengl/GL11", "glGenBuffers()I"));
         coverage.addLwjglClass(glClass("org/lwjgl/opengl/GL30", "org/lwjgl/opengl/GL15", "glGenBuffers()I"));
         coverage.addLwjglClass(glClass("org/lwjgl/opengl/GL33C", "org/lwjgl/opengl/GL11C"));
@@ -187,29 +218,90 @@ public final class ServiceRegressionTest implements Opcodes {
         AnnotationNode target = new AnnotationNode("Lorg/spongepowered/asm/mixin/Mixin;");
         target.values = new ArrayList<>(List.of("value", List.of(Type.getObjectType("org/lwjgl/opengl/GL11"))));
         mixin.invisibleAnnotations = new ArrayList<>(List.of(target));
-        MethodNode overwrite = method(mixin, "glBindTexture", "(II)V");
+        MethodNode overwrite = method(mixin, "glIsTexture", "(II)V");
         overwrite.visibleAnnotations = new ArrayList<>(List.of(new AnnotationNode("Lorg/spongepowered/asm/mixin/Overwrite;")));
         overwrite.instructions.add(new InsnNode(RETURN));
         method(mixin, "notOverwritten", "()V").instructions.add(new InsnNode(RETURN));
         coverage.addOwnMixin(bytes(mixin));
-        check(coverage.overwritten().equals(Set.of("org/lwjgl/opengl/GL11#glBindTexture#(II)V")), "only @Overwrite statics recorded");
+        check(coverage.overwritten().equals(Set.of("org/lwjgl/opengl/GL11#glIsTexture#(II)V")), "only @Overwrite statics recorded");
         Set<String> covered = coverage.coveredCallSites();
-        check(covered.contains("org/lwjgl/opengl/GL11#glBindTexture#(II)V")
-                && covered.contains("org/lwjgl/opengl/GL15#glBindTexture#(II)V")
-                && covered.contains("org/lwjgl/opengl/GL30#glBindTexture#(II)V"), "inherited owners resolve to the overwrite: " + covered);
-        check(!covered.contains("org/lwjgl/opengl/GL33C#glBindTexture#(II)V") && !covered.contains("org/lwjgl/opengl/GL11C#glBindTexture#(II)V"),
+        check(covered.contains("org/lwjgl/opengl/GL11#glIsTexture#(II)V")
+                && covered.contains("org/lwjgl/opengl/GL15#glIsTexture#(II)V")
+                && covered.contains("org/lwjgl/opengl/GL30#glIsTexture#(II)V"), "inherited owners resolve to the overwrite: " + covered);
+        check(!covered.contains("org/lwjgl/opengl/GL33C#glIsTexture#(II)V") && !covered.contains("org/lwjgl/opengl/GL11C#glIsTexture#(II)V"),
                 "core chain resolves to the untouched GL11C declaration");
 
         GlRedirectRules withCoverage = rules.withSourceCovered(covered);
         ClassNode mixed = newClass("thirdparty/SourceCovered");
         direct(mixed, "bind", "org/lwjgl/opengl/GL30", "glBindFramebuffer", "(II)V");
-        direct(mixed, "texture", "org/lwjgl/opengl/GL15", "glBindTexture", "(II)V");
+        direct(mixed, "texture", "org/lwjgl/opengl/GL15", "glIsTexture", "(II)V");
         GlCallRewriter.Result result = new GlCallRewriter(withCoverage).rewrite(mixed);
         check(result.outcome() == GlCallRewriter.Outcome.REWRITTEN && result.direct() == 1, "source-covered call counts as covered: " + result);
         check(owners(mixed).equals(List.of(DISPATCH, "org/lwjgl/opengl/GL15")), "source-covered call is left as-is");
-        check(new GlCallRewriter(rules).rewrite(newWith("org/lwjgl/opengl/GL15", "glBindTexture", "(II)V")).outcome()
+        check(new GlCallRewriter(rules).rewrite(newWith("org/lwjgl/opengl/GL15", "glIsTexture", "(II)V")).outcome()
                 == GlCallRewriter.Outcome.INCOMPLETE, "without source coverage the same call is a gap");
         rejects(() -> rules.withSourceCovered(Set.of("java/lang/System#exit#(I)V")), "non-GL source-covered key rejected");
+    }
+
+    private static void testCapabilityReads() {
+        GlCallRewriter rewriter = new GlCallRewriter(rules);
+        ClassNode node = newClass("thirdparty/Caps");
+        MethodNode m = method(node, "debug", "()Z");
+        m.instructions.add(new MethodInsnNode(INVOKESTATIC, "org/lwjgl/opengl/GL", "getCapabilities", "()Lorg/lwjgl/opengl/GLCapabilities;", false));
+        m.instructions.add(new FieldInsnNode(GETFIELD, "org/lwjgl/opengl/GLCapabilities", "GL_KHR_debug", "Z"));
+        m.instructions.add(new InsnNode(IRETURN));
+        GlCallRewriter.Result result = rewriter.rewrite(node);
+        check(result.outcome() == GlCallRewriter.Outcome.REWRITTEN && result.direct() == 1 && result.capabilities() == 1,
+                "capability flag read is covered: " + result);
+        check(owners(node).equals(List.of(DISPATCH, DISPATCH)), "flag read becomes a dispatch query: " + owners(node));
+        MethodInsnNode query = (MethodInsnNode) m.instructions.get(m.instructions.size() - 2);
+        check(query.name.equals("capability") && query.desc.equals("(Ljava/lang/String;)Z")
+                && query.getPrevious() instanceof LdcInsnNode ldc && "GL_KHR_debug".equals(ldc.cst)
+                && query.getPrevious().getPrevious().getOpcode() == POP, "caps popped, flag name passed");
+        verify(node);
+        check(rewriter.rewrite(node).outcome() == GlCallRewriter.Outcome.NO_GL, "capability rewrite is idempotent");
+
+        for (FieldInsnNode bad : List.of(new FieldInsnNode(GETFIELD, "org/lwjgl/opengl/GLCapabilities", "glPushDebugGroup", "J"),
+                new FieldInsnNode(PUTFIELD, "org/lwjgl/opengl/GLCapabilities", "OpenGL43", "Z"),
+                new FieldInsnNode(GETFIELD, "org/lwjgl/opengl/WGLCapabilities", "WGL_ARB_pixel_format", "Z"))) {
+            ClassNode gap = newClass("thirdparty/CapsGap");
+            MethodNode g = method(gap, "gap", "()V");
+            g.instructions.add(new InsnNode(ACONST_NULL));
+            if (bad.getOpcode() == PUTFIELD) g.instructions.add(new InsnNode(ICONST_1));
+            g.instructions.add(bad);
+            if (bad.getOpcode() == GETFIELD) g.instructions.add(new InsnNode(bad.desc.equals("J") ? POP2 : POP));
+            g.instructions.add(new InsnNode(RETURN));
+            check(rewriter.rewrite(gap).outcome() == GlCallRewriter.Outcome.INCOMPLETE, "never assumed: " + bad.owner + "." + bad.name + ":" + bad.desc);
+        }
+    }
+
+    /** A claimed OpenGLxx flag must be backed by a mapping for every function of LWJGL's GLxxC class. */
+    private static void testCapabilityPolicy(java.nio.file.Path lwjglJar) throws Exception {
+        try (var jar = java.nio.file.FileSystems.newFileSystem(lwjglJar)) {
+            java.util.function.Function<String, List<String>> unmapped = version -> {
+                String owner = "org/lwjgl/opengl/GL" + version + "C";
+                try {
+                    ClassNode node = new ClassNode();
+                    new ClassReader(java.nio.file.Files.readAllBytes(jar.getPath("/" + owner + ".class"))).accept(node, ClassReader.SKIP_CODE);
+                    List<String> gaps = new ArrayList<>();
+                    for (MethodNode method : node.methods) {
+                        if ((method.access & (ACC_PUBLIC | ACC_STATIC)) != (ACC_PUBLIC | ACC_STATIC) || !method.name.startsWith("gl")) continue;
+                        if (!rules.isMapped(owner, method.name, method.desc)) gaps.add(method.name + method.desc);
+                    }
+                    return gaps;
+                } catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+            };
+            for (String claimed : net.vulkanmod.integration.opengl.GlCompatCapabilities.supported()) {
+                var version = java.util.regex.Pattern.compile("OpenGL([1-4][0-9])").matcher(claimed);
+                check(version.matches(), "only fully provable GL versions may be claimed: " + claimed);
+                List<String> gaps = unmapped.apply(version.group(1));
+                check(gaps.isEmpty(), claimed + " claimed but not fully mapped: " + gaps);
+            }
+            // The guard really measures: GL 1.1 core is not complete yet, which is why nothing is claimed.
+            List<String> gl11 = unmapped.apply("11");
+            check(!gl11.isEmpty() && !net.vulkanmod.integration.opengl.GlCompatCapabilities.isSupported("OpenGL11"),
+                    "OpenGL11 is not claimed while " + gl11.size() + " GL11C functions are unmapped");
+        }
     }
 
     private static ClassNode newWith(String owner, String name, String desc) {

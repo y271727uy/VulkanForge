@@ -53,3 +53,56 @@ Add `-Dglredirect.detail=com.lowdragmc,guideme` for per-class outcomes.
 ## Limits
 
 This validates the production transformer and Java dispatch boundaries with deterministic stubs. **JVM execution, a delegated return, and a passing compilation are not GPU semantic correctness, reachability/frequency evidence, real mod integration or visual output acceptance.** No OpenGL/Vulkan native context, game client, MUI/Create behavior, LDLib shader implementation or UI-engine replacement is exercised. Resource staging/packaging and in-game FBO ownership/image correctness require separate verification.
+
+## GL version family mappings and core adapters
+
+- A mapping whose `source_owner` is `org/lwjgl/opengl/GL*` covers every LWJGL version class `GLxx`/`GLxxC`
+  (`GL11`, `GL33C`, `GL45C`, ...): a GL function means the same thing whichever class it is called through.
+  Extension classes (`ARB*`, `EXT*`), `GL` itself and the literal token are not members; descriptors stay exact.
+  `GlStateManager` entries stay exact.
+- `GlCoreFunctions` (main mod) holds LWJGL-shaped adapters with the exact name/descriptor of each LWJGL static and
+  delegates to the shared semantics (`GlCompatFunctions`, `VkGl*`). The dispatch entries, the mapping rows, the
+  JS audited whitelist and the test stub for these adapters are generated together from its signatures, so they
+  cannot drift apart; any new adapter must go through the same generation.
+- `glFinish` is deliberately unmapped: there is no truthful GPU-completion semantics behind it yet.
+
+## Capability queries
+
+- `GL.getCapabilities()` maps to the dispatch and returns LWJGL's own object unchanged (no fabricated capabilities).
+- Every `GETFIELD GLCapabilities.<flag>:Z` in a redirected class becomes `POP; LDC "<flag>"; INVOKESTATIC
+  GlCallsiteDispatch.capability(String)Z` (service and JS alike). The answer comes from `GlCompatCapabilities`,
+  never from the native driver, whichever caps object the field was read from. Function-address (`J`) fields,
+  writes and other capability classes stay gaps.
+- `GlCompatCapabilities.SUPPORTED` is empty: no GL version or extension is fully implemented, so every flag is
+  false and mods take their own fallbacks. `ServiceRegressionTest` reads the real `lwjgl-opengl-3.3.1.jar` (as data)
+  and fails if a claimed `OpenGLxx` has any unmapped `GLxxC` function.
+- KHR_debug entry points (`glPushDebugGroup`, `glPopDebugGroup`, `glDebugMessageCallback`) are mapped as
+  unadvertised: a call records `GL_INVALID_OPERATION` and has no effect, as guarded code never reaches them.
+
+## Buffer / std140 UBO semantic regressions
+
+The same `run.ps1` now also compiles a separate, fresh `buffer-classes-<guid>` output. It tests the **real**
+`VkGlBuffer`, `GlCompatErrors`, `GlBufferUniformBlock.update`, `GlBufferLimits` and `shader/GlUniformBlocks`
+implementations, not dispatch service stubs. The minimal `buffer-stubs` supply only external container/state
+and UBO descriptor shapes; they do not implement buffer transfers, layout, validation or uploads.
+Cached LWJGL 3.3.1 core and Windows natives provide native-memory allocation/copy utilities. The OpenGL jar
+supplies constants only: no GL native method, renderer, GL/Vulkan context, or game is initialized.
+The std140 front-end test additionally runs with only its compiled classes on the classpath (no LWJGL/shaderc).
+
+Coverage includes native-pointer/array/NIO transfers, immutable caller positions/limits, read-only outputs,
+exact errors and failed-write preservation, Base versus fixed Range semantics, deletion/reallocation,
+map/unmap checks, old PBO/ARRAY/ELEMENT targets, and **real UBO.update** observing data, binding-point and
+CPU-address changes between uploads. The real front end validates offsets/strides, inline declarations,
+array length one, matrix aliases, bounds and explicit rejection of unproven layouts and SSBO blocks.
+
+Real shaderc compilation and generated SPIR-V offset/stride/binding inspection are also offline:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/gl-program/run.ps1 `
+  -Javac 'D:\java\jdk17\bin\javac.exe' -Java 'D:\java\jdk17\bin\java.exe'
+```
+
+This checks block-name/index/GL-binding APIs, cross-stage matching, descriptor separation and relink state,
+in addition to existing generic shader cases. Unlike the tests above, it uses cached shaderc natives, but
+still needs no GL context, Vulkan renderer, or game. See [buffer/UBO delivery report](<tests/gl-redirect/BUFFER_UBO_REPORT.md>)
+for the coverage comparison, remaining gaps, exact supported subset, and the GPU/game verification boundary.

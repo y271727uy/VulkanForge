@@ -8,11 +8,12 @@ import static org.lwjgl.util.shaderc.Shaderc.*;
 
 /** Small audited GLSL declaration front end plus real shaderc compilation. No global compiler options. */
 final class GlProgramCompiler implements AutoCloseable {
-    static final class Failure extends RuntimeException { Failure(String message) {super(message);} }
+    static final class Failure extends GlUniformBlocks.Failure { Failure(String message) {super(message);} }
     record Uniform(String name,String type,int count,int offset,int stride,int components,int dimension,
                    boolean integer,boolean sampler,double[] defaults) { }
     record Linked(byte[] vertex,byte[] fragment,LinkedHashMap<String,Uniform> uniforms,int size,
-                  List<GlShaderProgramStore.Input> inputs,List<GlShaderProgramStore.Sampler> samplers,String log) { }
+                  List<GlShaderProgramStore.Input> inputs,List<GlShaderProgramStore.Sampler> samplers,
+                  List<GlShaderProgramStore.UniformBlock> blocks,List<Integer> blockBindings,String log) { }
     private record Declaration(String qualifier,String storage,String type,String name,int count,String initial,int start,int end) { }
     private static final Pattern DECL=Pattern.compile("(?m)^[ \\t]*(?:(flat|smooth|noperspective)\\s+)?(uniform|in|out)\\s+(\\w+)\\s+(\\w+)\\s*(?:\\[\\s*(\\d+)\\s*])?\\s*(?:=\\s*([^;]+))?;");
     private long compiler;
@@ -25,7 +26,7 @@ final class GlProgramCompiler implements AutoCloseable {
     }
     Validation validate(int type,String source) {
         try {return validateVersion(type,source,false,"");}
-        catch(Failure original) {
+        catch(GlUniformBlocks.Failure original) {
             // OpenGL SPIR-V ingestion has a >=330 version floor. This is a recorded compatibility policy,
             // not a claim that all GLSL150 and GLSL330 semantics are interchangeable.
             if(!Pattern.compile("(?m)^\\s*#version\\s+150\\b").matcher(source).find()
@@ -41,6 +42,7 @@ final class GlProgramCompiler implements AutoCloseable {
             String preprocessed,preprocessLog;
             try {check(result,"OpenGL preprocess");preprocessLog=shaderc_result_get_error_message(result);ByteBuffer bytes=shaderc_result_get_bytes(result);byte[] copy=new byte[bytes.remaining()];bytes.get(copy);preprocessed=new String(copy,StandardCharsets.UTF_8);}
             finally {if(result!=0)shaderc_result_release(result);}
+            declarations(preprocessed); // Audit block layouts before native validation; no guessed layouts.
             compile(preprocessed,type,false);
             return new Validation(preprocessed,policy+preprocessLog+lastLog,raised);
         } finally {shaderc_compile_options_release(options);}
@@ -69,7 +71,21 @@ final class GlProgramCompiler implements AutoCloseable {
             throw new Failure(stage+": "+shaderc_result_get_error_message(result));
     }
     Linked link(String vertex,String fragment) {
-        var vd=declarations(vertex);var fd=declarations(fragment);
+        var vertexDeclarations=declarations(vertex);var fragmentDeclarations=declarations(fragment);
+        var vd=vertexDeclarations.ordinary();var fd=fragmentDeclarations.ordinary();
+        LinkedHashMap<String,GlUniformBlocks.Block> mergedBlocks=new LinkedHashMap<>();
+        for(var stage:List.of(vertexDeclarations,fragmentDeclarations))for(var b:stage.blocks()) {
+            var prior=mergedBlocks.putIfAbsent(b.name(),b);
+            if(prior!=null) {
+                if(!prior.sameLayout(b)||(prior.instance()==null)!=(b.instance()==null))throw new Failure("uniform block stage layout mismatch: "+b.name());
+                if(prior.initialBinding()!=null&&b.initialBinding()!=null&&!prior.initialBinding().equals(b.initialBinding()))
+                    throw new Failure("uniform block stage binding mismatch: "+b.name());
+                // A binding qualifier on either stage supplies the linked program's initial GL binding.
+                if(prior.initialBinding()==null&&b.initialBinding()!=null)mergedBlocks.put(b.name(),b);
+            }
+        }
+        if(mergedBlocks.size()>GlShaderProgramStore.MAX_UNIFORM_BLOCKS)throw new Failure("uniform block count exceeds audited 7-block bound");
+        if(mergedBlocks.containsKey("GenericUniforms"))throw new Failure("uniform block name GenericUniforms is reserved by compatibility packing");
         LinkedHashMap<String,Declaration> merged=new LinkedHashMap<>();
         for(var list:List.of(vd,fd))for(var d:list)if(d.storage.equals("uniform")) {
             var prior=merged.putIfAbsent(d.name,d);
@@ -107,31 +123,52 @@ final class GlProgramCompiler implements AutoCloseable {
         for(var d:vd)if(d.storage.equals("in")) {inputs.add(new GlShaderProgramStore.Input(location,d.name,d.type));location+=locationWidth(d);}
         String prefix= size>0?block.toString():"";
         for(var sampler:samplers)prefix+="layout(set=0,binding="+sampler.binding()+") uniform sampler2D "+sampler.name()+";\n";
-        String vs=translate(vertex,vd,prefix,varyingLocations,inputs,true);
-        String fs=translate(fragment,fd,prefix,varyingLocations,inputs,false);
+        List<GlShaderProgramStore.UniformBlock> blocks=new ArrayList<>();List<Integer> blockBindings=new ArrayList<>();
+        Map<String,Integer> descriptors=new LinkedHashMap<>();
+        for(var b:mergedBlocks.values()) {
+            int index=blocks.size(),binding=samplers.size()+1+index;descriptors.put(b.name(),binding);
+            List<GlShaderProgramStore.UniformBlockMember> members=b.members().stream().map(m->
+                    new GlShaderProgramStore.UniformBlockMember(m.name(),m.type(),m.count(),m.array(),m.offset(),m.stride())).toList();
+            blocks.add(new GlShaderProgramStore.UniformBlock(index,b.name(),b.size(),binding,members));
+            blockBindings.add(b.initialBinding()==null?0:b.initialBinding());
+        }
+        String vs=translate(vertex,vertexDeclarations,prefix,varyingLocations,inputs,true,descriptors);
+        String fs=translate(fragment,fragmentDeclarations,prefix,varyingLocations,inputs,false,descriptors);
         if(size>65536)throw new Failure("generic uniform block exceeds audited 64KiB bound");
         byte[] vertexBytes=compile(vs,0x8B31,true);String vertexLog=lastLog;
         byte[] fragmentBytes=compile(fs,0x8B30,true);String fragmentLog=lastLog;
-        return new Linked(vertexBytes,fragmentBytes,uniforms,size,inputs,samplers,vertexLog+fragmentLog);
+        return new Linked(vertexBytes,fragmentBytes,uniforms,size,inputs,samplers,blocks,blockBindings,vertexLog+fragmentLog);
     }
-    private static List<Declaration> declarations(String source) {
-        // Preprocessed shaderc output has comments removed and conditionals resolved before this front end.
-        List<Declaration> result=new ArrayList<>();Set<String> names=new HashSet<>();Matcher matcher=DECL.matcher(source);
-        while(matcher.find()) {
-            String name=matcher.group(4);if(!names.add(name))throw new Failure("duplicate global declaration: "+name);
-            int count=matcher.group(5)==null?1:Integer.parseInt(matcher.group(5));if(count<1||count>256)throw new Failure("uniform array bound unsupported");
-            result.add(new Declaration(matcher.group(1),matcher.group(2),matcher.group(3),name,count,matcher.group(6),matcher.start(),matcher.end()));
+    private record StageDeclarations(List<Declaration> ordinary,List<GlUniformBlocks.Block> blocks) { }
+    private static StageDeclarations declarations(String source) {
+        List<Declaration> result=new ArrayList<>();List<GlUniformBlocks.Block> blocks=new ArrayList<>();
+        Set<String> names=new HashSet<>(),blockNames=new HashSet<>();
+        for(var segment:GlUniformBlocks.segments(source)) {
+            String text=segment.text();
+            if(GlUniformBlocks.word(text,"buffer"))throw new Failure("SSBO buffer blocks are unsupported");
+            if(GlUniformBlocks.word(text,"struct"))throw new Failure("struct declarations are unsupported by audited std140 layouts");
+            if(GlUniformBlocks.word(text,"uniform")&&text.contains("{")) {
+                var block=GlUniformBlocks.parse(segment);
+                if(!blockNames.add(block.name()))throw new Failure("duplicate uniform block: "+block.name());
+                blocks.add(block);continue;
+            }
+            Matcher matcher=DECL.matcher(text);
+            if(matcher.matches()) {
+                String name=matcher.group(4);if(!names.add(name))throw new Failure("duplicate global declaration: "+name);
+                int count;
+                try {count=matcher.group(5)==null?1:Integer.parseInt(matcher.group(5));}
+                catch(NumberFormatException e){throw new Failure("uniform array bound unsupported");}
+                if(count<1||count>256)throw new Failure("uniform array bound unsupported");
+                result.add(new Declaration(matcher.group(1),matcher.group(2),matcher.group(3),name,count,matcher.group(6),segment.start(),segment.end()));
+            } else if(GlUniformBlocks.word(text,"uniform")||GlUniformBlocks.word(text,"in")||GlUniformBlocks.word(text,"out"))
+                throw new Failure("unsupported global declaration layout/shape: "+text);
         }
-        String remainder=source;
-        for(int i=result.size()-1;i>=0;i--) {var d=result.get(i);remainder=remainder.substring(0,d.start)+remainder.substring(d.end);}
-        if(Pattern.compile("(?m)^\\s*(?:layout\\s*\\([^\\n]*\\)\\s*)?(?:uniform|in|out)\\b").matcher(remainder).find())
-            throw new Failure("unsupported global declaration layout/shape");
-        return result;
+        return new StageDeclarations(List.copyOf(result),List.copyOf(blocks));
     }
-    private static String translate(String source,List<Declaration> declarations,String prefix,Map<String,Integer> varyings,
-                                    List<GlShaderProgramStore.Input> inputs,boolean vertex) {
+    private static String translate(String source,StageDeclarations stage,String prefix,Map<String,Integer> varyings,
+                                    List<GlShaderProgramStore.Input> inputs,boolean vertex,Map<String,Integer> descriptors) {
         StringBuilder result=new StringBuilder();int cursor=0,output=0;
-        for(var d:declarations) {
+        for(var d:stage.ordinary()) {
             result.append(source,cursor,d.start);cursor=d.end;
             if(d.storage.equals("uniform"))continue;
             int location;
@@ -144,7 +181,13 @@ final class GlProgramCompiler implements AutoCloseable {
             if(d.count>1)result.append('[').append(d.count).append(']');result.append(';');
         }
         result.append(source,cursor,source.length());
-        String body=result.toString().replaceAll("(?m)^\\s*#version[^\\n]*","").replaceAll("(?m)^\\s*#line[^\\n]*","");
+        String translated=result.toString();
+        // Ordinary declarations have already changed offsets; replace block source by exact segment text.
+        for(var b:stage.blocks()) {
+            String original=source.substring(b.start(),b.end());
+            translated=translated.replace(original,b.vulkan(descriptors.get(b.name())));
+        }
+        String body=translated.replaceAll("(?m)^\\s*#version[^\\n]*","").replaceAll("(?m)^\\s*#line[^\\n]*","");
         body=body.replaceAll("\\bgl_VertexID\\b","gl_VertexIndex").replaceAll("\\bgl_InstanceID\\b","gl_InstanceIndex");
         return "#version 450\n"+prefix+body;
     }

@@ -47,7 +47,79 @@ public final class GlCallsiteDispatch {
             java.util.Map.entry("glUniformMatrix2fv", new Counters()),
             java.util.Map.entry("glUniformMatrix4fv", new Counters()),
             java.util.Map.entry("glReadPixels", new Counters()),
-            java.util.Map.entry("glGetIntegerv", new Counters())
+            java.util.Map.entry("getCapabilities", new Counters()),
+            java.util.Map.entry("glGetIntegerv", new Counters()),
+            // BEGIN generated core counters
+            java.util.Map.entry("glActiveTexture", new Counters()),
+            java.util.Map.entry("glBindBuffer", new Counters()),
+            java.util.Map.entry("glBindBufferBase", new Counters()),
+            java.util.Map.entry("glBindBufferRange", new Counters()),
+            java.util.Map.entry("glBindRenderbuffer", new Counters()),
+            java.util.Map.entry("glBindTexture", new Counters()),
+            java.util.Map.entry("glBindVertexArray", new Counters()),
+            java.util.Map.entry("glBlendEquation", new Counters()),
+            java.util.Map.entry("glBlendEquationSeparate", new Counters()),
+            java.util.Map.entry("glBlendFunc", new Counters()),
+            java.util.Map.entry("glBlendFuncSeparate", new Counters()),
+            java.util.Map.entry("glBlitFramebuffer", new Counters()),
+            java.util.Map.entry("glBufferData", new Counters()),
+            java.util.Map.entry("glBufferSubData", new Counters()),
+            java.util.Map.entry("glClear", new Counters()),
+            java.util.Map.entry("glClearColor", new Counters()),
+            java.util.Map.entry("glClearDepth", new Counters()),
+            java.util.Map.entry("glClearStencil", new Counters()),
+            java.util.Map.entry("glColorMask", new Counters()),
+            java.util.Map.entry("glCopyTexSubImage2D", new Counters()),
+            java.util.Map.entry("glCreateBuffers", new Counters()),
+            java.util.Map.entry("glCullFace", new Counters()),
+            java.util.Map.entry("glDebugMessageCallback", new Counters()),
+            java.util.Map.entry("glDeleteBuffers", new Counters()),
+            java.util.Map.entry("glDeleteFramebuffers", new Counters()),
+            java.util.Map.entry("glDeleteRenderbuffers", new Counters()),
+            java.util.Map.entry("glDeleteTextures", new Counters()),
+            java.util.Map.entry("glDeleteVertexArrays", new Counters()),
+            java.util.Map.entry("glDepthFunc", new Counters()),
+            java.util.Map.entry("glDepthMask", new Counters()),
+            java.util.Map.entry("glFramebufferRenderbuffer", new Counters()),
+            java.util.Map.entry("glFramebufferTexture2D", new Counters()),
+            java.util.Map.entry("glFrontFace", new Counters()),
+            java.util.Map.entry("glGenBuffers", new Counters()),
+            java.util.Map.entry("glGenFramebuffers", new Counters()),
+            java.util.Map.entry("glGenRenderbuffers", new Counters()),
+            java.util.Map.entry("glGenTextures", new Counters()),
+            java.util.Map.entry("glGenVertexArrays", new Counters()),
+            java.util.Map.entry("glGenerateMipmap", new Counters()),
+            java.util.Map.entry("glGetBufferSubData", new Counters()),
+            java.util.Map.entry("glGetError", new Counters()),
+            java.util.Map.entry("glGetInteger", new Counters()),
+            java.util.Map.entry("glGetTexImage", new Counters()),
+            java.util.Map.entry("glGetTexLevelParameteri", new Counters()),
+            java.util.Map.entry("glGetTexParameteri", new Counters()),
+            java.util.Map.entry("glGetUniformBlockIndex", new Counters()),
+            java.util.Map.entry("glHint", new Counters()),
+            java.util.Map.entry("glIsEnabled", new Counters()),
+            java.util.Map.entry("glLineWidth", new Counters()),
+            java.util.Map.entry("glMapBuffer", new Counters()),
+            java.util.Map.entry("glPixelStorei", new Counters()),
+            java.util.Map.entry("glPolygonOffset", new Counters()),
+            java.util.Map.entry("glPopDebugGroup", new Counters()),
+            java.util.Map.entry("glPushDebugGroup", new Counters()),
+            java.util.Map.entry("glRenderbufferStorage", new Counters()),
+            java.util.Map.entry("glShaderStorageBlockBinding", new Counters()),
+            java.util.Map.entry("glStencilFunc", new Counters()),
+            java.util.Map.entry("glStencilMask", new Counters()),
+            java.util.Map.entry("glStencilOp", new Counters()),
+            java.util.Map.entry("glTexImage2D", new Counters()),
+            java.util.Map.entry("glTexParameterf", new Counters()),
+            java.util.Map.entry("glTexParameteri", new Counters()),
+            java.util.Map.entry("glTexSubImage2D", new Counters()),
+            java.util.Map.entry("glUniformBlockBinding", new Counters()),
+            java.util.Map.entry("glUnmapBuffer", new Counters()),
+            java.util.Map.entry("glViewport", new Counters()),
+            java.util.Map.entry("nglBufferData", new Counters()),
+            java.util.Map.entry("nglBufferSubData", new Counters()),
+            java.util.Map.entry("nglGetBufferSubData", new Counters())
+            // END generated core counters
     );
     private static final Set<String> REPORTED_REASONS = ConcurrentHashMap.newKeySet();
 
@@ -207,6 +279,387 @@ public final class GlCallsiteDispatch {
     public static void glGetIntegerv(int pname, java.nio.IntBuffer values) {
         runService("glGetIntegerv", () -> GlProgramRuntime.glGetIntegerv(pname, values));
     }
+
+    /** LWJGL's own capabilities object, unchanged: its boolean flags are answered by {@link #capability} instead. */
+    public static org.lwjgl.opengl.GLCapabilities getCapabilities() {
+        return callService("getCapabilities", org.lwjgl.opengl.GL::getCapabilities);
+    }
+
+    /**
+     * Target of rewritten {@code GLCapabilities} boolean field reads in redirected classes. The answer describes the
+     * compatibility layer, never the native driver, whichever capabilities object the mod read the field from.
+     * Pure and thread-safe: it reads no render state.
+     */
+    public static boolean capability(String name) {
+        return GlCompatCapabilities.isSupported(name);
+    }
+
+    // BEGIN generated core functions (GlCoreFunctions)
+    public static void glViewport(int x, int y, int width, int height) {
+        runService("glViewport", () -> GlCoreFunctions.glViewport(x, y, width, height));
+    }
+
+    public static void glLineWidth(float width) {
+        runService("glLineWidth", () -> GlCoreFunctions.glLineWidth(width));
+    }
+
+    public static boolean glIsEnabled(int cap) {
+        return callService("glIsEnabled", () -> GlCoreFunctions.glIsEnabled(cap));
+    }
+
+    public static void glClear(int mask) {
+        runService("glClear", () -> GlCoreFunctions.glClear(mask));
+    }
+
+    public static int glGetError() {
+        return callService("glGetError", () -> GlCoreFunctions.glGetError());
+    }
+
+    public static void glClearColor(float red, float green, float blue, float alpha) {
+        runService("glClearColor", () -> GlCoreFunctions.glClearColor(red, green, blue, alpha));
+    }
+
+    public static void glClearDepth(double depth) {
+        runService("glClearDepth", () -> GlCoreFunctions.glClearDepth(depth));
+    }
+
+    public static void glClearStencil(int stencil) {
+        runService("glClearStencil", () -> GlCoreFunctions.glClearStencil(stencil));
+    }
+
+    public static void glDepthMask(boolean flag) {
+        runService("glDepthMask", () -> GlCoreFunctions.glDepthMask(flag));
+    }
+
+    public static void glDepthFunc(int function) {
+        runService("glDepthFunc", () -> GlCoreFunctions.glDepthFunc(function));
+    }
+
+    public static void glColorMask(boolean red, boolean green, boolean blue, boolean alpha) {
+        runService("glColorMask", () -> GlCoreFunctions.glColorMask(red, green, blue, alpha));
+    }
+
+    public static void glCullFace(int face) {
+        runService("glCullFace", () -> GlCoreFunctions.glCullFace(face));
+    }
+
+    public static void glFrontFace(int face) {
+        runService("glFrontFace", () -> GlCoreFunctions.glFrontFace(face));
+    }
+
+    public static void glPolygonOffset(float factor, float units) {
+        runService("glPolygonOffset", () -> GlCoreFunctions.glPolygonOffset(factor, units));
+    }
+
+    public static void glBlendFunc(int source, int destination) {
+        runService("glBlendFunc", () -> GlCoreFunctions.glBlendFunc(source, destination));
+    }
+
+    public static void glBlendFuncSeparate(int srcRgb, int dstRgb, int srcAlpha, int dstAlpha) {
+        runService("glBlendFuncSeparate", () -> GlCoreFunctions.glBlendFuncSeparate(srcRgb, dstRgb, srcAlpha, dstAlpha));
+    }
+
+    public static void glBlendEquation(int mode) {
+        runService("glBlendEquation", () -> GlCoreFunctions.glBlendEquation(mode));
+    }
+
+    public static void glBlendEquationSeparate(int rgb, int alpha) {
+        runService("glBlendEquationSeparate", () -> GlCoreFunctions.glBlendEquationSeparate(rgb, alpha));
+    }
+
+    public static void glStencilFunc(int function, int reference, int mask) {
+        runService("glStencilFunc", () -> GlCoreFunctions.glStencilFunc(function, reference, mask));
+    }
+
+    public static void glStencilMask(int mask) {
+        runService("glStencilMask", () -> GlCoreFunctions.glStencilMask(mask));
+    }
+
+    public static void glStencilOp(int fail, int depthFail, int pass) {
+        runService("glStencilOp", () -> GlCoreFunctions.glStencilOp(fail, depthFail, pass));
+    }
+
+    public static int glGetInteger(int pname) {
+        return callService("glGetInteger", () -> GlCoreFunctions.glGetInteger(pname));
+    }
+
+    public static void glHint(int target, int mode) {
+        runService("glHint", () -> GlCoreFunctions.glHint(target, mode));
+    }
+
+    public static void glActiveTexture(int texture) {
+        runService("glActiveTexture", () -> GlCoreFunctions.glActiveTexture(texture));
+    }
+
+    public static void glBindTexture(int target, int texture) {
+        runService("glBindTexture", () -> GlCoreFunctions.glBindTexture(target, texture));
+    }
+
+    public static int glGenTextures() {
+        return callService("glGenTextures", () -> GlCoreFunctions.glGenTextures());
+    }
+
+    public static void glDeleteTextures(int texture) {
+        runService("glDeleteTextures", () -> GlCoreFunctions.glDeleteTextures(texture));
+    }
+
+    public static void glDeleteTextures(java.nio.IntBuffer textures) {
+        runService("glDeleteTextures", () -> GlCoreFunctions.glDeleteTextures(textures));
+    }
+
+    public static void glPixelStorei(int pname, int param) {
+        runService("glPixelStorei", () -> GlCoreFunctions.glPixelStorei(pname, param));
+    }
+
+    public static void glTexParameteri(int target, int pname, int param) {
+        runService("glTexParameteri", () -> GlCoreFunctions.glTexParameteri(target, pname, param));
+    }
+
+    public static void glTexParameterf(int target, int pname, float param) {
+        runService("glTexParameterf", () -> GlCoreFunctions.glTexParameterf(target, pname, param));
+    }
+
+    public static void glGenerateMipmap(int target) {
+        runService("glGenerateMipmap", () -> GlCoreFunctions.glGenerateMipmap(target));
+    }
+
+    public static int glGetTexParameteri(int target, int pname) {
+        return callService("glGetTexParameteri", () -> GlCoreFunctions.glGetTexParameteri(target, pname));
+    }
+
+    public static int glGetTexLevelParameteri(int target, int level, int pname) {
+        return callService("glGetTexLevelParameteri", () -> GlCoreFunctions.glGetTexLevelParameteri(target, level, pname));
+    }
+
+    public static void glTexImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, java.nio.ByteBuffer pixels) {
+        runService("glTexImage2D", () -> GlCoreFunctions.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels));
+    }
+
+    public static void glTexImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, long pixels) {
+        runService("glTexImage2D", () -> GlCoreFunctions.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels));
+    }
+
+    public static void glTexSubImage2D(int target, int level, int xOffset, int yOffset, int width, int height, int format, int type, long pixels) {
+        runService("glTexSubImage2D", () -> GlCoreFunctions.glTexSubImage2D(target, level, xOffset, yOffset, width, height, format, type, pixels));
+    }
+
+    public static void glTexSubImage2D(int target, int level, int xOffset, int yOffset, int width, int height, int format, int type, java.nio.ByteBuffer pixels) {
+        runService("glTexSubImage2D", () -> GlCoreFunctions.glTexSubImage2D(target, level, xOffset, yOffset, width, height, format, type, pixels));
+    }
+
+    public static void glTexSubImage2D(int target, int level, int xOffset, int yOffset, int width, int height, int format, int type, java.nio.IntBuffer pixels) {
+        runService("glTexSubImage2D", () -> GlCoreFunctions.glTexSubImage2D(target, level, xOffset, yOffset, width, height, format, type, pixels));
+    }
+
+    public static void glGetTexImage(int target, int level, int format, int type, long pixels) {
+        runService("glGetTexImage", () -> GlCoreFunctions.glGetTexImage(target, level, format, type, pixels));
+    }
+
+    public static void glGetTexImage(int target, int level, int format, int type, java.nio.ByteBuffer pixels) {
+        runService("glGetTexImage", () -> GlCoreFunctions.glGetTexImage(target, level, format, type, pixels));
+    }
+
+    public static void glGetTexImage(int target, int level, int format, int type, java.nio.IntBuffer pixels) {
+        runService("glGetTexImage", () -> GlCoreFunctions.glGetTexImage(target, level, format, type, pixels));
+    }
+
+    public static void glCopyTexSubImage2D(int target, int level, int xOffset, int yOffset, int x, int y, int width, int height) {
+        runService("glCopyTexSubImage2D", () -> GlCoreFunctions.glCopyTexSubImage2D(target, level, xOffset, yOffset, x, y, width, height));
+    }
+
+    public static int glGenBuffers() {
+        return callService("glGenBuffers", () -> GlCoreFunctions.glGenBuffers());
+    }
+
+    public static void glBindBuffer(int target, int buffer) {
+        runService("glBindBuffer", () -> GlCoreFunctions.glBindBuffer(target, buffer));
+    }
+
+    public static void glBufferData(int target, long size, int usage) {
+        runService("glBufferData", () -> GlCoreFunctions.glBufferData(target, size, usage));
+    }
+
+    public static void glDeleteBuffers(int buffer) {
+        runService("glDeleteBuffers", () -> GlCoreFunctions.glDeleteBuffers(buffer));
+    }
+
+    public static void glDeleteBuffers(java.nio.IntBuffer buffers) {
+        runService("glDeleteBuffers", () -> GlCoreFunctions.glDeleteBuffers(buffers));
+    }
+
+    public static boolean glUnmapBuffer(int target) {
+        return callService("glUnmapBuffer", () -> GlCoreFunctions.glUnmapBuffer(target));
+    }
+
+    public static void glBufferData(int target, java.nio.ByteBuffer data, int usage) {
+        runService("glBufferData", () -> GlCoreFunctions.glBufferData(target, data, usage));
+    }
+
+    public static void glBufferData(int target, java.nio.FloatBuffer data, int usage) {
+        runService("glBufferData", () -> GlCoreFunctions.glBufferData(target, data, usage));
+    }
+
+    public static void glBufferData(int target, java.nio.IntBuffer data, int usage) {
+        runService("glBufferData", () -> GlCoreFunctions.glBufferData(target, data, usage));
+    }
+
+    public static void glBufferData(int target, float[] data, int usage) {
+        runService("glBufferData", () -> GlCoreFunctions.glBufferData(target, data, usage));
+    }
+
+    public static void glBufferData(int target, int[] data, int usage) {
+        runService("glBufferData", () -> GlCoreFunctions.glBufferData(target, data, usage));
+    }
+
+    public static void nglBufferData(int target, long size, long data, int usage) {
+        runService("nglBufferData", () -> GlCoreFunctions.nglBufferData(target, size, data, usage));
+    }
+
+    public static void glBufferSubData(int target, long offset, java.nio.ByteBuffer data) {
+        runService("glBufferSubData", () -> GlCoreFunctions.glBufferSubData(target, offset, data));
+    }
+
+    public static void glBufferSubData(int target, long offset, java.nio.FloatBuffer data) {
+        runService("glBufferSubData", () -> GlCoreFunctions.glBufferSubData(target, offset, data));
+    }
+
+    public static void glBufferSubData(int target, long offset, java.nio.IntBuffer data) {
+        runService("glBufferSubData", () -> GlCoreFunctions.glBufferSubData(target, offset, data));
+    }
+
+    public static void glBufferSubData(int target, long offset, float[] data) {
+        runService("glBufferSubData", () -> GlCoreFunctions.glBufferSubData(target, offset, data));
+    }
+
+    public static void glBufferSubData(int target, long offset, int[] data) {
+        runService("glBufferSubData", () -> GlCoreFunctions.glBufferSubData(target, offset, data));
+    }
+
+    public static void nglBufferSubData(int target, long offset, long size, long data) {
+        runService("nglBufferSubData", () -> GlCoreFunctions.nglBufferSubData(target, offset, size, data));
+    }
+
+    public static void glGetBufferSubData(int target, long offset, java.nio.ByteBuffer data) {
+        runService("glGetBufferSubData", () -> GlCoreFunctions.glGetBufferSubData(target, offset, data));
+    }
+
+    public static void glGetBufferSubData(int target, long offset, java.nio.FloatBuffer data) {
+        runService("glGetBufferSubData", () -> GlCoreFunctions.glGetBufferSubData(target, offset, data));
+    }
+
+    public static void glGetBufferSubData(int target, long offset, java.nio.IntBuffer data) {
+        runService("glGetBufferSubData", () -> GlCoreFunctions.glGetBufferSubData(target, offset, data));
+    }
+
+    public static void glGetBufferSubData(int target, long offset, float[] data) {
+        runService("glGetBufferSubData", () -> GlCoreFunctions.glGetBufferSubData(target, offset, data));
+    }
+
+    public static void glGetBufferSubData(int target, long offset, int[] data) {
+        runService("glGetBufferSubData", () -> GlCoreFunctions.glGetBufferSubData(target, offset, data));
+    }
+
+    public static void nglGetBufferSubData(int target, long offset, long size, long data) {
+        runService("nglGetBufferSubData", () -> GlCoreFunctions.nglGetBufferSubData(target, offset, size, data));
+    }
+
+    public static void glBindBufferBase(int target, int index, int buffer) {
+        runService("glBindBufferBase", () -> GlCoreFunctions.glBindBufferBase(target, index, buffer));
+    }
+
+    public static void glBindBufferRange(int target, int index, int buffer, long offset, long size) {
+        runService("glBindBufferRange", () -> GlCoreFunctions.glBindBufferRange(target, index, buffer, offset, size));
+    }
+
+    public static int glCreateBuffers() {
+        return callService("glCreateBuffers", () -> GlCoreFunctions.glCreateBuffers());
+    }
+
+    public static int glGetUniformBlockIndex(int program, CharSequence name) {
+        return callService("glGetUniformBlockIndex", () -> GlCoreFunctions.glGetUniformBlockIndex(program, name));
+    }
+
+    public static void glUniformBlockBinding(int program, int blockIndex, int binding) {
+        runService("glUniformBlockBinding", () -> GlCoreFunctions.glUniformBlockBinding(program, blockIndex, binding));
+    }
+
+    public static void glShaderStorageBlockBinding(int program, int blockIndex, int binding) {
+        runService("glShaderStorageBlockBinding", () -> GlCoreFunctions.glShaderStorageBlockBinding(program, blockIndex, binding));
+    }
+
+    public static java.nio.ByteBuffer glMapBuffer(int target, int access) {
+        return callService("glMapBuffer", () -> GlCoreFunctions.glMapBuffer(target, access));
+    }
+
+    public static java.nio.ByteBuffer glMapBuffer(int target, int access, long length, java.nio.ByteBuffer oldBuffer) {
+        return callService("glMapBuffer", () -> GlCoreFunctions.glMapBuffer(target, access, length, oldBuffer));
+    }
+
+    public static int glGenFramebuffers() {
+        return callService("glGenFramebuffers", () -> GlCoreFunctions.glGenFramebuffers());
+    }
+
+    public static void glDeleteFramebuffers(int framebuffer) {
+        runService("glDeleteFramebuffers", () -> GlCoreFunctions.glDeleteFramebuffers(framebuffer));
+    }
+
+    public static void glFramebufferTexture2D(int target, int attachment, int texTarget, int texture, int level) {
+        runService("glFramebufferTexture2D", () -> GlCoreFunctions.glFramebufferTexture2D(target, attachment, texTarget, texture, level));
+    }
+
+    public static void glFramebufferRenderbuffer(int target, int attachment, int renderbufferTarget, int renderbuffer) {
+        runService("glFramebufferRenderbuffer", () -> GlCoreFunctions.glFramebufferRenderbuffer(target, attachment, renderbufferTarget, renderbuffer));
+    }
+
+    public static void glBlitFramebuffer(int srcX0, int srcY0, int srcX1, int srcY1, int dstX0, int dstY0, int dstX1, int dstY1, int mask, int filter) {
+        runService("glBlitFramebuffer", () -> GlCoreFunctions.glBlitFramebuffer(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter));
+    }
+
+    public static int glGenRenderbuffers() {
+        return callService("glGenRenderbuffers", () -> GlCoreFunctions.glGenRenderbuffers());
+    }
+
+    public static void glBindRenderbuffer(int target, int renderbuffer) {
+        runService("glBindRenderbuffer", () -> GlCoreFunctions.glBindRenderbuffer(target, renderbuffer));
+    }
+
+    public static void glRenderbufferStorage(int target, int internalFormat, int width, int height) {
+        runService("glRenderbufferStorage", () -> GlCoreFunctions.glRenderbufferStorage(target, internalFormat, width, height));
+    }
+
+    public static void glDeleteRenderbuffers(int renderbuffer) {
+        runService("glDeleteRenderbuffers", () -> GlCoreFunctions.glDeleteRenderbuffers(renderbuffer));
+    }
+
+    public static int glGenVertexArrays() {
+        return callService("glGenVertexArrays", () -> GlCoreFunctions.glGenVertexArrays());
+    }
+
+    public static void glBindVertexArray(int array) {
+        runService("glBindVertexArray", () -> GlCoreFunctions.glBindVertexArray(array));
+    }
+
+    public static void glDeleteVertexArrays(int array) {
+        runService("glDeleteVertexArrays", () -> GlCoreFunctions.glDeleteVertexArrays(array));
+    }
+
+    public static void glPushDebugGroup(int source, int id, CharSequence message) {
+        runService("glPushDebugGroup", () -> GlCoreFunctions.glPushDebugGroup(source, id, message));
+    }
+
+    public static void glPushDebugGroup(int source, int id, java.nio.ByteBuffer message) {
+        runService("glPushDebugGroup", () -> GlCoreFunctions.glPushDebugGroup(source, id, message));
+    }
+
+    public static void glPopDebugGroup() {
+        runService("glPopDebugGroup", () -> GlCoreFunctions.glPopDebugGroup());
+    }
+
+    public static void glDebugMessageCallback(org.lwjgl.opengl.GLDebugMessageCallbackI callback, long userParam) {
+        runService("glDebugMessageCallback", () -> GlCoreFunctions.glDebugMessageCallback(callback, userParam));
+    }
+
+    // END generated core functions
 
     /** New audited services must surface failures instead of returning invented GL success. */
     private static <T> T callService(String function, java.util.function.Supplier<T> action) {

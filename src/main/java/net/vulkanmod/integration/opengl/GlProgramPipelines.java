@@ -2,6 +2,8 @@ package net.vulkanmod.integration.opengl;
 
 import com.mojang.blaze3d.vertex.VertexFormat;
 import net.vulkanmod.gl.VkGlTexture;
+import net.vulkanmod.gl.VkGlBuffer;
+import net.vulkanmod.vulkan.device.DeviceManager;
 import net.vulkanmod.integration.opengl.shader.GlShaderProgramStore;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.VRenderSystem;
@@ -34,12 +36,21 @@ final class GlProgramPipelines {
             item.getValue().pipeline.scheduleCleanUp();
             return true;
         });
+        // Validate every draw, including cache hits: bindings and backing storage are mutable GL state.
+        for (var block : executable.uniformBlocks()) {
+            if (!VkGlBuffer.validateUniformBinding(executable.uniformBlockBinding(block.index()), block.size())) return null;
+        }
         Key key = new Key(executable.program(), executable.generation(), format);
         Entry entry = cache.get(key);
         if (entry == null) {
+            if (!validDeviceLayout(executable)) return null;
             validateInput(executable, format);
             List<UBO> blocks = new ArrayList<>();
             if (executable.uniformSize() > 0) blocks.add(new PackedBlock(executable));
+            for (var block : executable.uniformBlocks()) {
+                blocks.add(new GlBufferUniformBlock(block.name(), block.binding(), VK_SHADER_STAGE_ALL_GRAPHICS,
+                        block.size(), () -> executable.uniformBlockBinding(block.index())));
+            }
             List<ImageDescriptor> images = new ArrayList<>();
             for (var sampler : executable.samplers()) {
                 images.add(new ImageDescriptor(sampler.binding(), "sampler2D", sampler.name(), sampler.slot()));
@@ -72,6 +83,26 @@ final class GlProgramPipelines {
         renderer.bindGraphicsPipeline(entry.pipeline);
         renderer.uploadAndBindUBOs(entry.pipeline);
         return entry.pipeline;
+    }
+
+    private static boolean validDeviceLayout(GlShaderProgramStore.Executable executable) {
+        if (DeviceManager.deviceProperties == null) {
+            VRenderSystem.getCompatState().errors().record(GlCompatErrors.GL_INVALID_OPERATION);
+            return false;
+        }
+        var limits = DeviceManager.deviceProperties.limits();
+        int count = executable.uniformBlocks().size() + (executable.uniformSize() > 0 ? 1 : 0);
+        boolean valid = count <= limits.maxDescriptorSetUniformBuffersDynamic()
+                && count <= limits.maxDescriptorSetUniformBuffers()
+                && count <= limits.maxPerStageDescriptorUniformBuffers()
+                && executable.uniformSize() <= limits.maxUniformBufferRange();
+        for (var block : executable.uniformBlocks()) valid &= block.size() <= limits.maxUniformBufferRange();
+        if (!valid) {
+            VRenderSystem.getCompatState().errors().record(GlCompatErrors.GL_INVALID_OPERATION);
+            net.vulkanmod.Initializer.LOGGER.warn("GL compatibility program {} UBO layout exceeds Vulkan device limits (blocks={}, maxRange={})",
+                    executable.program(), count, limits.maxUniformBufferRange());
+        }
+        return valid;
     }
 
     private static SPIRVUtils.SPIRV spirv(byte[] bytes) {

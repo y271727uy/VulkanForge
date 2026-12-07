@@ -6,6 +6,9 @@ import java.util.*;
 
 /** Render-thread-owned GL object semantics; independent from Minecraft, a GL context and GPU pipelines. */
 public final class GlShaderProgramStore implements AutoCloseable {
+    public static final int MAX_UNIFORM_BUFFER_BINDINGS=net.vulkanmod.gl.GlBufferLimits.UNIFORM_BUFFER_BINDINGS,
+            MAX_UNIFORM_BLOCKS=net.vulkanmod.gl.GlBufferLimits.MAX_EXTERNAL_UNIFORM_BLOCKS,
+            MAX_UNIFORM_BLOCK_SIZE=net.vulkanmod.gl.GlBufferLimits.MAX_UNIFORM_BLOCK_SIZE;
     static final int INVALID_ENUM=0x500, INVALID_VALUE=0x501, INVALID_OPERATION=0x502;
     private final Map<Integer,Shader> shaders=new LinkedHashMap<>();
     private final Map<Integer,Program> programs=new LinkedHashMap<>();
@@ -24,6 +27,11 @@ public final class GlShaderProgramStore implements AutoCloseable {
     }
     public record Input(int location,String name,String type) { }
     public record Sampler(int binding,int slot,String name) { }
+    /** Descriptor binding is deliberately independent of the mutable GL binding point. */
+    public record UniformBlock(int index,String name,int size,int binding,List<UniformBlockMember> members) {
+        public UniformBlock { members=List.copyOf(members); }
+    }
+    public record UniformBlockMember(String name,String type,int count,boolean array,int offset,int stride) { }
     public static final class Executable {
         private final int program;
         private final long generation;
@@ -33,9 +41,12 @@ public final class GlShaderProgramStore implements AutoCloseable {
         final Map<String,Integer> units=new HashMap<>();
         private final List<Input> inputs;
         private final List<Sampler> samplers;
+        private final List<UniformBlock> blocks;
+        private final int[] blockBindings;
         Executable(int program,long generation,GlProgramCompiler.Linked linked) {
             this.program=program; this.generation=generation; vertex=linked.vertex(); fragment=linked.fragment();
             uniforms=linked.uniforms(); inputs=List.copyOf(linked.inputs()); samplers=List.copyOf(linked.samplers());
+            blocks=List.copyOf(linked.blocks());blockBindings=linked.blockBindings().stream().mapToInt(Integer::intValue).toArray();
             data=ByteBuffer.allocateDirect(linked.size()).order(ByteOrder.nativeOrder());
             for(var u:uniforms.values()) {
                 if(u.sampler()) units.put(u.name(),0);
@@ -50,6 +61,11 @@ public final class GlShaderProgramStore implements AutoCloseable {
         public int uniformSize() { return data.capacity(); }
         public List<Input> inputs() { return inputs; }
         public List<Sampler> samplers() { return samplers; }
+        public List<UniformBlock> uniformBlocks() { return blocks; }
+        public int uniformBlockBinding(int index) {
+            if(index<0||index>=blocks.size())throw new ApiException(INVALID_VALUE,"uniform block index out of range");
+            return blockBindings[index];
+        }
         public int samplerUnit(String name) { return units.getOrDefault(name,0); }
         void write(GlProgramCompiler.Uniform u,double[] values,boolean transpose) {
             int n=u.components(),dim=u.dimension();
@@ -87,7 +103,7 @@ public final class GlShaderProgramStore implements AutoCloseable {
     public void compileShader(int id) {
         var s=shader(id);s.compiled=false;s.compiledSource=null;s.log="";count("shaderCompileAttempts");
         try { var result=compiler().validate(s.type,s.source);s.compiledSource=result.source();s.log=result.log();s.compiled=true;count("shaderCompileSuccess");if(result.versionRaised())count("glsl150VersionFloorRetries"); }
-        catch(GlProgramCompiler.Failure failure) { s.log=failure.getMessage();count("shaderCompileFailure"); }
+        catch(GlUniformBlocks.Failure failure) { s.log=failure.getMessage();count("shaderCompileFailure"); }
     }
     public int getShaderi(int id,int pname) {
         var s=shader(id);return switch(pname) {
@@ -114,7 +130,7 @@ public final class GlShaderProgramStore implements AutoCloseable {
             var linked=compiler().link(vs.compiledSource,fs.compiledSource);
             invalidateLocations(p);
             p.executable=new Executable(id,++generation,linked);p.log=linked.log();p.linked=true;count("programLinkSuccess");
-        } catch(GlProgramCompiler.Failure failure) { p.log=failure.getMessage();count("programLinkFailure"); }
+        } catch(GlUniformBlocks.Failure failure) { p.log=failure.getMessage();count("programLinkFailure"); }
     }
     private void invalidateLocations(Program p) { for(int id:p.locations.values())locations.remove(id);p.locations.clear(); }
     public int getProgrami(int id,int pname) {
@@ -145,6 +161,24 @@ public final class GlShaderProgramStore implements AutoCloseable {
         var u=p.executable.uniforms.get(key);if(u==null)return -1;
         final String lookup=key;
         return p.locations.computeIfAbsent(lookup,k->{int id=nextLocation++;locations.put(id,new Location(p.executable,u));return id;});
+    }
+    private Program linkedBlockProgram(int id) {
+        // GL distinguishes an unknown name from the name of a shader object.
+        live();if(shaders.containsKey(id))throw new ApiException(INVALID_OPERATION,"object is not a program: "+id);
+        var p=program(id);if(!p.linked||p.executable==null)throw new ApiException(INVALID_OPERATION,"uniform block operation requires linked program");
+        return p;
+    }
+    public int getUniformBlockIndex(int program,CharSequence name) {
+        var p=linkedBlockProgram(program);if(name==null)throw new ApiException(INVALID_VALUE,"null uniform block name");
+        String key=name.toString();
+        for(var block:p.executable.blocks)if(block.name().equals(key))return block.index();
+        return -1; // GL_INVALID_INDEX is not an error.
+    }
+    public void uniformBlockBinding(int program,int blockIndex,int binding) {
+        var p=linkedBlockProgram(program);
+        if(blockIndex<0||blockIndex>=p.executable.blocks.size())throw new ApiException(INVALID_VALUE,"uniform block index out of range");
+        if(binding<0||binding>=MAX_UNIFORM_BUFFER_BINDINGS)throw new ApiException(INVALID_VALUE,"uniform block binding out of range");
+        p.executable.blockBindings[blockIndex]=binding;
     }
     private Location location(int id) {
         if(id==-1)return null;live();var l=locations.get(id);

@@ -55,9 +55,6 @@ final class EmbeddiumOptionPages {
             add(event, "graphics", "vulkanmod.options.pages.graphics", Options::getGraphicsOpts, vulkan);
             add(event, "optimizations", "vulkanmod.options.pages.optimizations", Options::getOptimizationOpts, vulkan);
             add(event, "other", "vulkanmod.options.pages.other", Options::getOtherOpts, vulkan);
-            if (vulkan && net.minecraftforge.fml.ModList.get().isLoaded("flerovium")) {
-                FleroviumOptionPage.add(event);
-            }
         });
     }
 

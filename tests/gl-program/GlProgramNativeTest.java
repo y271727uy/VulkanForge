@@ -12,6 +12,119 @@ public final class GlProgramNativeTest {
     private static void check(boolean condition,String message){assertions++;if(!condition)throw new AssertionError(message);}
     private static int shader(GlShaderProgramStore store,int type,String source){int id=store.createShader(type);store.shaderSource(id,source);store.compileShader(id);check(store.getShaderi(id,0x8B81)==1,store.getShaderInfoLog(id,65536));return id;}
     private static int program(GlShaderProgramStore store,int vertex,int fragment){int id=store.createProgram();store.attachShader(id,vertex);store.attachShader(id,fragment);store.linkProgram(id);check(store.getProgrami(id,0x8B82)==1,store.getProgramInfoLog(id,65536));return id;}
+    private static void apiError(int code,Runnable action,String message) {
+        try {action.run();throw new AssertionError("missing API error: "+message);}
+        catch(GlShaderProgramStore.ApiException actual){check(actual.errorCode()==code,message+" code="+actual.errorCode());}
+    }
+    private static void rejectsBlock(GlShaderProgramStore store,String declaration,String diagnostic) {
+        int id=store.createShader(0x8B30);
+        store.shaderSource(id,"#version 450\nout vec4 color; "+declaration+" void main(){color=vec4(1);}");store.compileShader(id);
+        check(store.getShaderi(id,0x8B81)==0,"unsupported declaration must fail: "+declaration);
+        String log=store.getShaderInfoLog(id,65536);
+        check(!log.isBlank()&&log.toLowerCase(Locale.ROOT).contains(diagnostic.toLowerCase(Locale.ROOT)),"explicit diagnostic expected: "+log);
+    }
+    private static int blockProgram(GlShaderProgramStore store,String vb,String fb,boolean success,String diagnostic) {
+        int v=shader(store,0x8B31,"#version 450\n"+vb+" void main(){gl_Position=vec4(0,0,0,1);}");
+        int f=shader(store,0x8B30,"#version 450\nout vec4 color; "+fb+" void main(){color=vec4(1);}");
+        int p=store.createProgram();store.attachShader(p,v);store.attachShader(p,f);store.linkProgram(p);
+        check(store.getProgrami(p,0x8B82)==(success?1:0),"block link outcome: "+store.getProgramInfoLog(p,65536));
+        if(!success)check(store.getProgramInfoLog(p,65536).contains(diagnostic),store.getProgramInfoLog(p,65536));
+        return p;
+    }
+    private record Decoration(int target,int member,int kind,int value) { }
+    private static List<Decoration> decorations(byte[] spirv) {
+        IntBuffer words=ByteBuffer.wrap(spirv).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();List<Decoration> result=new ArrayList<>();
+        for(int i=5;i<words.limit();) {
+            int header=words.get(i),count=header>>>16,op=header&65535;
+            if(count==0)throw new AssertionError("invalid SPIR-V instruction");
+            if(op==72&&count>=5)result.add(new Decoration(words.get(i+1),words.get(i+2),words.get(i+3),words.get(i+4)));
+            if(op==71&&count>=4)result.add(new Decoration(words.get(i+1),-1,words.get(i+2),words.get(i+3)));
+            i+=count;
+        }
+        return result;
+    }
+    private static void testUniformBlocks(GlShaderProgramStore store) {
+        String layout="vec3 tint; float alpha; float weights[2]; mat3 transform; vec2 single[1]; mat2 matrices[2];";
+        String block="layout(std140,binding=5) uniform Audit { "+layout+" } audit;";
+        // Multiple declarations on a line and blocks after functions must never be missed.
+        int v=shader(store,0x8B31,"#version 450\nuniform float scale; uniform sampler2D image; "+block+
+                " void main(){gl_Position=vec4(audit.tint*scale,audit.alpha)+vec4(audit.weights[1]+audit.transform[1][1]+audit.single[0].x+audit.matrices[1][1][1]);}");
+        int f=shader(store,0x8B30,"#version 450\nout vec4 color; layout(std140) uniform Audit { "+layout+" } other; "+
+                "layout(std140) uniform Second { ivec2 pair; bool flag; uint value; }; "+
+                "void main(){color=vec4(other.tint,other.alpha)+vec4(pair.x+int(flag)+int(value));}");
+        int p=program(store,v,f);store.useProgram(p);var exe=store.currentExecutable();
+        check(exe.uniformBlocks().size()==2,"cross-stage blocks merged by block name");
+        var audit=exe.uniformBlocks().get(0);var second=exe.uniformBlocks().get(1);
+        check(audit.index()==0&&audit.name().equals("Audit")&&audit.size()==176,"std140 block index/name/size: "+audit);
+        int[] offsets={0,12,16,48,96,112},strides={12,4,16,48,16,32};
+        for(int i=0;i<offsets.length;i++){var m=audit.members().get(i);check(m.offset()==offsets[i]&&m.stride()==strides[i],"audited offset/stride "+m);}
+        check(audit.members().get(4).array()&&audit.members().get(4).count()==1,"array[1] still uses std140 array alignment");
+        check(audit.binding()==2&&second.binding()==3&&exe.samplers().get(0).binding()==1,"external descriptors after samplers and GenericUniforms");
+        check(exe.uniformSize()==16,"ordinary uniforms remain in independent GenericUniforms block");
+        check(exe.uniformBlockBinding(0)==5&&exe.uniformBlockBinding(1)==0,"one-stage explicit binding and default zero binding");
+        check(store.getUniformBlockIndex(p,"Audit")==0&&store.getUniformBlockIndex(p,"Second")==1,"name to index lookup");
+        check(store.getUniformBlockIndex(p,"audit")==-1&&store.getUniformBlockIndex(p,"missing")==-1,"instance/unknown block returns INVALID_INDEX");
+        check(store.getUniformLocation(p,"audit.tint")==-1&&store.getUniformLocation(p,"pair")==-1,"block members never become ordinary uniform locations");
+        store.uniformBlockBinding(p,0,31);check(exe.uniformBlockBinding(0)==31&&audit.binding()==2,"mutable GL binding independent from descriptor");
+        apiError(0x501,()->store.uniformBlockBinding(p,-1,0),"negative block index");
+        apiError(0x501,()->store.uniformBlockBinding(p,2,0),"unknown block index");
+        apiError(0x501,()->store.uniformBlockBinding(p,0,32),"binding upper bound");
+        apiError(0x501,()->store.uniformBlockBinding(p,0,-1),"negative binding");
+        apiError(0x501,()->store.getUniformBlockIndex(p,null),"null name");
+        apiError(0x501,()->store.getUniformBlockIndex(Integer.MAX_VALUE,"Audit"),"unknown program");
+        apiError(0x502,()->store.getUniformBlockIndex(v,"Audit"),"shader is not a program");
+        int unlinked=store.createProgram();apiError(0x502,()->store.getUniformBlockIndex(unlinked,"Audit"),"unlinked lookup");
+        apiError(0x502,()->store.uniformBlockBinding(unlinked,0,0),"unlinked block binding");
+        List<Decoration> nativeLayout=decorations(exe.vertexSpirv());boolean matchingOffsets=false;
+        for(var decoration:nativeLayout)if(decoration.member==0&&decoration.kind==35&&decoration.value==0) {
+            int struct=decoration.target;boolean matches=true;
+            for(int i=0;i<offsets.length;i++)matches&=nativeLayout.contains(new Decoration(struct,i,35,offsets[i]));
+            if(matches){matchingOffsets=true;check(nativeLayout.contains(new Decoration(struct,3,7,16)),"real shaderc mat3 matrix stride 16");}
+        }
+        check(matchingOffsets,"real shaderc SPIR-V agrees with all std140 offsets");
+        check(nativeLayout.stream().anyMatch(d->d.kind==6&&d.value==16),"real shaderc scalar/vec2 array stride 16");
+        check(nativeLayout.stream().anyMatch(d->d.kind==6&&d.value==32),"real shaderc mat2 array stride 32");
+        check(nativeLayout.stream().anyMatch(d->d.kind==33&&d.value==2),"real shaderc external descriptor binding 2");
+        store.linkProgram(p);check(store.getProgrami(p,0x8B82)==1,store.getProgramInfoLog(p,65536));
+        var relinked=store.currentExecutable();check(!store.isExecutableLive(exe)&&relinked.generation()>exe.generation(),"successful relink retires prior executable");
+        check(relinked.uniformBlockBinding(0)==5&&relinked.uniformBlockBinding(1)==0,"relink restores explicit/default points");
+        store.uniformBlockBinding(p,0,9);store.shaderSource(f,"#version 450\nnot valid GLSL");store.compileShader(f);store.linkProgram(p);
+        check(store.getProgrami(p,0x8B82)==0&&store.currentExecutable()==relinked&&store.isExecutableLive(relinked),"failed relink retains current old executable like existing store");
+        check(relinked.uniformBlockBinding(0)==9,"failed relink retains executable binding data");
+        apiError(0x502,()->store.getUniformBlockIndex(p,"Audit"),"failed-link lookup rejected");
+        int defaults=blockProgram(store,"layout(std140) uniform Plain { mat4 model; };","",true,"");store.useProgram(defaults);
+        check(store.currentExecutable().uniformBlocks().get(0).binding()==1&&store.currentExecutable().uniformBlockBinding(0)==0,"no samplers still reserves GenericUniforms zero");
+        int same=blockProgram(store,"layout(std140,binding=7) uniform Shared { vec4 value; };","layout(binding=7,std140) uniform Shared { vec4 value; };",true,"");
+        store.useProgram(same);check(store.currentExecutable().uniformBlockBinding(0)==7,"matching explicit bindings accepted");
+        int reverse=blockProgram(store,"layout(std140) uniform Reverse { mat2x2 value; };","layout(std140,binding=3) uniform Reverse { mat2x2 value; };",true,"");
+        store.useProgram(reverse);check(store.currentExecutable().uniformBlockBinding(0)==3,"fragment-only explicit binding accepted");
+        int afterFunction=blockProgram(store,"void helper(){} layout(std140) uniform After { vec4 value; };","",true,"");
+        check(store.getUniformBlockIndex(afterFunction,"After")==0,"block after a function on same line is not missed");
+        blockProgram(store,"layout(std140) uniform Clash { vec3 v; float f; };","layout(std140) uniform Clash { vec4 v; float f; };",false,"stage layout mismatch");
+        blockProgram(store,"layout(std140) uniform Clash { float v[1]; };","layout(std140) uniform Clash { float v; };",false,"stage layout mismatch");
+        blockProgram(store,"layout(std140,binding=1) uniform Clash { vec4 v; };","layout(std140,binding=2) uniform Clash { vec4 v; };",false,"stage binding mismatch");
+        blockProgram(store,"layout(std140) uniform Named { vec4 v; } named;","layout(std140) uniform Named { vec4 v; };",false,"stage layout mismatch");
+        int alias=blockProgram(store,"layout(std140) uniform Alias { mat3 v; };","layout(std140) uniform Alias { mat3x3 v; };",true,"");
+        check(store.getUniformBlockIndex(alias,"Alias")==0,"square matrix aliases have matching block types");
+        for(String bad:List.of("layout(shared) uniform Bad { vec4 v; };","layout(packed) uniform Bad { vec4 v; };","uniform Bad { vec4 v; };",
+                "layout(std140,column_major) uniform Bad { mat3 v; };", "layout(std140,row_major) uniform Bad { mat3 v; };","layout(std140) uniform Bad { layout(offset=16) vec4 v; };",
+                "layout(std140) uniform Bad { vec4 v[]; };","layout(std140) uniform Bad { vec4 v; } instances[2];",
+                "layout(std140) uniform Bad { mat2x3 v; };","layout(std140) uniform Bad { double v; };",
+                "layout(std140) uniform Bad { vec4 a,b; };"))rejectsBlock(store,bad,"unsupported");
+        rejectsBlock(store,"layout(std430) buffer Bad { vec4 v; };","SSBO");
+        rejectsBlock(store,"struct S { vec4 v; }; layout(std140) uniform Bad { S v; };","struct");
+        rejectsBlock(store,"layout(std140,binding=32) uniform Bad { vec4 v; };","binding");
+        rejectsBlock(store,"layout(std140) uniform Bad { vec4 v[4097]; };","64KiB");
+        int max=blockProgram(store,"layout(std140,binding=31) uniform Max { vec4 v[4096]; };","",true,"");store.useProgram(max);
+        check(store.currentExecutable().uniformBlocks().get(0).size()==65536,"64KiB block boundary accepted");
+        StringBuilder many=new StringBuilder();for(int i=0;i<8;i++)many.append("layout(std140) uniform B").append(i).append(" { vec4 v; } b").append(i).append("; ");
+        blockProgram(store,many.toString(),"",false,"7-block");
+        int seventh=many.lastIndexOf("layout(std140)");
+        int seven=blockProgram(store,many.substring(0,seventh),"",true,"");store.useProgram(seven);
+        check(store.currentExecutable().uniformBlocks().size()==7,"exactly seven external blocks accepted");
+        blockProgram(store,"layout(std140) uniform GenericUniforms { vec4 v; };","",false,"reserved");
+        System.out.println("PASS real shaderc UBO declarations, layouts, reflection, binding APIs and relink semantics");
+    }
     public static void main(String[] args)throws Exception{
         try(var store=new GlShaderProgramStore();var jar=new ZipFile(args[0])){
             var ids=new LinkedHashMap<String,Integer>();
@@ -56,6 +169,7 @@ public final class GlProgramNativeTest {
             int commentV=shader(store,0x8B31,"#version 150\n/* uniform vec4 bogus; */\nin vec3 Position;\nvoid main(){gl_Position=vec4(Position,1);}");
             int commentF=shader(store,0x8B30,"#version 150\nout vec4 color;\nuniform vec4 tint=vec4(30.0)/255.0; // real initializer\nvoid main(){color=tint;}");
             int comments=program(store,commentV,commentF);store.useProgram(comments);check(store.getUniformLocation(comments,"bogus")==-1,"comments are not declarations");check(Math.abs(store.currentExecutable().uniformData().getFloat(0)-30f/255f)<.00001,"constructor arithmetic defaults");
+            testUniformBlocks(store);
             System.out.println("PASS assertions="+assertions+" statistics="+store.statistics());
         }
     }

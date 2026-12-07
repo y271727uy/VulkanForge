@@ -21,6 +21,17 @@ public final class GlRedirectRules {
     public static final String DISPATCH = "net/vulkanmod/integration/opengl/GlCallsiteDispatch";
     public static final String GL_PREFIX = "org/lwjgl/opengl/";
     public static final String GL_STATE_MANAGER = "com/mojang/blaze3d/platform/GlStateManager";
+    /**
+     * Mapping owner meaning "any LWJGL GL version class": a GL function has the same meaning whether it is called
+     * through GL11, GL33C or GL45C, so one entry covers every {@code GLxx}/{@code GLxxC} owner. Extension classes
+     * (ARB*, EXT*, ...) are not members and need exact entries.
+     */
+    public static final String GL_FAMILY = "org/lwjgl/opengl/GL*";
+    public static final String GL_CAPABILITIES = "org/lwjgl/opengl/GLCapabilities";
+    /** Dispatch target of rewritten capability flag reads: {@code capability(String)Z}. */
+    public static final String CAPABILITY_METHOD = "capability";
+    public static final String CAPABILITY_DESCRIPTOR = "(Ljava/lang/String;)Z";
+    private static final Pattern GL_FAMILY_MEMBER = Pattern.compile("org/lwjgl/opengl/GL[1-4][0-9]C?");
     public static final String MAPPINGS_RESOURCE = "/glredirect/vulkanmod_gl_redirect_mappings.json";
     public static final String EXCLUSIONS_RESOURCE = "/glredirect/vulkanmod_gl_redirect_exclusions.json";
 
@@ -153,7 +164,17 @@ public final class GlRedirectRules {
     }
 
     public boolean isMapped(String owner, String name, String descriptor) {
-        return mappings.contains(key(owner, name, descriptor));
+        if (owner.equals(GL_FAMILY)) return false; // the family token is a table key, never a real call owner
+        return mappings.contains(key(owner, name, descriptor))
+                || (GL_FAMILY_MEMBER.matcher(owner).matches() && mappings.contains(key(GL_FAMILY, name, descriptor)));
+    }
+
+    /**
+     * A read of a {@code GLCapabilities} boolean flag. Redirected classes get the compatibility layer's answer instead
+     * of the native driver's; function-address ({@code long}) fields and writes are never redirected.
+     */
+    public static boolean isCapabilityRead(int opcode, String owner, String descriptor) {
+        return opcode == org.objectweb.asm.Opcodes.GETFIELD && GL_CAPABILITIES.equals(owner) && "Z".equals(descriptor);
     }
 
     /** GlStateManager calls are already Vulkan-backed; only the mapped ones are GL redirect sites. */

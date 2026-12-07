@@ -91,6 +91,9 @@ public class MixinPlugin implements IMixinConfigPlugin {
         if ("net.vulkanmod.mixin.compatibility.oculus.OculusFlywheelMixin".equals(mixinClassName)) {
             return isModLoaded("irisflw");
         }
+        if ("net.vulkanmod.mixin.compatibility.ImmediatelyFastForgeMixin".equals(mixinClassName)) {
+            return isModLoaded("immediatelyfast");
+        }
         if ("net.vulkanmod.mixin.compatibility.ChlorideEventsMixin".equals(mixinClassName)) {
             return isModLoaded("chloride");
         }

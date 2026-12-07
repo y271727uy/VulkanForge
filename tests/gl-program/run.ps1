@@ -1,4 +1,8 @@
-param([string]$GradleUserHome='D:\document\dev\gradle\.gradle')
+param(
+    [string]$GradleUserHome='D:\document\dev\gradle\.gradle',
+    [string]$Javac='D:\java\jdk17\bin\javac.exe',
+    [string]$Java='D:\java\jdk17\bin\java.exe'
+)
 $ErrorActionPreference='Stop'
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $cache=Join-Path $GradleUserHome 'caches/modules-2/files-2.1/org.lwjgl'
@@ -15,10 +19,11 @@ $output=Join-Path $repo ('tests/gl-program/output/classes-'+[guid]::NewGuid().To
 New-Item -ItemType Directory -Path $output -Force | Out-Null
 $sources=@(Get-ChildItem (Join-Path $repo 'src/main/java/net/vulkanmod/integration/opengl/shader') -File -Filter '*.java' | ForEach-Object FullName)
 $sources+=Join-Path $repo 'src/main/java/net/vulkanmod/gl/GlObjectNames.java'
+$sources+=Join-Path $repo 'src/main/java/net/vulkanmod/gl/GlBufferLimits.java'
 $sources+=Join-Path $PSScriptRoot 'GlProgramNativeTest.java'
 $classpath=$dependencies -join [IO.Path]::PathSeparator
-& javac '--release' '17' '-encoding' 'UTF-8' '-cp' $classpath '-d' $output @sources
+& $Javac '--release' '17' '-encoding' 'UTF-8' '-cp' $classpath '-d' $output @sources
 if($LASTEXITCODE -ne 0){throw 'Native shader regression compilation failed'}
-& java '-ea' '-cp' ($output+[IO.Path]::PathSeparator+$classpath) 'test.glprogram.GlProgramNativeTest' (Join-Path $repo 'libs/ldlib-forge-1.20.1-1.0.52.a.jar')
+& $Java '-ea' '-cp' ($output+[IO.Path]::PathSeparator+$classpath) 'test.glprogram.GlProgramNativeTest' (Join-Path $repo 'libs/ldlib-forge-1.20.1-1.0.52.a.jar')
 if($LASTEXITCODE -ne 0){throw 'Native shader regression execution failed'}
 Write-Host "PASS native shader regression; classes=$output"

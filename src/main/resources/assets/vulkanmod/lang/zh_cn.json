@@ -1,8 +1,4 @@
 {
-  "vulkanmod.flerovium.entity_back_face_culling": "实体背面剔除",
-  "vulkanmod.flerovium.item_back_face_culling": "物品背面剔除",
-  "vulkanmod.flerovium.reduce_terrain_particles": "减少地形粒子",
-  "vulkanmod.flerovium.disable_sound_distance_cull": "禁用声音距离剔除",
   "vulkanmod.oculus.title": "Oculus 光影包",
   "vulkanmod.oculus.disabled": "Vulkan 模式下无法使用此功能。请切换到 OpenGL 并重启游戏，再使用 Oculus 加载光影包。",
   "vulkanmod.backend.vulkan": "Vulkan",

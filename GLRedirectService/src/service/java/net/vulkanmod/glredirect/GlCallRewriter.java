@@ -6,6 +6,8 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldInsnNode;
+import org.objectweb.asm.tree.InsnList;
+import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.InvokeDynamicInsnNode;
 import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
@@ -40,8 +42,10 @@ public final class GlCallRewriter {
      * @param unmapped   GL sites with no matching mapping (or an unsupported call shape)
      * @param unsupported opaque constants (ConstantDynamic) that could hide GL handles
      * @param missing    distinct missing signatures, at most {@link #MISSING_LIMIT}
+     * @param capabilities rewritten {@code GLCapabilities} boolean flag reads
      */
-    public record Result(Outcome outcome, int direct, int ldc, int indy, int unmapped, int unsupported, List<String> missing) {
+    public record Result(Outcome outcome, int direct, int ldc, int indy, int unmapped, int unsupported, List<String> missing,
+                         int capabilities) {
     }
 
     private final GlRedirectRules rules;
@@ -53,7 +57,7 @@ public final class GlCallRewriter {
     public Result rewrite(ClassNode node) {
         List<Runnable> edits = new ArrayList<>();
         Set<String> missing = new LinkedHashSet<>();
-        int[] counts = new int[5]; // direct, ldc, indy, unmapped, unsupported
+        int[] counts = new int[6]; // direct, ldc, indy, unmapped, unsupported, capabilities
         for (MethodNode method : node.methods) {
             for (AbstractInsnNode insn = method.instructions.getFirst(); insn != null; insn = insn.getNext()) {
                 if (insn instanceof MethodInsnNode call) {
@@ -68,8 +72,20 @@ public final class GlCallRewriter {
                         miss(counts, missing, call.owner + '.' + call.name + call.desc);
                     }
                 } else if (insn instanceof FieldInsnNode field) {
-                    // e.g. GLCapabilities flags: capability queries are part of the contract, never assumed.
-                    if (GlRedirectRules.isGlOwner(field.owner)) miss(counts, missing, field.owner + '.' + field.name + ':' + field.desc);
+                    if (GlRedirectRules.isCapabilityRead(field.getOpcode(), field.owner, field.desc)) {
+                        // caps.FLAG -> pop caps, ask the compatibility layer: the flag must describe what will run.
+                        counts[5]++;
+                        InsnList instructions = method.instructions;
+                        edits.add(() -> {
+                            instructions.insertBefore(field, new InsnNode(Opcodes.POP));
+                            instructions.insertBefore(field, new LdcInsnNode(field.name));
+                            instructions.set(field, new MethodInsnNode(Opcodes.INVOKESTATIC, GlRedirectRules.DISPATCH,
+                                    GlRedirectRules.CAPABILITY_METHOD, GlRedirectRules.CAPABILITY_DESCRIPTOR, false));
+                        });
+                    } else if (GlRedirectRules.isGlOwner(field.owner)) {
+                        // function addresses, writes, other GL fields: never assumed.
+                        miss(counts, missing, field.owner + '.' + field.name + ':' + field.desc);
+                    }
                 } else if (insn instanceof LdcInsnNode ldc) {
                     Object constant = ldc.cst;
                     if (constant instanceof Handle handle) {
@@ -101,11 +117,11 @@ public final class GlCallRewriter {
         }
         List<String> missingList = List.copyOf(missing);
         if (counts[3] > 0 || counts[4] > 0) {
-            return new Result(Outcome.INCOMPLETE, 0, 0, 0, counts[3], counts[4], missingList);
+            return new Result(Outcome.INCOMPLETE, 0, 0, 0, counts[3], counts[4], missingList, 0);
         }
-        if (edits.isEmpty()) return new Result(Outcome.NO_GL, 0, 0, 0, 0, 0, missingList);
+        if (edits.isEmpty()) return new Result(Outcome.NO_GL, 0, 0, 0, 0, 0, missingList, 0);
         edits.forEach(Runnable::run);
-        return new Result(Outcome.REWRITTEN, counts[0], counts[1], counts[2], 0, 0, missingList);
+        return new Result(Outcome.REWRITTEN, counts[0], counts[1], counts[2], 0, 0, missingList, counts[5]);
     }
 
     /** Returns the redirected handle, or null when the handle is not a GL site or is a missed one. */

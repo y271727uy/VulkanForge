@@ -36,8 +36,8 @@ final class GlRedirectTransformer implements ITransformer<ClassNode> {
         GlCallRewriter.Result result = rewriter.rewrite(input);
         switch (result.outcome()) {
             case NO_GL -> LOGGER.debug("VULKANMOD_GL_REDIRECT class={} reason=no-gl source=service", className);
-            case REWRITTEN -> LOGGER.info("VULKANMOD_GL_REDIRECT class={} reason=processed direct={} ldc={} indy={} source=service",
-                    className, result.direct(), result.ldc(), result.indy());
+            case REWRITTEN -> LOGGER.info("VULKANMOD_GL_REDIRECT class={} reason=processed direct={} ldc={} indy={} capabilities={} source=service",
+                    className, result.direct(), result.ldc(), result.indy(), result.capabilities());
             case INCOMPLETE -> {
                 LOGGER.info("VULKANMOD_GL_REDIRECT class={} reason=incomplete unmapped={} unsupported_constant={} source=service",
                         className, result.unmapped(), result.unsupported());

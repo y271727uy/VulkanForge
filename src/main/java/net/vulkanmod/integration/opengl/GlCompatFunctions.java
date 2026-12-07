@@ -174,6 +174,19 @@ public final class GlCompatFunctions {
         VkGlTexture.texSubImage2D(target, level, xOffset, yOffset, width, height, format, type, pixels);
     }
 
+    /** Client-memory overload; keeps LWJGL's buffer form so a bound pixel-unpack buffer is honoured as in GL. */
+    public static void texImage2D(int target, int level, int internalFormat, int width, int height, int border,
+                                  int format, int type, java.nio.ByteBuffer pixels) {
+        if (!validTextureUpload(target, level, width, height, border)) return;
+        VkGlTexture.texImage2D(target, level, internalFormat, width, height, border, format, type, pixels);
+    }
+
+    public static void texSubImage2D(int target, int level, int xOffset, int yOffset, int width, int height,
+                                     int format, int type, java.nio.ByteBuffer pixels) {
+        if (!validTextureUpload(target, level, width, height, 0)) return;
+        VkGlTexture.texSubImage2D(target, level, xOffset, yOffset, width, height, format, type, pixels);
+    }
+
     public static void getTexParameteriv(int target, int pname, long data) {
         if (!validOutput(data) || !validTextureTarget(target)) return;
         if (VkGlTexture.getBoundTexture() == null) {
@@ -220,28 +233,85 @@ public final class GlCompatFunctions {
     }
 
     public static void bindBuffer(int target, int buffer) {
-        if (!validBufferTarget(target) || (buffer > 0 && VkGlBuffer.getBuffer(buffer) == null)) {
-            error(buffer > 0 ? GlCompatErrors.GL_INVALID_VALUE : GlCompatErrors.GL_INVALID_ENUM);
-            return;
-        }
         VkGlBuffer.glBindBuffer(target, buffer);
     }
 
     public static void bufferData(int target, long size, long data, int usage) {
-        if (!validBufferTarget(target) || size < 0L || size > Integer.MAX_VALUE) {
-            error(GlCompatErrors.GL_INVALID_VALUE);
-            return;
+        VkGlBuffer.glBufferData(target, size, data, usage);
+    }
+
+    public static void bufferData(int target, float[] data, int usage) {
+        VkGlBuffer.glBufferData(target, data, usage);
+    }
+
+    public static void bufferData(int target, int[] data, int usage) {
+        VkGlBuffer.glBufferData(target, data, usage);
+    }
+
+    public static void bufferSubData(int target, long offset, long size, long data) {
+        VkGlBuffer.glBufferSubData(target, offset, size, data);
+    }
+
+    public static void bufferSubData(int target, long offset, float[] data) {
+        VkGlBuffer.glBufferSubData(target, offset, data);
+    }
+
+    public static void bufferSubData(int target, long offset, int[] data) {
+        VkGlBuffer.glBufferSubData(target, offset, data);
+    }
+
+    public static void getBufferSubData(int target, long offset, long size, long data) {
+        VkGlBuffer.glGetBufferSubData(target, offset, size, data);
+    }
+
+    public static void getBufferSubData(int target, long offset, float[] data) {
+        VkGlBuffer.glGetBufferSubData(target, offset, data);
+    }
+
+    public static void getBufferSubData(int target, long offset, int[] data) {
+        VkGlBuffer.glGetBufferSubData(target, offset, data);
+    }
+
+    public static void getBufferSubData(int target, long offset, java.nio.ByteBuffer data) {
+        VkGlBuffer.glGetBufferSubData(target, offset, data);
+    }
+
+    public static void getBufferSubData(int target, long offset, java.nio.FloatBuffer data) {
+        VkGlBuffer.glGetBufferSubData(target, offset, data);
+    }
+
+    public static void getBufferSubData(int target, long offset, java.nio.IntBuffer data) {
+        VkGlBuffer.glGetBufferSubData(target, offset, data);
+    }
+
+    public static void bindBufferBase(int target, int index, int buffer) {
+        VkGlBuffer.glBindBufferBase(target, index, buffer);
+    }
+
+    public static void bindBufferRange(int target, int index, int buffer, long offset, long size) {
+        VkGlBuffer.glBindBufferRange(target, index, buffer, offset, size);
+    }
+
+    public static int getUniformBlockIndex(int program, CharSequence name) {
+        try {
+            return GlProgramRuntime.glGetUniformBlockIndex(program, name);
+        } catch (net.vulkanmod.integration.opengl.shader.GlShaderProgramStore.ApiException invalid) {
+            error(invalid.errorCode());
+            return -1;
         }
-        if (VkGlBuffer.getBuffer(VRenderSystem.getCompatState().arrayBuffer()) == null
-                && target == org.lwjgl.opengl.GL15.GL_ARRAY_BUFFER) {
-            error(GlCompatErrors.GL_INVALID_OPERATION);
-            return;
+    }
+
+    public static void uniformBlockBinding(int program, int blockIndex, int binding) {
+        try {
+            GlProgramRuntime.glUniformBlockBinding(program, blockIndex, binding);
+        } catch (net.vulkanmod.integration.opengl.shader.GlShaderProgramStore.ApiException invalid) {
+            error(invalid.errorCode());
         }
-        if (data == 0L) {
-            VkGlBuffer.glBufferData(target, size, usage);
-        } else {
-            VkGlBuffer.glBufferData(target, MemoryUtil.memByteBuffer(data, (int) size), usage);
-        }
+    }
+
+    /** Unadvertised storage descriptors are deliberately not implemented. */
+    public static void shaderStorageBlockBinding(int program, int blockIndex, int binding) {
+        error(GlCompatErrors.GL_INVALID_OPERATION);
     }
 
     public static void genFramebuffers(int count, long framebuffers) {
@@ -333,13 +403,6 @@ public final class GlCompatFunctions {
             return false;
         }
         return true;
-    }
-
-    private static boolean validBufferTarget(int target) {
-        return target == org.lwjgl.opengl.GL15.GL_ARRAY_BUFFER
-                || target == org.lwjgl.opengl.GL15.GL_ELEMENT_ARRAY_BUFFER
-                || target == GL21.GL_PIXEL_PACK_BUFFER
-                || target == GL21.GL_PIXEL_UNPACK_BUFFER;
     }
 
     private static boolean validArray(int count, long pointer) {

@@ -1,6 +1,8 @@
 var ASMAPI = Java.type('net.minecraftforge.coremod.api.ASMAPI');
 var Opcodes = Java.type('org.objectweb.asm.Opcodes');
 var MethodInsnNode = Java.type('org.objectweb.asm.tree.MethodInsnNode');
+var FieldInsnNode = Java.type('org.objectweb.asm.tree.FieldInsnNode');
+var InsnNode = Java.type('org.objectweb.asm.tree.InsnNode');
 var Handle = Java.type('org.objectweb.asm.Handle');
 var AsmType = Java.type('org.objectweb.asm.Type');
 var LdcInsnNode = Java.type('org.objectweb.asm.tree.LdcInsnNode');
@@ -35,45 +37,144 @@ function mappingKey(owner, name, descriptor) {
     return owner + '#' + name + '#' + descriptor;
 }
 
+// A GL function means the same thing whichever LWJGL version class it is called through (GL11, GL33C, GL45C...),
+// so one family mapping covers every GLxx/GLxxC owner. Extension classes (ARB*, EXT*, ...) are not members.
+var GL_FAMILY = 'org/lwjgl/opengl/GL*';
+var GL_FAMILY_MEMBER = /^org\/lwjgl\/opengl\/GL[1-4][0-9]C?$/;
+
+function lookupMapping(owner, name, descriptor) {
+    if (owner === GL_FAMILY) return undefined; // the family token is a table key, never a real call owner
+    var mapped = REDIRECT_MAPPINGS[mappingKey(owner, name, descriptor)];
+    if (!mapped && GL_FAMILY_MEMBER.test(owner)) mapped = REDIRECT_MAPPINGS[mappingKey(GL_FAMILY, name, descriptor)];
+    return mapped;
+}
+
 var AUDITED_SIGNATURES = Object.create(null);
 [
-    ["org/lwjgl/opengl/GL30", "glBindFramebuffer", "(II)V"],
-    ["org/lwjgl/opengl/GL30", "glCheckFramebufferStatus", "(I)I"],
-    ["org/lwjgl/opengl/GL30C", "glBindFramebuffer", "(II)V"],
-    ["org/lwjgl/opengl/GL30C", "glCheckFramebufferStatus", "(I)I"],
-    ["org/lwjgl/opengl/GL11", "glScissor", "(IIII)V"],
-    ["org/lwjgl/opengl/GL11", "glEnable", "(I)V"],
-    ["org/lwjgl/opengl/GL11", "glDisable", "(I)V"],
-    ["org/lwjgl/opengl/GL20", "glEnable", "(I)V"],
-    ["org/lwjgl/opengl/GL20", "glDisable", "(I)V"],
-    ["org/lwjgl/opengl/GL20", "glLogicOp", "(I)V"],
-    ["org/lwjgl/opengl/GL20", "glCreateShader", "(I)I"],
-    ["org/lwjgl/opengl/GL43", "glCreateShader", "(I)I"],
-    ["org/lwjgl/opengl/GL20C", "nglShaderSource", "(IIJJ)V"],
-    ["org/lwjgl/opengl/GL20", "glCompileShader", "(I)V"],
-    ["org/lwjgl/opengl/GL20", "glGetShaderi", "(II)I"],
-    ["org/lwjgl/opengl/GL20", "glGetShaderInfoLog", "(II)Ljava/lang/String;"],
+    ["org/lwjgl/opengl/GL*", "glEnable", "(I)V"],
+    ["org/lwjgl/opengl/GL*", "glDisable", "(I)V"],
+    ["org/lwjgl/opengl/GL*", "glLogicOp", "(I)V"],
+    ["org/lwjgl/opengl/GL*", "glBindFramebuffer", "(II)V"],
+    ["org/lwjgl/opengl/GL*", "glCheckFramebufferStatus", "(I)I"],
+    ["org/lwjgl/opengl/GL*", "glScissor", "(IIII)V"],
+    ["org/lwjgl/opengl/GL*", "glCreateShader", "(I)I"],
+    ["org/lwjgl/opengl/GL*", "nglShaderSource", "(IIJJ)V"],
+    ["org/lwjgl/opengl/GL*", "glCompileShader", "(I)V"],
+    ["org/lwjgl/opengl/GL*", "glGetShaderi", "(II)I"],
+    ["org/lwjgl/opengl/GL*", "glGetShaderInfoLog", "(II)Ljava/lang/String;"],
+    ["org/lwjgl/opengl/GL", "getCapabilities", "()Lorg/lwjgl/opengl/GLCapabilities;"],
     ["com/mojang/blaze3d/platform/GlStateManager", "glDeleteShader", "(I)V"],
     ["com/mojang/blaze3d/platform/GlStateManager", "glAttachShader", "(II)V"],
-    ["org/lwjgl/opengl/GL20", "glCreateProgram", "()I"],
-    ["org/lwjgl/opengl/GL20", "glLinkProgram", "(I)V"],
-    ["org/lwjgl/opengl/GL20", "glGetProgrami", "(II)I"],
-    ["org/lwjgl/opengl/GL20", "glGetProgramInfoLog", "(II)Ljava/lang/String;"],
-    ["org/lwjgl/opengl/GL20", "glUseProgram", "(I)V"],
-    ["org/lwjgl/opengl/GL20", "glDeleteProgram", "(I)V"],
-    ["org/lwjgl/opengl/GL20", "glGetUniformLocation", "(ILjava/lang/CharSequence;)I"],
-    ["org/lwjgl/opengl/GL20", "glUniform1f", "(IF)V"],
-    ["org/lwjgl/opengl/GL20", "glUniform2f", "(IFF)V"],
-    ["org/lwjgl/opengl/GL20", "glUniform3f", "(IFFF)V"],
-    ["org/lwjgl/opengl/GL20", "glUniform4f", "(IFFFF)V"],
-    ["org/lwjgl/opengl/GL20", "glUniform1i", "(II)V"],
-    ["org/lwjgl/opengl/GL20", "glUniform2i", "(III)V"],
-    ["org/lwjgl/opengl/GL20", "glUniform3i", "(IIII)V"],
-    ["org/lwjgl/opengl/GL20", "glUniform4i", "(IIIII)V"],
-    ["org/lwjgl/opengl/GL20", "glUniformMatrix2fv", "(IZLjava/nio/FloatBuffer;)V"],
-    ["org/lwjgl/opengl/GL20", "glUniformMatrix4fv", "(IZLjava/nio/FloatBuffer;)V"],
-    ["org/lwjgl/opengl/GL11", "glReadPixels", "(IIIIIILjava/nio/FloatBuffer;)V"],
-    ["org/lwjgl/opengl/GL11", "glGetIntegerv", "(ILjava/nio/IntBuffer;)V"]
+    ["org/lwjgl/opengl/GL*", "glCreateProgram", "()I"],
+    ["org/lwjgl/opengl/GL*", "glLinkProgram", "(I)V"],
+    ["org/lwjgl/opengl/GL*", "glGetProgrami", "(II)I"],
+    ["org/lwjgl/opengl/GL*", "glGetProgramInfoLog", "(II)Ljava/lang/String;"],
+    ["org/lwjgl/opengl/GL*", "glUseProgram", "(I)V"],
+    ["org/lwjgl/opengl/GL*", "glDeleteProgram", "(I)V"],
+    ["org/lwjgl/opengl/GL*", "glGetUniformLocation", "(ILjava/lang/CharSequence;)I"],
+    ["org/lwjgl/opengl/GL*", "glUniform1f", "(IF)V"],
+    ["org/lwjgl/opengl/GL*", "glUniform2f", "(IFF)V"],
+    ["org/lwjgl/opengl/GL*", "glUniform3f", "(IFFF)V"],
+    ["org/lwjgl/opengl/GL*", "glUniform4f", "(IFFFF)V"],
+    ["org/lwjgl/opengl/GL*", "glUniform1i", "(II)V"],
+    ["org/lwjgl/opengl/GL*", "glUniform2i", "(III)V"],
+    ["org/lwjgl/opengl/GL*", "glUniform3i", "(IIII)V"],
+    ["org/lwjgl/opengl/GL*", "glUniform4i", "(IIIII)V"],
+    ["org/lwjgl/opengl/GL*", "glUniformMatrix2fv", "(IZLjava/nio/FloatBuffer;)V"],
+    ["org/lwjgl/opengl/GL*", "glUniformMatrix4fv", "(IZLjava/nio/FloatBuffer;)V"],
+    ["org/lwjgl/opengl/GL*", "glReadPixels", "(IIIIIILjava/nio/FloatBuffer;)V"],
+    ["org/lwjgl/opengl/GL*", "glGetIntegerv", "(ILjava/nio/IntBuffer;)V"],
+    ["org/lwjgl/opengl/GL*", "glViewport", "(IIII)V"],
+    ["org/lwjgl/opengl/GL*", "glLineWidth", "(F)V"],
+    ["org/lwjgl/opengl/GL*", "glIsEnabled", "(I)Z"],
+    ["org/lwjgl/opengl/GL*", "glClear", "(I)V"],
+    ["org/lwjgl/opengl/GL*", "glGetError", "()I"],
+    ["org/lwjgl/opengl/GL*", "glClearColor", "(FFFF)V"],
+    ["org/lwjgl/opengl/GL*", "glClearDepth", "(D)V"],
+    ["org/lwjgl/opengl/GL*", "glClearStencil", "(I)V"],
+    ["org/lwjgl/opengl/GL*", "glDepthMask", "(Z)V"],
+    ["org/lwjgl/opengl/GL*", "glDepthFunc", "(I)V"],
+    ["org/lwjgl/opengl/GL*", "glColorMask", "(ZZZZ)V"],
+    ["org/lwjgl/opengl/GL*", "glCullFace", "(I)V"],
+    ["org/lwjgl/opengl/GL*", "glFrontFace", "(I)V"],
+    ["org/lwjgl/opengl/GL*", "glPolygonOffset", "(FF)V"],
+    ["org/lwjgl/opengl/GL*", "glBlendFunc", "(II)V"],
+    ["org/lwjgl/opengl/GL*", "glBlendFuncSeparate", "(IIII)V"],
+    ["org/lwjgl/opengl/GL*", "glBlendEquation", "(I)V"],
+    ["org/lwjgl/opengl/GL*", "glBlendEquationSeparate", "(II)V"],
+    ["org/lwjgl/opengl/GL*", "glStencilFunc", "(III)V"],
+    ["org/lwjgl/opengl/GL*", "glStencilMask", "(I)V"],
+    ["org/lwjgl/opengl/GL*", "glStencilOp", "(III)V"],
+    ["org/lwjgl/opengl/GL*", "glGetInteger", "(I)I"],
+    ["org/lwjgl/opengl/GL*", "glHint", "(II)V"],
+    ["org/lwjgl/opengl/GL*", "glActiveTexture", "(I)V"],
+    ["org/lwjgl/opengl/GL*", "glBindTexture", "(II)V"],
+    ["org/lwjgl/opengl/GL*", "glGenTextures", "()I"],
+    ["org/lwjgl/opengl/GL*", "glDeleteTextures", "(I)V"],
+    ["org/lwjgl/opengl/GL*", "glDeleteTextures", "(Ljava/nio/IntBuffer;)V"],
+    ["org/lwjgl/opengl/GL*", "glPixelStorei", "(II)V"],
+    ["org/lwjgl/opengl/GL*", "glTexParameteri", "(III)V"],
+    ["org/lwjgl/opengl/GL*", "glTexParameterf", "(IIF)V"],
+    ["org/lwjgl/opengl/GL*", "glGenerateMipmap", "(I)V"],
+    ["org/lwjgl/opengl/GL*", "glGetTexParameteri", "(II)I"],
+    ["org/lwjgl/opengl/GL*", "glGetTexLevelParameteri", "(III)I"],
+    ["org/lwjgl/opengl/GL*", "glTexImage2D", "(IIIIIIIILjava/nio/ByteBuffer;)V"],
+    ["org/lwjgl/opengl/GL*", "glTexImage2D", "(IIIIIIIIJ)V"],
+    ["org/lwjgl/opengl/GL*", "glTexSubImage2D", "(IIIIIIIIJ)V"],
+    ["org/lwjgl/opengl/GL*", "glTexSubImage2D", "(IIIIIIIILjava/nio/ByteBuffer;)V"],
+    ["org/lwjgl/opengl/GL*", "glTexSubImage2D", "(IIIIIIIILjava/nio/IntBuffer;)V"],
+    ["org/lwjgl/opengl/GL*", "glGetTexImage", "(IIIIJ)V"],
+    ["org/lwjgl/opengl/GL*", "glGetTexImage", "(IIIILjava/nio/ByteBuffer;)V"],
+    ["org/lwjgl/opengl/GL*", "glGetTexImage", "(IIIILjava/nio/IntBuffer;)V"],
+    ["org/lwjgl/opengl/GL*", "glCopyTexSubImage2D", "(IIIIIIII)V"],
+    ["org/lwjgl/opengl/GL*", "glGenBuffers", "()I"],
+    ["org/lwjgl/opengl/GL*", "glBindBuffer", "(II)V"],
+    ["org/lwjgl/opengl/GL*", "glBufferData", "(IJI)V"],
+    ["org/lwjgl/opengl/GL*", "glDeleteBuffers", "(I)V"],
+    ["org/lwjgl/opengl/GL*", "glDeleteBuffers", "(Ljava/nio/IntBuffer;)V"],
+    ["org/lwjgl/opengl/GL*", "glUnmapBuffer", "(I)Z"],
+    ["org/lwjgl/opengl/GL*", "glBufferData", "(ILjava/nio/ByteBuffer;I)V"],
+    ["org/lwjgl/opengl/GL*", "glBufferData", "(ILjava/nio/FloatBuffer;I)V"],
+    ["org/lwjgl/opengl/GL*", "glBufferData", "(ILjava/nio/IntBuffer;I)V"],
+    ["org/lwjgl/opengl/GL*", "glBufferData", "(I[FI)V"],
+    ["org/lwjgl/opengl/GL*", "glBufferData", "(I[II)V"],
+    ["org/lwjgl/opengl/GL*", "nglBufferData", "(IJJI)V"],
+    ["org/lwjgl/opengl/GL*", "glBufferSubData", "(IJLjava/nio/ByteBuffer;)V"],
+    ["org/lwjgl/opengl/GL*", "glBufferSubData", "(IJLjava/nio/FloatBuffer;)V"],
+    ["org/lwjgl/opengl/GL*", "glBufferSubData", "(IJLjava/nio/IntBuffer;)V"],
+    ["org/lwjgl/opengl/GL*", "glBufferSubData", "(IJ[F)V"],
+    ["org/lwjgl/opengl/GL*", "glBufferSubData", "(IJ[I)V"],
+    ["org/lwjgl/opengl/GL*", "nglBufferSubData", "(IJJJ)V"],
+    ["org/lwjgl/opengl/GL*", "glGetBufferSubData", "(IJLjava/nio/ByteBuffer;)V"],
+    ["org/lwjgl/opengl/GL*", "glGetBufferSubData", "(IJLjava/nio/FloatBuffer;)V"],
+    ["org/lwjgl/opengl/GL*", "glGetBufferSubData", "(IJLjava/nio/IntBuffer;)V"],
+    ["org/lwjgl/opengl/GL*", "glGetBufferSubData", "(IJ[F)V"],
+    ["org/lwjgl/opengl/GL*", "glGetBufferSubData", "(IJ[I)V"],
+    ["org/lwjgl/opengl/GL*", "nglGetBufferSubData", "(IJJJ)V"],
+    ["org/lwjgl/opengl/GL*", "glBindBufferBase", "(III)V"],
+    ["org/lwjgl/opengl/GL*", "glBindBufferRange", "(IIIJJ)V"],
+    ["org/lwjgl/opengl/GL*", "glCreateBuffers", "()I"],
+    ["org/lwjgl/opengl/GL*", "glGetUniformBlockIndex", "(ILjava/lang/CharSequence;)I"],
+    ["org/lwjgl/opengl/GL*", "glUniformBlockBinding", "(III)V"],
+    ["org/lwjgl/opengl/GL*", "glShaderStorageBlockBinding", "(III)V"],
+    ["org/lwjgl/opengl/GL*", "glMapBuffer", "(II)Ljava/nio/ByteBuffer;"],
+    ["org/lwjgl/opengl/GL*", "glMapBuffer", "(IIJLjava/nio/ByteBuffer;)Ljava/nio/ByteBuffer;"],
+    ["org/lwjgl/opengl/GL*", "glGenFramebuffers", "()I"],
+    ["org/lwjgl/opengl/GL*", "glDeleteFramebuffers", "(I)V"],
+    ["org/lwjgl/opengl/GL*", "glFramebufferTexture2D", "(IIIII)V"],
+    ["org/lwjgl/opengl/GL*", "glFramebufferRenderbuffer", "(IIII)V"],
+    ["org/lwjgl/opengl/GL*", "glBlitFramebuffer", "(IIIIIIIIII)V"],
+    ["org/lwjgl/opengl/GL*", "glGenRenderbuffers", "()I"],
+    ["org/lwjgl/opengl/GL*", "glBindRenderbuffer", "(II)V"],
+    ["org/lwjgl/opengl/GL*", "glRenderbufferStorage", "(IIII)V"],
+    ["org/lwjgl/opengl/GL*", "glDeleteRenderbuffers", "(I)V"],
+    ["org/lwjgl/opengl/GL*", "glGenVertexArrays", "()I"],
+    ["org/lwjgl/opengl/GL*", "glBindVertexArray", "(I)V"],
+    ["org/lwjgl/opengl/GL*", "glDeleteVertexArrays", "(I)V"],
+    ["org/lwjgl/opengl/GL*", "glPushDebugGroup", "(IILjava/lang/CharSequence;)V"],
+    ["org/lwjgl/opengl/GL*", "glPushDebugGroup", "(IILjava/nio/ByteBuffer;)V"],
+    ["org/lwjgl/opengl/GL*", "glPopDebugGroup", "()V"],
+    ["org/lwjgl/opengl/GL*", "glDebugMessageCallback", "(Lorg/lwjgl/opengl/GLDebugMessageCallbackI;J)V"]
 ].forEach(function (signature) { AUDITED_SIGNATURES[mappingKey(signature[0], signature[1], signature[2])] = true; });
 
 function loadMappings(data) {
@@ -172,7 +273,7 @@ function isGlOwner(owner) {
 /** GlStateManager is already Vulkan-backed; only its mapped signatures are GL redirect sites. */
 function isRedirectSite(owner, name, descriptor) {
     return isGlOwner(owner) || (String(owner) === 'com/mojang/blaze3d/platform/GlStateManager' &&
-            !!REDIRECT_MAPPINGS[mappingKey(owner, name, descriptor)]);
+            !!lookupMapping(owner, name, descriptor));
 }
 
 function detail(stats, kind, carrier, method, call, descriptor) {
@@ -191,9 +292,9 @@ function detail(stats, kind, carrier, method, call, descriptor) {
 }
 
 function summary(stats, reason) {
-    ASMAPI.log('INFO', 'VULKANMOD_GL_REDIRECT class={} reason={} direct={} ldc={} indy={} unmapped={} unsupported_constant={} details={} profile={}',
+    ASMAPI.log('INFO', 'VULKANMOD_GL_REDIRECT class={} reason={} direct={} ldc={} indy={} unmapped={} unsupported_constant={} details={} profile={} capabilities={}',
             stats.className, reason, stats.direct, stats.ldc, stats.indy, stats.unmapped, stats.unsupported_constant, stats.details,
-            REDIRECT_TARGETS[stats.className.replace(/\//g, '.')] || 'none');
+            REDIRECT_TARGETS[stats.className.replace(/\//g, '.')] || 'none', stats.capabilities);
 }
 
 /** Returns the redirected Handle for a covered GL handle, otherwise null (recording misses/opaque constants). */
@@ -202,7 +303,7 @@ function planHandle(value, stats, method, kind) {
         var owner = String(value.getOwner());
         var name = String(value.getName());
         var descriptor = String(value.getDesc());
-        var mapped = REDIRECT_MAPPINGS[mappingKey(owner, name, descriptor)];
+        var mapped = lookupMapping(owner, name, descriptor);
         if (mapped && value.getTag() === Opcodes.H_INVOKESTATIC && !value.isInterface()) {
             stats[kind]++;
             return new Handle(Opcodes.H_INVOKESTATIC, mapped.target_owner, mapped.target_name, descriptor, false);
@@ -246,7 +347,7 @@ function redirectGuideMeConfig(call, className, methodNode) {
 
 function redirectGlCalls(node) {
     var className = String(node.name);
-    var stats = {className: className, direct: 0, ldc: 0, indy: 0, unmapped: 0, unsupported_constant: 0, details: 0, missing: []};
+    var stats = {className: className, direct: 0, ldc: 0, indy: 0, unmapped: 0, unsupported_constant: 0, details: 0, missing: [], capabilities: 0};
     var reason = null;
     if (!REDIRECT_TARGETS[className.replace(/\//g, '.')]) reason = 'not-allowlisted';
     else if (!ASMAPI.getSystemPropertyFlag('vulkanmod.glRedirect.resolved')) reason = 'backend-unresolved';
@@ -276,7 +377,7 @@ function redirectGlCalls(node) {
                 var owner = String(call.owner);
                 var name = String(call.name);
                 var descriptor = String(call.desc);
-                var mapped = REDIRECT_MAPPINGS[mappingKey(owner, name, descriptor)];
+                var mapped = lookupMapping(owner, name, descriptor);
                 if (mapped && call.getOpcode() === Opcodes.INVOKESTATIC && !call.itf) {
                     stats.direct++;
                     edits.push(directEdit(call, mapped));
@@ -285,6 +386,17 @@ function redirectGlCalls(node) {
                 }
             } else if (serviceOwned) {
                 continue;
+            } else if (call instanceof FieldInsnNode) {
+                var fieldOwner = String(call.owner);
+                if (call.getOpcode() === Opcodes.GETFIELD && fieldOwner === 'org/lwjgl/opengl/GLCapabilities' &&
+                        String(call.desc) === 'Z') {
+                    // caps.FLAG -> pop caps, ask the compatibility layer: the flag must describe what will run.
+                    stats.capabilities++;
+                    edits.push(capabilityEdit(methodNode.instructions, call));
+                } else if (isGlOwner(fieldOwner)) {
+                    // function addresses, writes, other GL fields: never assumed.
+                    detail(stats, 'unmapped', 'field', method, fieldOwner + '.' + String(call.name), ':' + String(call.desc));
+                }
             } else if (call instanceof LdcInsnNode) {
                 var replacement = planHandle(call.cst, stats, method, 'ldc');
                 // Never reassign untouched constants: host numeric unboxing/reboxing can change their JVM type.
@@ -307,6 +419,7 @@ function redirectGlCalls(node) {
         stats.direct = 0;
         stats.ldc = 0;
         stats.indy = 0;
+        stats.capabilities = 0;
         summary(stats, 'incomplete');
         // The compatibility backlog: implementing these signatures lets this class convert.
         ASMAPI.log('INFO', 'VULKANMOD_GL_REDIRECT_MISSING class={} signatures={}', className, stats.missing.join(','));
@@ -321,6 +434,14 @@ function directEdit(call, mapped) {
     return function () {
         call.owner = mapped.target_owner;
         call.name = mapped.target_name;
+    };
+}
+
+function capabilityEdit(instructions, field) {
+    return function () {
+        instructions.insertBefore(field, new InsnNode(Opcodes.POP));
+        instructions.insertBefore(field, new LdcInsnNode(String(field.name)));
+        instructions.set(field, new MethodInsnNode(Opcodes.INVOKESTATIC, DISPATCH, 'capability', '(Ljava/lang/String;)Z', false));
     };
 }
 
