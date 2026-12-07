@@ -15,7 +15,6 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.HalfTransparentBlock;
 import net.minecraft.world.level.block.StainedGlassPaneBlock;
 import net.minecraftforge.client.extensions.common.IClientItemExtensions;
-import net.vulkanmod.integration.render.GuiItemRenderState;
 import net.vulkanmod.integration.render.ItemRenderContextPolicy;
 import net.vulkanmod.dev.CreateLightingDiagnostics;
 import org.spongepowered.asm.mixin.Final;
@@ -49,13 +48,9 @@ abstract class ItemRendererM {
         }
 
         poseStack.pushPose();
-        boolean guiContext = ItemRenderContextPolicy.usesGuiRenderState(displayContext);
-        boolean gui3dPreview = guiContext && bakedModel.isGui3d();
         boolean guiLike = ItemRenderContextPolicy.isGuiLikeForModelSelection(displayContext);
-        GuiItemRenderState.Boundary guiItemBoundary = guiContext
-                ? GuiItemRenderState.begin(gui3dPreview) : null;
-        CreateLightingDiagnostics.recordItemBoundary(displayContext, light);
         try {
+            CreateLightingDiagnostics.recordItemBoundary(displayContext, light);
             if (guiLike) {
                 if (itemStack.is(Items.TRIDENT)) {
                     bakedModel = this.itemModelShaper.getModelManager().getModel(TRIDENT_MODEL);
@@ -79,17 +74,19 @@ abstract class ItemRendererM {
                         VertexConsumer vertexConsumer;
                         if (hasAnimatedTexture(itemStack) && itemStack.hasFoil()) {
                             poseStack.pushPose();
-                            PoseStack.Pose pose = poseStack.last();
-                            if (displayContext == ItemDisplayContext.GUI) {
-                                MatrixUtil.mulComponentWise(pose.pose(), 0.5F);
-                            } else if (displayContext.firstPerson()) {
-                                MatrixUtil.mulComponentWise(pose.pose(), 0.75F);
+                            try {
+                                PoseStack.Pose pose = poseStack.last();
+                                if (displayContext == ItemDisplayContext.GUI) {
+                                    MatrixUtil.mulComponentWise(pose.pose(), 0.5F);
+                                } else if (displayContext.firstPerson()) {
+                                    MatrixUtil.mulComponentWise(pose.pose(), 0.75F);
+                                }
+                                vertexConsumer = direct
+                                        ? ItemRenderer.getCompassFoilBufferDirect(bufferSource, renderType, pose)
+                                        : ItemRenderer.getCompassFoilBuffer(bufferSource, renderType, pose);
+                            } finally {
+                                poseStack.popPose();
                             }
-
-                            vertexConsumer = direct
-                                    ? ItemRenderer.getCompassFoilBufferDirect(bufferSource, renderType, pose)
-                                    : ItemRenderer.getCompassFoilBuffer(bufferSource, renderType, pose);
-                            poseStack.popPose();
                         } else if (direct) {
                             vertexConsumer = ItemRenderer.getFoilBufferDirect(bufferSource, renderType, true, itemStack.hasFoil());
                         } else {
@@ -103,7 +100,6 @@ abstract class ItemRendererM {
                 IClientItemExtensions.of(itemStack).getCustomRenderer().renderByItem(itemStack, displayContext, poseStack, bufferSource, light, overlay);
             }
         } finally {
-            if (guiItemBoundary != null) guiItemBoundary.close();
             poseStack.popPose();
         }
     }

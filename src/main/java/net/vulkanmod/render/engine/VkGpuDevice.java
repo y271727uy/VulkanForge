@@ -56,7 +56,7 @@ public class VkGpuDevice implements GpuDevice {
     private final Map<ShaderCompilationKey, String> shaderSrcCache = new HashMap<>();
 
     public VkGpuDevice(int debugVerbosity, boolean debugSync) {
-        this(0L, debugVerbosity, false, ShaderLoadUtil::getShaderSource, debugSync);
+        this(0L, debugVerbosity, false, (location, type) -> ShaderLoadUtil.getShaderSource(location, shaderKind(type)), debugSync);
     }
 
     public VkGpuDevice(long l, int i, boolean bl, BiFunction<ResourceLocation, ShaderType, String> shaderSource, boolean bl2) {
@@ -67,6 +67,13 @@ public class VkGpuDevice implements GpuDevice {
 
         this.encoder = new VkCommandEncoder(this);
         CURRENT = this;
+    }
+
+    private static net.vulkanmod.vulkan.shader.SPIRVUtils.ShaderKind shaderKind(ShaderType type) {
+        return switch (type) {
+            case VERTEX -> net.vulkanmod.vulkan.shader.SPIRVUtils.ShaderKind.VERTEX_SHADER;
+            case FRAGMENT -> net.vulkanmod.vulkan.shader.SPIRVUtils.ShaderKind.FRAGMENT_SHADER;
+        };
     }
 
     public static @Nullable VkGpuDevice getActive() {
@@ -284,7 +291,7 @@ public class VkGpuDevice implements GpuDevice {
             String shaderName = resourceLocation.getPath() + shaderExtension;
 
             if (ShaderLoadUtil.REMAPPED_SHADERS.contains(shaderName)) {
-                String src = ShaderLoadUtil.getShaderSource(resourceLocation, shaderType);
+                String src = ShaderLoadUtil.getShaderSource(resourceLocation, shaderKind(shaderType));
 
                 if (src == null) {
                     throw new RuntimeException("shader: (%s) not found.");

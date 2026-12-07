@@ -16,6 +16,7 @@ public record CompatEnvironment(
         String indigoVersion,
         boolean detectionFailed) {
 
+    // Exact targets for integration/create only. Never gate GL installation or backend enforcement.
     public static final String VALIDATED_FLYWHEEL_VERSION = "1.0.5";
     public static final String VALIDATED_CREATE_VERSION = "6.0.8";
 

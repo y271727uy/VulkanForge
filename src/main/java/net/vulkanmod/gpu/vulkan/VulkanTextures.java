@@ -20,6 +20,31 @@ public final class VulkanTextures {
         return GpuDevice.get().createTextureView(texture(image));
     }
 
+    /** Borrow the current block atlas without binding it into RenderSystem or a legacy selector. */
+    public static @Nullable GpuTextureView worldBlockAtlas() {
+        RenderSystem.assertOnRenderThread();
+        var minecraft = net.minecraft.client.Minecraft.getInstance();
+        var atlas = minecraft.getTextureManager().getTexture(net.minecraft.client.renderer.texture.TextureAtlas.LOCATION_BLOCKS);
+        return wrapTextureId(atlas.getId(), "World block atlas");
+    }
+
+    /** Borrow the actual world lightmap, not whatever a GUI draw left in shader sampler 2. */
+    public static @Nullable GpuTextureView worldLightmap() {
+        RenderSystem.assertOnRenderThread();
+        var minecraft = net.minecraft.client.Minecraft.getInstance();
+        if (minecraft.level == null || minecraft.gameRenderer == null) return null;
+        var owner = minecraft.gameRenderer.lightTexture();
+        if (owner == null) return null;
+        var texture = ((net.vulkanmod.mixin.texture.update.LightTextureAccessor) owner).vulkanmod$getLightTexture();
+        return texture == null ? null : wrapTextureId(texture.getId(), "World lightmap");
+    }
+
+    private static @Nullable GpuTextureView wrapTextureId(int id, String label) {
+        var texture = net.vulkanmod.gl.VkGlTexture.getTexture(id);
+        VulkanImage image = texture == null ? null : texture.getVulkanImage();
+        return image == null || !supports(image) ? null : wrap(image, label);
+    }
+
     /** Whether {@link #texture} reports {@code image}'s format faithfully (its own or a byte-compatible one). */
     public static boolean supports(VulkanImage image) {
         return switch (image.format) {

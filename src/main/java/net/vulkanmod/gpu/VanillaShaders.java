@@ -28,14 +28,45 @@ public final class VanillaShaders {
     }
 
     /**
-     * Points the shader's samplers at the RenderSystem textures, as vanilla does before each draw. OpenGL only:
-     * the shader instance is shared with vanilla, and VulkanMod copies its sampler map into RenderSystem on
-     * {@code apply()}, so a value left there would override the textures of later vanilla draws.
+     * Points the numbered samplers at RenderSystem textures before a vanilla-style draw, as VertexBuffer does.
+     * Both backends must refresh these: a shader instance can retain sampler values from a previous draw or an
+     * explicit GPU pass, and VulkanMod's apply() copies that map back into RenderSystem. Explicit render passes
+     * with their own named samplers keep their separate binding path.
      */
     public static void applyRenderSystemSamplers(ShaderInstance shader) {
         for (int i = 0; i < 12; i++) {
             shader.setSampler("Sampler" + i, RenderSystem.getShaderTexture(i));
         }
+    }
+
+    /**
+     * Refreshes standard values for vanilla-style draws only. Explicit ShaderInstance.apply()
+     * must preserve uniforms supplied by framebuffer compositors and other mod callers.
+     */
+    public static void applyRenderSystemUniforms(ShaderInstance shader) {
+        long matrixStart = net.vulkanmod.dev.PerformanceProbe.entityMatrixStart(shader.getName());
+        try {
+            if (shader.MODEL_VIEW_MATRIX != null) shader.MODEL_VIEW_MATRIX.set(RenderSystem.getModelViewMatrix());
+            if (shader.PROJECTION_MATRIX != null) shader.PROJECTION_MATRIX.set(RenderSystem.getProjectionMatrix());
+            if (shader.INVERSE_VIEW_ROTATION_MATRIX != null) shader.INVERSE_VIEW_ROTATION_MATRIX.set(RenderSystem.getInverseViewRotationMatrix());
+            if (shader.TEXTURE_MATRIX != null) shader.TEXTURE_MATRIX.set(RenderSystem.getTextureMatrix());
+        } finally {
+            net.vulkanmod.dev.PerformanceProbe.stop(net.vulkanmod.dev.PerformanceProbe.Cpu.ENTITY_MATRIX, matrixStart);
+        }
+        if (shader.SCREEN_SIZE != null) {
+            Window window = Minecraft.getInstance().getWindow();
+            shader.SCREEN_SIZE.set((float) window.getWidth(), (float) window.getHeight());
+        }
+        if (shader.COLOR_MODULATOR != null) shader.COLOR_MODULATOR.set(RenderSystem.getShaderColor());
+        if (shader.LIGHT0_DIRECTION != null || shader.LIGHT1_DIRECTION != null) RenderSystem.setupShaderLights(shader);
+        if (shader.GLINT_ALPHA != null) shader.GLINT_ALPHA.set(RenderSystem.getShaderGlintAlpha());
+        boolean gui = net.vulkanmod.vulkan.VRenderSystem.isGuiRenderPass();
+        if (shader.FOG_START != null) shader.FOG_START.set(gui ? 1_000_000.0F : RenderSystem.getShaderFogStart());
+        if (shader.FOG_END != null) shader.FOG_END.set(gui ? 1_000_001.0F : RenderSystem.getShaderFogEnd());
+        if (shader.FOG_COLOR != null) shader.FOG_COLOR.set(RenderSystem.getShaderFogColor());
+        if (shader.FOG_SHAPE != null) shader.FOG_SHAPE.set(RenderSystem.getShaderFogShape().getIndex());
+        if (shader.LINE_WIDTH != null) shader.LINE_WIDTH.set(RenderSystem.getShaderLineWidth());
+        if (shader.GAME_TIME != null) shader.GAME_TIME.set(RenderSystem.getShaderGameTime());
     }
 
     /**

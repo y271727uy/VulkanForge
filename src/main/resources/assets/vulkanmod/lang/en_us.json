@@ -1,4 +1,8 @@
 {
+  "vulkanmod.flerovium.entity_back_face_culling": "Entity back-face culling",
+  "vulkanmod.flerovium.item_back_face_culling": "Item back-face culling",
+  "vulkanmod.flerovium.reduce_terrain_particles": "Reduce terrain particles",
+  "vulkanmod.flerovium.disable_sound_distance_cull": "Disable sound distance culling",
   "vulkanmod.oculus.title": "Oculus Shader Packs",
   "vulkanmod.oculus.disabled": "This feature is unavailable in Vulkan mode. Switch to OpenGL and restart to load shader packs with Oculus.",
   "vulkanmod.options.unknown": "Unknown",

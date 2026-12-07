@@ -18,11 +18,29 @@ import java.util.function.Supplier;
  */
 public final class GpuDevice {
     private static GpuDevice instance;
+    private static volatile GpuDeviceInfo deviceInfo;
 
     private final GpuDeviceBackend backend;
 
     private GpuDevice(GpuDeviceBackend backend) {
         this.backend = backend;
+    }
+
+    /** Queries metadata on the render thread without constructing a resource backend. */
+    public static GpuDeviceInfo getDeviceInfo() {
+        if (deviceInfo == null) {
+            RenderSystem.assertOnRenderThread();
+            deviceInfo = instance != null ? instance.backend.getDeviceInfo()
+                    : BackendSelection.isVulkan()
+                    ? net.vulkanmod.gpu.vulkan.VkDeviceBackend.readDeviceInfo()
+                    : net.vulkanmod.gpu.opengl.GlDeviceBackend.readDeviceInfo();
+        }
+        return deviceInfo;
+    }
+
+    /** Does not initialise a device or query a context; early compatibility queries can remain empty. */
+    public static @Nullable GpuDeviceInfo getDeviceInfoIfInitialized() {
+        return deviceInfo;
     }
 
     public static GpuDevice get() {
@@ -44,6 +62,7 @@ public final class GpuDevice {
             instance.backend.close();
             instance = null;
         }
+        // Keep immutable metadata for compatibility queries during the remaining shutdown callbacks.
     }
 
     public static void registerShaderReloadListener(RegisterClientReloadListenersEvent event) {

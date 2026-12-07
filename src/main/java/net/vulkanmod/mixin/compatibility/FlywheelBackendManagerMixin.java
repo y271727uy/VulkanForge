@@ -7,11 +7,18 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Optional, version-gated enforcement at Flywheel's exact backend choice boundary. */
+/** Vulkan-only, version-independent interception of Flywheel backend reselection. */
 @Pseudo
 @Mixin(targets = "dev.engine_room.flywheel.impl.BackendManagerImpl", remap = false)
 public abstract class FlywheelBackendManagerMixin {
-    @Inject(method = "chooseBackend", at = @At("RETURN"), remap = false)
+    @Inject(method = "chooseBackend()V", at = @At("HEAD"), cancellable = true, require = 0, remap = false)
+    private static void vulkanmod$selectOffBackend(CallbackInfo callbackInfo) {
+        if (FlywheelCompatAdapter.enforceSelectedBackend()) {
+            callbackInfo.cancel();
+        }
+    }
+
+    @Inject(method = "chooseBackend()V", at = @At("RETURN"), require = 0, remap = false)
     private static void vulkanmod$enforceSafeBackend(CallbackInfo callbackInfo) {
         FlywheelCompatAdapter.enforceSelectedBackend();
     }

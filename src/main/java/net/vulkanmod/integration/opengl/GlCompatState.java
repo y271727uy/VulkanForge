@@ -573,6 +573,7 @@ public final class GlCompatState {
     public int viewportHeight() { return viewportHeight; }
     public int activeTexture() { return activeTexture; }
     public int textureBinding2D() { return textureBindings[activeTexture - GL13.GL_TEXTURE0]; }
+    public int textureBinding2D(int unit) { return textureBindings[unit]; }
     public int arrayBuffer() { return arrayBuffer; }
     public int elementArrayBuffer() { return elementArrayBuffer; }
     public int vertexArray() { return vertexArray; }

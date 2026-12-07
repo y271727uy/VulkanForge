@@ -34,7 +34,7 @@ public class MixinPlugin implements IMixinConfigPlugin {
 
     private boolean indigoLoaded;
     private boolean needsResourceKeyLocationAlias;
-    private boolean supportedFlywheelLoaded;
+    private boolean flywheelLoaded;
     private boolean supportedCreateLoaded;
     private boolean openGlBackend;
 
@@ -55,10 +55,11 @@ public class MixinPlugin implements IMixinConfigPlugin {
                 ModernUiCompatibility.enable();
             }
         }
-        this.indigoLoaded = isModLoaded(INDIGO_MOD_ID);
+        this.indigoLoaded = isModLoaded(INDIGO_MOD_ID)
+                || (Boolean.getBoolean("vulkanmod.devMode") && Boolean.getBoolean("vulkanmod.devIndigoPresent"));
         CompatEnvironment environment = CompatModDetection.snapshot();
         FlywheelCompatAdapter.observeEnvironment(environment);
-        this.supportedFlywheelLoaded = environment.flywheelVersionSupported() && !environment.detectionFailed();
+        this.flywheelLoaded = environment.flywheelLoaded() || isModLoaded(CompatModDetection.FLYWHEEL_MOD_ID);
         this.supportedCreateLoaded = environment.createVersionSupported()
                 && environment.flywheelVersionSupported()
                 && !environment.detectionFailed();
@@ -86,7 +87,8 @@ public class MixinPlugin implements IMixinConfigPlugin {
         if ("net.vulkanmod.mixin.compatibility.ChlorideEventsMixin".equals(mixinClassName)) {
             return isModLoaded("chloride");
         }
-        if ("net.vulkanmod.mixin.compatibility.EmbeddiumVideoOptionsMixin".equals(mixinClassName)) {
+        if ("net.vulkanmod.mixin.compatibility.EmbeddiumVideoOptionsMixin".equals(mixinClassName)
+                || "net.vulkanmod.mixin.compatibility.EmbeddiumAddonOptionsMixin".equals(mixinClassName)) {
             return isModLoaded(EmbeddiumCompat.MOD_ID);
         }
         if (mixinClassName.startsWith("net.vulkanmod.mixin.compatibility.modernui.")) {
@@ -105,7 +107,7 @@ public class MixinPlugin implements IMixinConfigPlugin {
         }
 
         if (FLYWHEEL_BACKEND_MANAGER_MIXIN.equals(mixinClassName)) {
-            return this.supportedFlywheelLoaded;
+            return this.flywheelLoaded;
         }
 
         if (CREATE_KINETIC_RENDERER_MIXIN.equals(mixinClassName)) {

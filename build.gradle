@@ -246,10 +246,18 @@ dependencies {
     developmentMods fg.deobf('blank:embeddium:0.3.31+mc1.20.1')
     developmentMods fg.deobf('blank:chloride-FORGE-mc1.20.1:v1.8.1')
     developmentMods fg.deobf('blank:flerovium-forge-1.20.1:1.2.19:all')
-    developmentMods fg.deobf('blank:oculus-flywheel-compat-Forge:2.0.3')
     developmentMods fg.deobf('blank:oculus-mc1.20.1:1.8.0')
     developmentMods fg.deobf('blank:ModernUI-Forge-1.20.1:3.12.0.1:universal')
-    developmentMods fg.deobf('blank:create-1.20.1:6.0.8')
+    // Opt in with -PwithCreate; Create carries Flywheel/Ponder/Registrate via JarJar.
+    if (providers.gradleProperty('withCreate').map { !it.equalsIgnoreCase('false') }.getOrElse(false)) {
+        def createVersion = providers.gradleProperty('createVersion').getOrElse('6.0.8')
+        developmentMods fg.deobf("blank:create-1.20.1:${createVersion}")
+        developmentMods fg.deobf('blank:oculus-flywheel-compat-Forge:2.0.3')
+        // A newer standalone Flywheel supersedes the older nested JarJar version.
+        if (providers.gradleProperty('flywheelVersion').isPresent()) {
+            developmentMods fg.deobf("blank:flywheel-forge-1.20.1:${providers.gradleProperty('flywheelVersion').get()}")
+        }
+    }
 
     def bundleLibrary = { String fixedNotation ->
         implementation(fixedNotation) {
@@ -520,6 +528,28 @@ tasks.named('check').configure {
 
 tasks.register('pruneRuntimeJar', Delete) {
     delete layout.buildDirectory.file("libs/${project.archives_base_name}-${project.mod_version}.jar")
+}
+
+// Isolated fixtures are deliberately outside sourceSets: never package fake optional-mod classes.
+tasks.register('compileFlywheelCompatTests', JavaCompile) {
+    source = files(
+            'src/main/java/net/vulkanmod/integration/flywheel/FlywheelBackendAccess.java',
+            'src/main/java/net/vulkanmod/integration/flywheel/FlywheelCompatAdapter.java',
+            'src/main/java/net/vulkanmod/integration/flywheel/FlywheelBackendPolicy.java',
+            'src/main/java/net/vulkanmod/integration/CompatEnvironment.java') +
+            fileTree('tests/flywheel') { include '**/*.java' }
+    classpath = files()
+    destinationDirectory = layout.buildDirectory.dir('flywheel-compat-tests/classes')
+    options.release = 17
+}
+
+tasks.register('verifyFlywheelBackendAccess', JavaExec) {
+    group = 'verification'
+    description = 'Tests version-independent Flywheel backend reflection without loading Forge.'
+    dependsOn tasks.named('compileFlywheelCompatTests')
+    classpath = files(layout.buildDirectory.dir('flywheel-compat-tests/classes'))
+    mainClass = 'net.vulkanmod.integration.flywheel.FlywheelBackendAccessTest'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
 }
 
 tasks.register('compileAddonExamples', JavaCompile) {

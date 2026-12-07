@@ -38,7 +38,7 @@ public final class CompatModDetection {
                     indigo != null, indigo == null ? null : indigo.version,
                     false);
         } catch (Throwable failure) {
-            Initializer.LOGGER.warn("VulkanMod compatibility-mod detection failed; provider AUTO activation will fail safe", failure);
+            Initializer.LOGGER.warn("VulkanMod compatibility-mod detection failed; optional integrations may be unavailable (GL provider installation is independent)", failure);
             return new CompatEnvironment(false, null, false, null, false, null,
                     false, null, true);
         }

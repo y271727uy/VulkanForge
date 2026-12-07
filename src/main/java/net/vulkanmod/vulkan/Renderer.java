@@ -1,6 +1,6 @@
 package net.vulkanmod.vulkan;
 
-import net.vulkanmod.integration.blaze3d.opengl.GlStateManager;
+import com.mojang.blaze3d.platform.GlStateManager;
 import net.vulkanmod.integration.opengl.GlClearMask;
 import net.vulkanmod.integration.opengl.GlStencilClear;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -1044,6 +1044,14 @@ public class Renderer {
     }
 
     public void bindGraphicsPipeline(GraphicsPipeline pipeline) {
+        // ShaderInstance.apply may select a program before a target/pass is
+        // active. Preserve that logical selection, but never emit a command or
+        // create a pass-dependent variant until the actual draw can rebind it.
+        if (!isRecording() || boundRenderPass == null || !boundRenderPass.isActive()) {
+            boundPipeline = pipeline;
+            boundPipelineHandle = 0;
+            return;
+        }
         String phase4PreviousProgram = net.vulkanmod.dev.PerformanceProbe.enterBindingProgram(pipeline.name);
         long phase4EntityPipeline = net.vulkanmod.dev.PerformanceProbe.entityStart(pipeline.name, net.vulkanmod.dev.PerformanceProbe.Cpu.ENTITY_PIPELINE);
         try {
@@ -1109,6 +1117,21 @@ public class Renderer {
             finally { net.vulkanmod.dev.PerformanceProbe.stop(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_PUSH, commandStart); } }
         }
 
+    }
+
+    /**
+     * Restores a scoped graphics draw after its canonical state and texture selectors were restored.
+     * A null entry binding has no Vulkan unbind command: invalidate BOTH caches so no later
+     * bound-pipeline consumer can inherit the temporary pipeline, and the next bind is emitted.
+     */
+    public void restoreGraphicsPipeline(Pipeline previous) {
+        boundPipeline = null;
+        boundPipelineHandle = 0;
+        if (previous instanceof GraphicsPipeline graphics) {
+            bindGraphicsPipeline(graphics);
+            // A cached pipeline does not imply its textures are still bound (e.g. GUI Sampler2).
+            // Actual draw entry points upload and bind descriptors after preparing their resources.
+        }
     }
 
     public Pipeline getBoundPipeline() {

@@ -8,6 +8,9 @@ import icyllis.arc3d.engine.ImageViewProxy;
 import icyllis.arc3d.engine.ImmediateContext;
 import icyllis.arc3d.granite.Recording;
 import icyllis.arc3d.opengl.GLTexture;
+import icyllis.modernui.mc.UIManager;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.resources.ResourceLocation;
 import net.vulkanmod.Initializer;
 import net.vulkanmod.gpu.BlendFunction;
@@ -16,6 +19,7 @@ import net.vulkanmod.gpu.GpuDevice;
 import net.vulkanmod.gpu.GpuTexture;
 import net.vulkanmod.gpu.RenderPipeline;
 import net.vulkanmod.gpu.TextureFormat;
+import net.vulkanmod.mixin.compatibility.modernui.ModernUiViewRootAccessor;
 import org.apache.commons.lang3.tuple.Pair;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL;
@@ -25,6 +29,7 @@ import org.lwjgl.opengl.GLCapabilities;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 
+import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 
 /** Draws Modern UI's premultiplied offscreen surface into VulkanForge's current render target. */
@@ -135,6 +140,39 @@ public final class ModernUiBridge {
         }
     }
 
+    /**
+     * Runs after swapFrameTask has synchronized the list, with the offscreen GL context released.
+     * Like UIManager's original render tail, Minecraft surfaces draw above the composed MUI layer.
+     * Popup/surface interleaving requires a separate layered-composition implementation.
+     */
+    public static void drawMinecraft(UIManager manager, GuiGraphics graphics, int mouseX, int mouseY, float delta) {
+        try {
+            Object root = ViewRootField.ROOT.get(manager);
+            if (root instanceof ModernUiViewRootAccessor accessor) {
+                var window = Minecraft.getInstance().getWindow();
+                for (var handler : accessor.vulkanmod$getRawDrawHandlers()) {
+                    handler.render(graphics, mouseX, mouseY, delta, window);
+                }
+            }
+        } catch (IllegalAccessException e) {
+            throw new IllegalStateException("Could not access Modern UI Minecraft draw handlers", e);
+        }
+    }
+
+    private static final class ViewRootField {
+        private static final Field ROOT = find();
+
+        private static Field find() {
+            try {
+                Field field = UIManager.class.getDeclaredField("mRoot");
+                field.setAccessible(true);
+                return field;
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException("Unsupported Modern UI view root", e);
+            }
+        }
+    }
+
     private static void readPixels(GLTexture image, int width, int height) {
         int bytes = Math.multiplyExact(Math.multiplyExact(width, height), 4);
         if (readback == null || readback.capacity() < bytes) readback = MemoryUtil.memRealloc(readback, bytes);
@@ -164,6 +202,7 @@ public final class ModernUiBridge {
     }
 
     public static void close() {
+        ModernUiTextBridge.close();
         if (texture != null) texture.close();
         texture = null;
         MemoryUtil.memFree(readback);

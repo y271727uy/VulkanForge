@@ -58,6 +58,32 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
     }
 
     @Override
+    public net.vulkanmod.gpu.GpuDeviceInfo getDeviceInfo() {
+        return readDeviceInfo();
+    }
+
+    /** Only reads the caller's current context, without registering a backend frame listener. */
+    public static net.vulkanmod.gpu.GpuDeviceInfo readDeviceInfo() {
+        if (org.lwjgl.glfw.GLFW.glfwGetCurrentContext() == 0L) {
+            throw new IllegalStateException("OpenGL device information requires a current context");
+        }
+        var capabilities = GL.getCapabilities();
+        // Do not use GlStateManager._getString: Vulkan replaces that compatibility entry point.
+        String vendor = org.lwjgl.opengl.GL11C.glGetString(GL11.GL_VENDOR);
+        String renderer = org.lwjgl.opengl.GL11C.glGetString(GL11.GL_RENDERER);
+        String version = org.lwjgl.opengl.GL11C.glGetString(GL11.GL_VERSION);
+        String glsl = org.lwjgl.opengl.GL11C.glGetString(org.lwjgl.opengl.GL20.GL_SHADING_LANGUAGE_VERSION);
+        if (vendor == null || renderer == null || version == null || glsl == null) {
+            throw new IllegalStateException("OpenGL device information is unavailable in the current context");
+        }
+        int maxTextureSize = org.lwjgl.opengl.GL11C.glGetInteger(GL11.GL_MAX_TEXTURE_SIZE);
+        long alignment = capabilities.OpenGL31
+                ? org.lwjgl.opengl.GL11C.glGetInteger(org.lwjgl.opengl.GL31.GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT) : 1L;
+        return new net.vulkanmod.gpu.GpuDeviceInfo("OpenGL", vendor, renderer, version, version, version,
+                glsl, maxTextureSize, alignment);
+    }
+
+    @Override
     public CommandEncoderBackend createCommandEncoder() {
         return (color, clearColor, depth, clearDepth) -> new GlRenderPass(this, color, clearColor, depth, clearDepth);
     }

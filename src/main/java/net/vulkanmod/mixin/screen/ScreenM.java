@@ -71,6 +71,13 @@ public class ScreenM {
         net.vulkanmod.dev.RenderStateValidation.checkStacks("SCREEN_ROOT");
     }
 
+    @Inject(method = "renderDirtBackground", at = @At("HEAD"))
+    private void vulkanmod$prepareBackgroundTexture(GuiGraphics graphics, CallbackInfo ci) {
+        this.minecraft.getTextureManager().getTexture(Screen.BACKGROUND_LOCATION);
+        // This texture is loaded lazily; submit its upload before the first tiled background draw.
+        net.vulkanmod.render.texture.ImageUploadHelper.INSTANCE.submitCommands();
+    }
+
     @Inject(method = "renderBackground(Lnet/minecraft/client/gui/GuiGraphics;)V", at = @At("HEAD"))
     private void vulkanmod$clearDepthBeforeBackground(GuiGraphics guiGraphics, CallbackInfo ci) {
         net.vulkanmod.dev.GuiFinalAudit.trace("screen_background_begin");

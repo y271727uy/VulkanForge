@@ -6,6 +6,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import icyllis.arc3d.engine.ImageViewProxy;
 import icyllis.arc3d.engine.ImmediateContext;
 import icyllis.arc3d.granite.Recording;
+import icyllis.modernui.mc.UIManager;
 import icyllis.modernui.mc.text.GlyphManager;
 import net.minecraft.client.gui.GuiGraphics;
 import net.vulkanmod.integration.modernui.ModernUiBridge;
@@ -28,6 +29,9 @@ abstract class ModernUiManagerMixin {
                                             Pair<Recording, ImageViewProxy> frame) {
         if (graphics != null) graphics.flush();
         ModernUiBridge.draw(context, frame);
+        if (graphics != null) {
+            ModernUiBridge.drawMinecraft((UIManager) (Object) this, graphics, mouseX, mouseY, delta);
+        }
         ci.cancel();
     }
 

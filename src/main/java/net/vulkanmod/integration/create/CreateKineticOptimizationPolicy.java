@@ -24,6 +24,7 @@ public final class CreateKineticOptimizationPolicy {
     }
 
     public enum Reason {
+        DISABLED_BY_DEFAULT,
         DISABLED_BY_USER,
         ENABLED_AUTO,
         ENABLED_FORCED,
@@ -115,10 +116,10 @@ public final class CreateKineticOptimizationPolicy {
     private CreateKineticOptimizationPolicy() {
     }
 
-    /** Null means the property was absent and therefore selects the new default AUTO. */
+    /** Null means the property was absent: this opt-in optimization defaults to OFF. */
     public static Mode parseMode(String value) {
         if (value == null) {
-            return Mode.AUTO;
+            return Mode.OFF;
         }
         return switch (value.trim().toLowerCase(Locale.ROOT)) {
             case "auto" -> Mode.AUTO;
@@ -136,6 +137,14 @@ public final class CreateKineticOptimizationPolicy {
             case "auto", "on", "off" -> true;
             default -> false;
         };
+    }
+
+    /** Retains the distinction between an absent property and an explicit OFF. */
+    public static Decision evaluateConfigured(String raw, Environment environment, boolean circuitBroken) {
+        if (raw == null) {
+            return new Decision(Mode.OFF, false, Reason.DISABLED_BY_DEFAULT);
+        }
+        return evaluate(parseMode(raw), environment, circuitBroken);
     }
 
     /** Pure evaluation order: explicit OFF first, then hard environment gates. */
@@ -203,12 +212,11 @@ public final class CreateKineticOptimizationPolicy {
                         !detected.detectionFailed(), GlCapabilityPolicy.nativeOpenGlAvailable(),
                         backendAllowed, Renderer.getInstance() != null);
                 cached = new RuntimeState(detected, backend, environment,
-                        evaluate(configuredMode(), environment, circuitBroken));
+                        evaluateConfigured(configuredValue(), environment, circuitBroken));
                 runtimeState = cached;
             } else if (circuitBroken) {
                 cached = new RuntimeState(cached.detected, cached.backend,
-                        cached.environment, evaluate(cached.decision.configuredMode(),
-                        cached.environment, true));
+                        cached.environment, evaluateConfigured(configuredValue(), cached.environment, true));
                 runtimeState = cached;
             }
             logDecision(cached);
@@ -217,12 +225,16 @@ public final class CreateKineticOptimizationPolicy {
     }
 
     public static Mode configuredMode() {
+        return parseMode(configuredValue());
+    }
+
+    private static String configuredValue() {
         String raw = System.getProperty(PROPERTY);
         if (!isValidModeValue(raw) && !invalidValueWarningReported) {
             invalidValueWarningReported = true;
             Initializer.LOGGER.warn("Invalid {}='{}'; using OFF for this session", PROPERTY, raw);
         }
-        return parseMode(raw);
+        return raw;
     }
 
     public static boolean effectiveEnabled() {
@@ -269,8 +281,9 @@ public final class CreateKineticOptimizationPolicy {
         }
         lastPolicyMarker = marker;
         String effective = state.decision.enabled() ? "ENABLED"
-                : state.decision.reason() == Reason.DISABLED_BY_USER
-                ? "DISABLED_BY_USER" : "FALLBACK";
+                : state.decision.reason() == Reason.DISABLED_BY_DEFAULT
+                ? "DISABLED_BY_DEFAULT"
+                : state.decision.reason() == Reason.DISABLED_BY_USER ? "DISABLED_BY_USER" : "FALLBACK";
         Initializer.LOGGER.info("CREATE_KINETIC_OPTIMIZATION_POLICY configured={} effective={} reason={} "
                         + "create={} flywheel={} flywheelBackend={} nativeOpenGl={} persistentMesh={} batching={}",
                 state.decision.configuredMode(), effective, state.decision.reason(),

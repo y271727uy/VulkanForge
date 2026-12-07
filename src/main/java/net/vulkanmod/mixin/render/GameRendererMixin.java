@@ -42,6 +42,7 @@ public abstract class GameRendererMixin {
         CreateSchematicRuntimeProbe.tick();
         ExternalVisualInvalidationRuntimeProbe.tick();
         CreateKineticPerformanceProbe.tick();
+        net.vulkanmod.integration.create.CreateStateValidation.drawProbe();
         CreateFallbackPerfProbe.beginFrame();
     }
 

@@ -31,7 +31,7 @@ public final class CreateKineticPerformanceProbe {
             System.getProperty("vulkanmod.devCreatePerformanceSpeed", "0"));
     private static final boolean NIGHT = Boolean.getBoolean("vulkanmod.devCreatePerformanceNight");
     private static final String[] SUPPORTED = {
-            "vanilla", "shafts64", "cogs64", "water16", "large16", "water64", "large32", "mixed",
+            "vanilla", "shafts64", "cogs64", "water16", "large16", "water64", "water100", "large32", "mixed",
             "material16", "dark16", "phases4"
     };
 
@@ -125,6 +125,7 @@ public final class CreateKineticPerformanceProbe {
             case "large16" -> addGrid(result, "large_water_wheel", 16, true, 5);
             case "material16", "dark16" -> addGrid(result, "water_wheel", 16, true, 4);
             case "water64" -> addGrid(result, "water_wheel", 64, true, 4);
+            case "water100" -> addGrid(result, "water_wheel", 100, true, 4);
             case "large32" -> addGrid(result, "large_water_wheel", 32, true, 5);
             case "phases4" -> addGrid(result, "water_wheel", 4, true, 6);
             case "mixed" -> {

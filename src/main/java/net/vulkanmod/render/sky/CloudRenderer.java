@@ -1,7 +1,7 @@
 package net.vulkanmod.render.sky;
 
-import net.vulkanmod.integration.blaze3d.opengl.GlStateManager;
-import net.vulkanmod.integration.blaze3d.vertex.MeshData;
+import com.mojang.blaze3d.platform.GlStateManager;
+import net.vulkanmod.render.vertex.MeshUploadData;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.*;
@@ -105,7 +105,7 @@ public class CloudRenderer {
 
             this.resetBuffer();
 
-            MeshData cloudsMesh = this.buildClouds(Tesselator.getInstance(), centerCellX, centerCellZ, centerY);
+            MeshUploadData cloudsMesh = this.buildClouds(Tesselator.getInstance(), centerCellX, centerCellZ, centerY);
 
             if (cloudsMesh == null) {
                 return;
@@ -183,7 +183,7 @@ public class CloudRenderer {
         }
     }
 
-    private MeshData buildClouds(Tesselator tesselator, int centerCellX, int centerCellZ, double cloudY) {
+    private MeshUploadData buildClouds(Tesselator tesselator, int centerCellX, int centerCellZ, double cloudY) {
         final float upFaceBrightness = 1.0f;
         final float xDirBrightness = 0.9f;
         final float downFaceBrightness = 0.7f;
@@ -285,8 +285,8 @@ public class CloudRenderer {
         BufferBuilder.RenderedBuffer renderedBuffer = bufferBuilder.end();
         try {
             BufferBuilder.DrawState drawState = renderedBuffer.drawState();
-            return new MeshData(
-                    new MeshData.DrawState(
+            return MeshUploadData.owned(
+                    new MeshUploadData.DrawState(
                             drawState.format(),
                             drawState.vertexCount(),
                             drawState.indexCount(),
@@ -296,8 +296,7 @@ public class CloudRenderer {
                             drawState.sequentialIndex()
                     ),
                     vulkanmod$copyBuffer(renderedBuffer.vertexBuffer()),
-                    drawState.sequentialIndex() || drawState.indexOnly() ? null : vulkanmod$copyBuffer(renderedBuffer.indexBuffer()),
-                    true
+                    drawState.sequentialIndex() || drawState.indexOnly() ? null : vulkanmod$copyBuffer(renderedBuffer.indexBuffer())
             );
         } finally {
             renderedBuffer.release();

@@ -1,0 +1,1 @@
+package net.vulkanmod.vulkan.shader.parser; public class GlslConverter { public void process(String v,String f){throw new UnsupportedOperationException();} public net.vulkanmod.vulkan.shader.descriptor.UBO getUBO(){return null;} public Object getSamplerList(){return null;} public String getVshConverted(){return "";} public String getFshConverted(){return "";} }

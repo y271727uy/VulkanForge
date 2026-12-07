@@ -1,0 +1,11 @@
+allprojects {
+    afterEvaluate { project ->
+        if (project.extensions.findByName('minecraft') != null) {
+            project.minecraft.runs.client.workingDirectory = project.file(System.getProperty('vulkanmod.guiProbe.runDir', 'run/gui-batch-probe/client'))
+            // A process-local test configuration: do not install or remove any pack mods.
+            if (!Boolean.getBoolean('vulkanmod.guiProbe.withDevelopmentMods')) {
+                project.configurations.developmentMods.dependencies.clear()
+            }
+        }
+    }
+}

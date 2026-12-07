@@ -40,6 +40,8 @@ public class BlockRenderer extends AbstractBlockRenderContext {
     private BuilderResources resources;
     private TerrainBuilder terrainBuilder;
     private boolean usingVanillaFallback;
+    private BakedModel blockModel;
+    private boolean nonEmissive;
     private static final boolean SKIP_REDUNDANT_BLOCK_ATTRIBUTES = Boolean.parseBoolean(
             System.getProperty("vulkanmod.performance.skipRedundantBlockAttributes", "true"));
 
@@ -76,9 +78,13 @@ public class BlockRenderer extends AbstractBlockRenderContext {
         Vec3 offset = blockState.getOffset(renderRegion, blockPos);
         pos.add((float) offset.x, (float) offset.y, (float) offset.z);
 
-        this.prepareForBlock(blockState, blockPos, blockState.getLightEmission() == 0);
-
         BakedModel bakedModel = Minecraft.getInstance().getBlockRenderer().getBlockModel(blockState);
+        this.blockModel = bakedModel;
+        this.nonEmissive = blockState.getLightEmission(renderRegion, blockPos) == 0;
+        boolean modelAo = bakedModel.useAmbientOcclusion(blockState, ItemBlockRenderTypes.getChunkRenderType(blockState));
+        this.prepareForBlock(blockState, blockPos, modelAo);
+        // The shared context uses vanilla's static emission; Forge may override it per position.
+        this.defaultAO = this.useAO && this.nonEmissive && modelAo;
         if (bakedModel instanceof BlockStateModel model) {
             this.usingVanillaFallback = false;
             model.emitQuads(this.getEmitter(), renderRegion, blockPos, blockState, this.random, this::isFaceCulled);
@@ -97,6 +103,11 @@ public class BlockRenderer extends AbstractBlockRenderContext {
 
     protected void endRenderQuad(MutableQuadViewImpl quad) {
         final TriState aoMode = quad.ambientOcclusion();
+        if (!this.usingVanillaFallback && aoMode == TriState.DEFAULT) {
+            ChunkSectionLayer layer = quad.renderLayer() == null ? this.defaultLayer : quad.renderLayer();
+            this.defaultAO = this.useAO && this.nonEmissive
+                    && this.blockModel.useAmbientOcclusion(this.blockState, layer.renderType());
+        }
         final boolean ao = this.useAO && (aoMode == TriState.TRUE || (aoMode == TriState.DEFAULT && this.defaultAO));
         final boolean emissive = quad.emissive();
         final boolean vanillaShade = quad.shadeMode() == ShadeMode.VANILLA;
@@ -179,6 +190,9 @@ public class BlockRenderer extends AbstractBlockRenderContext {
                 continue;
             }
 
+            // Ask the model about the original Forge layer, before terrain-layer remapping.
+            this.defaultAO = this.useAO && this.nonEmissive
+                    && model.useAmbientOcclusion(blockState, vanillaRenderType);
             terrainRenderType = TerrainRenderType.getRemapped(terrainRenderType);
             this.renderType = terrainRenderType;
             this.terrainBuilder = this.resources.builderPack.builder(terrainRenderType);

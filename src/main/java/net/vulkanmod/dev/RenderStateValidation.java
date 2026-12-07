@@ -33,10 +33,20 @@ public final class RenderStateValidation {
         if (!enabled()) return;
         int item = GuiItemRenderState.activeBoundaryDepth() + GuiItemRenderState.pendingDepth();
         int entity = GuiEntityRenderState.activeBoundaryDepth() + GuiEntityRenderState.pendingDepth();
-        if (item != 0 || entity != 0) {
+        int tooltip = GuiItemRenderState.tooltipDepth();
+        int flush = net.vulkanmod.integration.render.GuiRenderBatchState.totalFlushDepth();
+        if (item != 0 || entity != 0 || tooltip != 0 || flush != 0) {
             stackLeakDetections++;
-            Initializer.LOGGER.error("RENDER_STATE_STACK_LEAK owner={} itemDepth={} entityDepth={}", owner, item, entity);
+            Initializer.LOGGER.error("RENDER_STATE_STACK_LEAK owner={} itemDepth={} entityDepth={} tooltipDepth={} flushDepth={}",
+                    owner, item, entity, tooltip, flush);
         }
+    }
+
+    public static void traceBatch(String event, Object source, Object type, int pending, int flushDepth) {
+        if (!enabled() || !Boolean.getBoolean("vulkanmod.devGuiBatchTrace")) return;
+        Initializer.LOGGER.info("GUI_BATCH event={} source={} type={} pending={} flushDepth={} itemDepth={} entityDepth={} tooltipDepth={}",
+                event, Integer.toHexString(System.identityHashCode(source)), type, pending, flushDepth,
+                GuiItemRenderState.activeBoundaryDepth(), GuiEntityRenderState.activeBoundaryDepth(), GuiItemRenderState.tooltipDepth());
     }
 
     public static int stateLeakDetections() { return stateLeakDetections; }

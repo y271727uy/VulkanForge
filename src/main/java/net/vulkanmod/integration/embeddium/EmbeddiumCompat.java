@@ -48,6 +48,11 @@ public final class EmbeddiumCompat {
         }
     }
 
+    /** Called after a page has collected addon groups, including pages registered after ours. */
+    public static void disableAddonOptions(me.jellysquid.mods.sodium.client.gui.options.OptionPage page) {
+        EmbeddiumOptionPages.disableAddonOptions(page);
+    }
+
     /** Registers VulkanMod's pages with Embeddium's settings screen. Client only, once. */
     public static void registerOptionPages() {
         if (isLoaded()) {

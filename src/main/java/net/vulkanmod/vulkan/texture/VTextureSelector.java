@@ -145,35 +145,30 @@ public abstract class VTextureSelector {
         var imageDescriptors = pipeline.getImageDescriptors();
 
         for (ImageDescriptor state : imageDescriptors) {
-            if (state.imageIdx == 2 && VRenderSystem.isGuiRenderPass()) {
-                VTextureSelector.bindTexture(state.imageIdx, whiteLightTexture);
-                net.vulkanmod.dev.CreateLightingDiagnostics.recordSampler2(
-                        pipeline.name, true, RenderSystem.getShaderTexture(2), whiteLightTexture);
-                continue;
-            }
-
-            int textureId = RenderSystem.getShaderTexture(state.imageIdx);
-            if (textureId == 0) {
-                VTextureSelector.bindTexture(state.imageIdx, fallbackTexture(state.imageIdx));
-                if (state.imageIdx == 2) {
-                    net.vulkanmod.dev.CreateLightingDiagnostics.recordSampler2(
-                            pipeline.name, VRenderSystem.isGuiRenderPass(), textureId, getBoundTexture(2));
-                }
-                continue;
-            }
-
-            VkGlTexture texture = VkGlTexture.getTexture(textureId);
-            if (texture != null && texture.getVulkanImage() != null) {
-                VTextureSelector.bindTexture(state.imageIdx, texture.getVulkanImage());
-            } else {
-                VTextureSelector.bindTexture(state.imageIdx, fallbackTexture(state.imageIdx));
-            }
-            if (state.imageIdx == 2) {
-                net.vulkanmod.dev.CreateLightingDiagnostics.recordSampler2(
-                        pipeline.name, VRenderSystem.isGuiRenderPass(), textureId, getBoundTexture(2));
-            }
+            bindShaderTexture(state, RenderSystem.getShaderTexture(state.imageIdx), pipeline.name);
         }
-    
+
+        } finally {
+            PerformanceProbe.stop(PerformanceProbe.Cpu.TEXTURES, perfStart);
+        }
+    }
+
+    /** Prepares an explicitly supplied sampler without round-tripping through RenderSystem's 12 slots. */
+    public static void bindShaderTexture(ImageDescriptor descriptor, int textureId, String pipelineName) {
+        long perfStart = PerformanceProbe.start(PerformanceProbe.Cpu.TEXTURES);
+        try {
+            boolean gui = VRenderSystem.isGuiRenderPass();
+            if (descriptor.imageIdx == 2 && gui) {
+                bindTexture(descriptor.imageIdx, whiteLightTexture);
+            } else {
+                VkGlTexture texture = VkGlTexture.getTexture(textureId);
+                VulkanImage image = texture == null ? null : texture.getVulkanImage();
+                bindTexture(descriptor.imageIdx, image == null ? fallbackTexture(descriptor.imageIdx) : image);
+            }
+            if (descriptor.imageIdx == 2) {
+                net.vulkanmod.dev.CreateLightingDiagnostics.recordSampler2(
+                        pipelineName, gui, textureId, getBoundTexture(2));
+            }
         } finally {
             PerformanceProbe.stop(PerformanceProbe.Cpu.TEXTURES, perfStart);
         }

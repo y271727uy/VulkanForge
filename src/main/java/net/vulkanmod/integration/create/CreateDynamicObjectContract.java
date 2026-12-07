@@ -139,7 +139,7 @@ public final class CreateDynamicObjectContract {
     }
 
     public static boolean shouldCreatePipeline() {
-        return pathEnabled();
+        return pathEnabled() && !CreateGpuRenderer.requested();
     }
 
     /**
@@ -177,6 +177,12 @@ public final class CreateDynamicObjectContract {
             return false;
         }
 
+        // The API implementation has its own admission/resources and must never depend on an old
+        // push-constant pipeline being present. Its queue is active only inside the world BER stage.
+        if (CreateGpuRenderer.requested()) {
+            return tryDrawGpu(blockEntity, superBuffer, pose, light, level);
+        }
+
         GraphicsPipeline pipeline = PipelineManager.getCreateKineticDynamicPipeline();
         Renderer renderer = Renderer.getInstance();
         if (pipeline == null || renderer == null || DeviceManager.deviceProperties == null
@@ -199,7 +205,7 @@ public final class CreateDynamicObjectContract {
 
         long start = System.nanoTime();
         boolean productionPath = productionOptimizationEnabled();
-        boolean renderStateSet = false;
+        CreateDrawState previousState = null;
         try {
             // This is the exact Create transform entry point. Calling it first
             // preserves rotation center, facing, kinetic angle, light, color,
@@ -251,7 +257,8 @@ public final class CreateDynamicObjectContract {
                     acceptedDraws++;
                     return true;
                 }
-                renderStateSet = true;
+                previousState = CreateDrawState.capture(renderer, pipeline);
+                VRenderSystem.setGuiRenderPass(false);
                 RenderType solid = RenderType.solid();
                 solid.setupRenderState();
                 VRenderSystem.applyModelViewMatrix(RenderSystem.getModelViewMatrix());
@@ -259,7 +266,6 @@ public final class CreateDynamicObjectContract {
                 VRenderSystem.calculateMVP();
                 VRenderSystem.setPrimitiveTopologyGL(GL11.GL_TRIANGLES);
                 renderer.bindGraphicsPipeline(pipeline);
-                VRenderSystem.setGuiRenderPass(false);
                 VTextureSelector.bindCurrentWorldLightTexture();
                 VTextureSelector.bindShaderTextures(pipeline);
                 renderer.uploadAndBindUBOs(pipeline);
@@ -306,9 +312,10 @@ public final class CreateDynamicObjectContract {
                     snapshot.packedLight());
 
             RenderSystem.assertOnRenderThread();
+            previousState = CreateDrawState.capture(renderer, pipeline);
+            VRenderSystem.setGuiRenderPass(false);
             RenderType solid = RenderType.solid();
             solid.setupRenderState();
-            renderStateSet = true;
 
             VRenderSystem.applyModelViewMatrix(RenderSystem.getModelViewMatrix());
             VRenderSystem.applyProjectionMatrix(RenderSystem.getProjectionMatrix());
@@ -318,7 +325,6 @@ public final class CreateDynamicObjectContract {
             VRenderSystem.setPrimitiveTopologyGL(GL11.GL_TRIANGLES);
 
             renderer.bindGraphicsPipeline(pipeline);
-            VRenderSystem.setGuiRenderPass(false);
             VTextureSelector.bindCurrentWorldLightTexture();
             VTextureSelector.bindShaderTextures(pipeline);
             renderer.uploadAndBindUBOs(pipeline);
@@ -364,7 +370,7 @@ public final class CreateDynamicObjectContract {
                     CreateKineticOptimizationPolicy.tripCircuitBreaker("optimized water-wheel reset failure", failure);
                 }
             }
-            if (renderStateSet) {
+            if (previousState != null) {
                 try {
                     RenderType.solid().clearRenderState();
                 } catch (Throwable failure) {
@@ -373,7 +379,67 @@ public final class CreateDynamicObjectContract {
                         CreateKineticOptimizationPolicy.tripCircuitBreaker(
                                 "optimized water-wheel render-state cleanup failure", failure);
                     }
+                } finally {
+                    try {
+                        previousState.restore();
+                    } catch (Throwable failure) {
+                        reportFailureOnce("Create dynamic object state restoration failed", failure);
+                        if (productionPath) {
+                            CreateKineticOptimizationPolicy.tripCircuitBreaker(
+                                    "optimized water-wheel state restoration failure", failure);
+                        }
+                    }
                 }
+            }
+        }
+    }
+
+    private static boolean tryDrawGpu(Object blockEntity, Object superBuffer, PoseStack pose,
+                                      int light, ClientLevel level) {
+        int worldIdentity = System.identityHashCode(level);
+        if (!CreateGpuRenderer.accepting(worldIdentity)) return false;
+        boolean productionPath = productionOptimizationEnabled();
+        try {
+            STANDARD_ROTATION.invoke(null, superBuffer, blockEntity, light);
+            var reference = RAW_GEOMETRY.geometryReference(superBuffer);
+            var dynamic = RAW_GEOMETRY.snapshotDynamicState(superBuffer, pose);
+            if (reference == null || dynamic == null || reference.vertexCount() <= 0) return false;
+            var data = new DynamicObjectDrawData(dynamic.objectTransform(), dynamic.colorR(), dynamic.colorG(),
+                    dynamic.colorB(), dynamic.colorA(), dynamic.packedLight());
+            boolean persistent = persistentMeshEnabled();
+            boolean batched = persistent && (productionPath || Boolean.getBoolean("vulkanmod.devCreateBatching"));
+            boolean accepted = CreateGpuRenderer.enqueue(worldIdentity, reference.geometryIdentity(),
+                    CreateInstanceData.from(data), () -> {
+                        try {
+                            var packed = RAW_GEOMETRY.snapshotGeometry(superBuffer);
+                            if (packed == null) return null;
+                            geometryPackCount++;
+                            geometryPackBytes += packed.byteCount();
+                            geometryPackNanos += packed.packingNanos();
+                            CreateOptimizationPerfProbe.geometryPack(packed.packingNanos());
+                            return new CreateGpuMeshCache.UploadData(packed.bytes(), packed.vertexCount());
+                        } catch (ReflectiveOperationException failure) {
+                            throw new IllegalStateException("Create GPU geometry packing failed", failure);
+                        }
+                    }, persistent, batched);
+            if (accepted) {
+                acceptedDraws++;
+                if (worldIdentity != lastActiveWorldIdentity) {
+                    lastActiveWorldIdentity = worldIdentity;
+                    activeWorldCount++;
+                }
+            }
+            return accepted;
+        } catch (Throwable failure) {
+            reportFailureOnce("Create GPU admission rejected; original Create path remains active", failure);
+            if (productionPath) CreateKineticOptimizationPolicy.tripCircuitBreaker("GPU water-wheel admission failure", failure);
+            return false;
+        } finally {
+            try {
+                RAW_GEOMETRY.reset(superBuffer);
+            } catch (Throwable failure) {
+                reportFailureOnce("Create GPU buffer reset failed", failure);
+                if (productionPath) CreateKineticOptimizationPolicy.tripCircuitBreaker("GPU water-wheel reset failure", failure);
             }
         }
     }
@@ -408,21 +474,25 @@ public final class CreateDynamicObjectContract {
                 CreateKineticBatchRenderer.singleFallbackDraws(), CreateKineticBatchRenderer.instanceBufferBytes(),
                 CreateKineticBatchRenderer.instanceBufferPeakInstances(), CreateKineticBatchRenderer.instanceBufferOverflows());
         Initializer.LOGGER.info("CREATE_OPTIMIZATION_PERF {}", CreateOptimizationPerfProbe.census());
+        if (CreateGpuRenderer.requested()) Initializer.LOGGER.info("CREATE_GPU_API_CENSUS {}", CreateGpuRenderer.census());
     }
 
     public static void onResourceReload(long generation) {
         resourceGeneration = generation;
+        CreateGpuRenderer.onResourceReload(generation);
         PERSISTENT_MESHES.clearForResourceGeneration(generation);
         CreateKineticBatchRenderer.onResourceReload();
     }
 
     public static void onDeviceResourcesRecreated() {
         deviceGeneration++;
+        CreateGpuRenderer.onDeviceResourcesRecreated();
         PERSISTENT_MESHES.clearForDeviceGeneration(deviceGeneration);
         CreateKineticBatchRenderer.onDeviceResourcesRecreated();
     }
 
     public static void shutdownPersistentResources() {
+        CreateGpuRenderer.shutdown();
         PERSISTENT_MESHES.clear();
         CreateKineticBatchRenderer.shutdown();
     }

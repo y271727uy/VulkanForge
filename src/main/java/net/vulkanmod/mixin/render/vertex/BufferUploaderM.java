@@ -9,7 +9,6 @@ import net.vulkanmod.render.PipelineManager;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.VRenderSystem;
 import net.vulkanmod.vulkan.shader.GraphicsPipeline;
-import net.vulkanmod.vulkan.shader.Pipeline;
 import net.vulkanmod.vulkan.texture.VTextureSelector;
 import com.mojang.blaze3d.systems.RenderSystem;
 import org.spongepowered.asm.mixin.Mixin;
@@ -47,6 +46,8 @@ public class BufferUploaderM {
                 return;
             }
 
+            net.vulkanmod.gpu.VanillaShaders.applyRenderSystemSamplers(shader);
+            net.vulkanmod.gpu.VanillaShaders.applyRenderSystemUniforms(shader);
             shader.apply();
 
             GraphicsPipeline pipeline = ShaderMixed.of(shader).getPipeline();
@@ -72,7 +73,9 @@ public class BufferUploaderM {
 
             Renderer renderer = Renderer.getInstance();
             renderer.bindGraphicsPipeline(pipeline);
-            VTextureSelector.bindShaderTextures(pipeline);
+            if (pipeline != ShaderMixed.of(shader).getPipeline()) {
+                VTextureSelector.bindShaderTextures(pipeline);
+            }
             renderer.uploadAndBindUBOs(pipeline);
 
                 ByteBuffer explicitIndexBuffer = vulkanmod$getExplicitIndexBuffer(renderedBuffer, drawState);
@@ -119,12 +122,17 @@ public class BufferUploaderM {
             }
 
             Renderer renderer = Renderer.getInstance();
-            Pipeline pipeline = renderer.getBoundPipeline();
-            if (pipeline == null) {
+            if (!(renderer.getBoundPipeline() instanceof GraphicsPipeline pipeline)) {
                 return;
             }
 
-            renderer.bindGraphicsPipeline((GraphicsPipeline) pipeline);
+            // Explicit ShaderInstance.apply() (or a direct pipeline bind) selects
+            // the program. Do not guess from RenderSystem.getShader() or apply it
+            // again: framebuffer callers own their matrices, color and alpha.
+            VRenderSystem.setPrimitiveTopologyGL(drawState.mode().asGLMode);
+            renderer.bindGraphicsPipeline(pipeline);
+            // apply() prepared shader images; direct pipeline callers (post
+            // effects) prepare selectors themselves, not RenderSystem's array.
             renderer.uploadAndBindUBOs(pipeline);
 
                 ByteBuffer explicitIndexBuffer = vulkanmod$getExplicitIndexBuffer(renderedBuffer, drawState);

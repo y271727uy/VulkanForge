@@ -1,0 +1,1 @@
+package net.minecraft.util; public class GsonHelper { public static com.google.gson.JsonObject parse(java.io.Reader r) { throw new UnsupportedOperationException("Shader loading not exercised"); } public static String getAsString(com.google.gson.JsonObject j,String k) { throw new UnsupportedOperationException(); } }

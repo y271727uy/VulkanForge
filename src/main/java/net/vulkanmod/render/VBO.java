@@ -1,6 +1,6 @@
 package net.vulkanmod.render;
 
-import net.vulkanmod.integration.blaze3d.vertex.MeshData;
+import net.vulkanmod.render.vertex.MeshUploadData;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.memory.*;
@@ -38,8 +38,8 @@ public class VBO {
        this.memoryType = useGpuMem ? MemoryTypes.GPU_MEM : MemoryTypes.HOST_MEM;
     }
 
-    public void upload(MeshData meshData) {
-        MeshData.DrawState parameters = meshData.drawState();
+    public void upload(MeshUploadData meshData) {
+        MeshUploadData.DrawState parameters = meshData.drawState();
 
         this.indexCount = parameters.indexCount();
         this.vertexCount = parameters.vertexCount();
@@ -51,7 +51,7 @@ public class VBO {
         meshData.close();
     }
 
-    private void uploadVertexBuffer(MeshData.DrawState parameters, ByteBuffer data) {
+    private void uploadVertexBuffer(MeshUploadData.DrawState parameters, ByteBuffer data) {
         if (data != null) {
             if (this.tangentVertexBuffer != null) this.tangentVertexBuffer.scheduleFree();
             this.tangentVertexBuffer = null;
@@ -71,7 +71,7 @@ public class VBO {
         }
     }
 
-    public void uploadIndexBuffer(MeshData.DrawState parameters, ByteBuffer data) {
+    public void uploadIndexBuffer(MeshUploadData.DrawState parameters, ByteBuffer data) {
         if (data == null || !data.hasRemaining()) {
 
             AutoIndexBuffer autoIndexBuffer;
@@ -210,6 +210,8 @@ public class VBO {
 
         RenderSystem.assertOnRenderThread();
         RenderSystem.setShader(() -> shader);
+        net.vulkanmod.gpu.VanillaShaders.applyRenderSystemSamplers(shader);
+        net.vulkanmod.gpu.VanillaShaders.applyRenderSystemUniforms(shader);
         shader.apply();
 
         GraphicsPipeline graphicsPipeline = ShaderMixed.of(shader).getPipeline();
@@ -233,16 +235,17 @@ public class VBO {
             shader.PROJECTION_MATRIX.set(projection);
         }
 
-        drawWithShader(modelView, projection, graphicsPipeline, shader.getName());
+        drawWithShader(modelView, projection, graphicsPipeline, shader.getName(),
+                graphicsPipeline == ShaderMixed.of(shader).getPipeline());
         shader.clear();
     }
 
     public void drawWithShader(Matrix4f modelView, Matrix4f projection, GraphicsPipeline pipeline) {
-        drawWithShader(modelView, projection, pipeline, null);
+        drawWithShader(modelView, projection, pipeline, null, false);
     }
 
     private void drawWithShader(Matrix4f modelView, Matrix4f projection, GraphicsPipeline pipeline,
-                                String shaderName) {
+                                String shaderName, boolean shaderResourcesPrepared) {
         if (this.indexCount == 0) {
             return;
         }
@@ -251,6 +254,7 @@ public class VBO {
 
         PipelineSelection selection = selectPipeline(pipeline);
         recordRoute(selection, shaderName);
+        boolean prepareTextures = !shaderResourcesPrepared || selection.pipeline != pipeline;
         pipeline = selection.pipeline;
         if (pipeline == null) return;
 
@@ -259,7 +263,9 @@ public class VBO {
 
         Renderer renderer = Renderer.getInstance();
         renderer.bindGraphicsPipeline(pipeline);
-        VTextureSelector.bindShaderTextures(pipeline);
+        if (prepareTextures) {
+            VTextureSelector.bindShaderTextures(pipeline);
+        }
         renderer.uploadAndBindUBOs(pipeline);
 
         if (this.indexBuffer != null) {
@@ -285,12 +291,9 @@ public class VBO {
                 selection = this.lastBoundSelection;
                 pipeline = selection.pipeline;
             } else {
-                pipeline = null;
-                if (shader != null) {
+                pipeline = rendererBoundPipeline;
+                if (pipeline == null && shader != null) {
                     pipeline = ShaderMixed.of(shader).getPipeline();
-                }
-                if (pipeline == null) {
-                    pipeline = rendererBoundPipeline;
                 }
                 if (pipeline instanceof GraphicsPipeline graphics) {
                     selection = selectPipeline(graphics);
@@ -301,11 +304,10 @@ public class VBO {
                 recordRoute(selection, shaderName);
             }
             if (!(pipeline instanceof GraphicsPipeline graphicsPipeline)) return;
-            // draw() is reached after bind() in the stock path. Preserve that
-            // state instead of issuing a second graphics bind, while still
-            // repairing the state when a shader supplied a different pipeline.
-            if (renderer.getBoundPipeline() != graphicsPipeline) {
-                renderer.bindGraphicsPipeline(graphicsPipeline);
+            VRenderSystem.setPrimitiveTopologyGL(this.mode.asGLMode);
+            renderer.bindGraphicsPipeline(graphicsPipeline);
+            if (graphicsPipeline != rendererBoundPipeline) {
+                VTextureSelector.bindShaderTextures(graphicsPipeline);
             }
             renderer.uploadAndBindUBOs(graphicsPipeline);
 

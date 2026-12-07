@@ -310,6 +310,7 @@ public class WorldRenderer {
     }
 
     public void setLevel(@Nullable ClientLevel level) {
+        net.vulkanmod.integration.create.CreateGpuRenderer.onWorldChanged();
         this.lastCameraX = Float.MIN_VALUE;
         this.lastCameraY = Float.MIN_VALUE;
         this.lastCameraZ = Float.MIN_VALUE;
@@ -707,64 +708,67 @@ public class WorldRenderer {
         MultiBufferSource.BufferSource bufferSource = this.renderBuffers.bufferSource();
         boolean cullEnabled = VRenderSystem.cull;
 
-        // Begin the narrow Create batch epoch for this real level. Only the
-        // integer identity survives in the queue; no ClientLevel is retained.
-        CreateKineticBatchRenderer.beginFrame(System.identityHashCode(this.level));
+        try {
+            // Begin the narrow Create epoch for this real level; the queue retains no ClientLevel.
+            CreateKineticBatchRenderer.beginFrame(System.identityHashCode(this.level));
+            VRenderSystem.disableCull();
 
-        VRenderSystem.disableCull();
-
-        for (RenderSection renderSection : this.sectionGraph.getBlockEntitiesSections()) {
-            List<BlockEntity> list = renderSection.getCompiledSection().getBlockEntities();
-            if (!list.isEmpty()) {
-                for (BlockEntity blockEntity : list) {
-                    BlockPos blockPos = blockEntity.getBlockPos();
-                    BlockEntity currentBlockEntity = this.level.getBlockEntity(blockPos);
-                    boolean currentIdentityMatch = currentBlockEntity == blockEntity;
-                    if (blockEntity.isRemoved() || !currentIdentityMatch) {
-                        ExternalVisualInvalidationService.recordStaleBlockEntityRenderAttempt(
-                                this.level, blockEntity, currentIdentityMatch);
-                        continue;
+            for (RenderSection renderSection : this.sectionGraph.getBlockEntitiesSections()) {
+                List<BlockEntity> list = renderSection.getCompiledSection().getBlockEntities();
+                if (!list.isEmpty()) {
+                    for (BlockEntity blockEntity : list) {
+                        BlockPos blockPos = blockEntity.getBlockPos();
+                        BlockEntity currentBlockEntity = this.level.getBlockEntity(blockPos);
+                        boolean currentIdentityMatch = currentBlockEntity == blockEntity;
+                        if (blockEntity.isRemoved() || !currentIdentityMatch) {
+                            ExternalVisualInvalidationService.recordStaleBlockEntityRenderAttempt(
+                                    this.level, blockEntity, currentIdentityMatch);
+                            continue;
+                        }
+                        poseStack.pushPose();
+                        poseStack.translate(blockPos.getX() - camX, blockPos.getY() - camY, blockPos.getZ() - camZ);
+                        try {
+                            this.blockEntityRenderDispatcher.render(blockEntity, this.partialTick, poseStack, bufferSource);
+                        } finally {
+                            poseStack.popPose();
+                        }
                     }
+                }
+            }
+
+            Iterator<BlockEntity> iterator = this.globalBlockEntities.iterator();
+
+            while (iterator.hasNext()) {
+                BlockEntity blockEntity2 = iterator.next();
+                BlockPos blockPos = blockEntity2.getBlockPos();
+                BlockEntity currentBlockEntity = this.level.getBlockEntity(blockPos);
+                if (blockEntity2.isRemoved() || currentBlockEntity != blockEntity2) {
+                    if (!blockEntity2.isRemoved()) {
+                        ExternalVisualInvalidationService.recordStaleBlockEntityRenderAttempt(
+                                this.level, blockEntity2, currentBlockEntity == blockEntity2);
+                    }
+                    iterator.remove();
+                } else {
                     poseStack.pushPose();
                     poseStack.translate(blockPos.getX() - camX, blockPos.getY() - camY, blockPos.getZ() - camZ);
                     try {
-                        this.blockEntityRenderDispatcher.render(blockEntity, this.partialTick, poseStack, bufferSource);
+                        this.blockEntityRenderDispatcher.render(blockEntity2, this.partialTick, poseStack, bufferSource);
                     } finally {
                         poseStack.popPose();
                     }
                 }
             }
-        }
-
-        Iterator<BlockEntity> iterator = this.globalBlockEntities.iterator();
-
-        while (iterator.hasNext()) {
-            BlockEntity blockEntity2 = iterator.next();
-            BlockPos blockPos = blockEntity2.getBlockPos();
-            BlockEntity currentBlockEntity = this.level.getBlockEntity(blockPos);
-            if (blockEntity2.isRemoved() || currentBlockEntity != blockEntity2) {
-                if (!blockEntity2.isRemoved()) {
-                    ExternalVisualInvalidationService.recordStaleBlockEntityRenderAttempt(
-                            this.level, blockEntity2, currentBlockEntity == blockEntity2);
-                }
-                iterator.remove();
-            } else {
-                poseStack.pushPose();
-                poseStack.translate(blockPos.getX() - camX, blockPos.getY() - camY, blockPos.getZ() - camZ);
-                try {
-                    this.blockEntityRenderDispatcher.render(blockEntity2, this.partialTick, poseStack, bufferSource);
-                } finally {
-                    poseStack.popPose();
-                }
+            bufferSource.endBatch();
+            // All block-entity BER calls for this stage have completed and the
+            // solid buffer has been flushed, while the world render pass and its
+            // matrices/textures are still valid.
+            CreateKineticBatchRenderer.flush();
+        } finally {
+            try {
+                CreateKineticBatchRenderer.abortFrame();
+            } finally {
+                if (cullEnabled) VRenderSystem.enableCull(); else VRenderSystem.disableCull();
             }
-        }
-        bufferSource.endBatch();
-        // All block-entity BER calls for this stage have completed and the
-        // solid buffer has been flushed, while the world render pass and its
-        // matrices/textures are still valid.
-        CreateKineticBatchRenderer.flush();
-        if (cullEnabled) {
-            VRenderSystem.enableCull();
         }
     }
 

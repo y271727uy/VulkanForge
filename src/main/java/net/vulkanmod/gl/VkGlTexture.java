@@ -370,6 +370,29 @@ public class VkGlTexture {
         return boundTexture;
     }
 
+    /** Scoped atlas/lightmap state; selectors are saved separately because they also carry mip/view metadata. */
+    public static TextureState captureTextureState() {
+        var state = VRenderSystem.getCompatState();
+        return new TextureState(boundTextureId, boundTexture, state.activeTexture(),
+                state.textureBinding2D(0), state.textureBinding2D(1), state.textureBinding2D(2));
+    }
+
+    public record TextureState(int id, VkGlTexture texture, int active, int unit0, int unit1, int unit2) {
+        public void restore() {
+            // Do not bind the global object into the active unit: these may differ at entry.
+            boundTextureId = id;
+            boundTexture = texture;
+            var state = VRenderSystem.getCompatState();
+            int[] bindings = {unit0, unit1, unit2};
+            for (int unit = 0; unit < bindings.length; unit++) {
+                state.activeTexture(org.lwjgl.opengl.GL13.GL_TEXTURE0 + unit);
+                state.bindTexture2D(bindings[unit]);
+            }
+            activeTexture(active);
+        }
+    }
+
+
     public final int id;
     VulkanImage vulkanImage;
     private boolean borrowedImage;

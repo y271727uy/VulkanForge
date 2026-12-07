@@ -84,11 +84,11 @@ abstract class BlockRenderManagerM {
 
         if (renderShape == RenderShape.MODEL) {
             BakedModel bakedModel = this.getBlockModel(blockState);
+            int tint = this.blockColors.getColor(blockState, null, null, 0);
+            float red = (float) (tint >> 16 & 255) / 255.0F;
+            float green = (float) (tint >> 8 & 255) / 255.0F;
+            float blue = (float) (tint & 255) / 255.0F;
             if (bakedModel instanceof BlockStateModel blockStateModel) {
-                int tint = this.blockColors.getColor(blockState, null, null, 0);
-                float red = (float) (tint >> 16 & 255) / 255.0F;
-                float green = (float) (tint >> 8 & 255) / 255.0F;
-                float blue = (float) (tint & 255) / 255.0F;
                 BlockAndTintGetter blockView = Minecraft.getInstance().level != null ? Minecraft.getInstance().level : DummyBlockAndTintGetter.INSTANCE;
 
                 FabricBlockModelRenderer.render(
@@ -111,9 +111,9 @@ abstract class BlockRenderManagerM {
                             buffers.getBuffer(renderType != null ? renderType : net.minecraftforge.client.RenderTypeHelper.getEntityRenderType(rt, false)),
                             blockState,
                             bakedModel,
-                            1.0F,
-                            1.0F,
-                            1.0F,
+                            red,
+                            green,
+                            blue,
                             light,
                             overlay,
                             modelData,

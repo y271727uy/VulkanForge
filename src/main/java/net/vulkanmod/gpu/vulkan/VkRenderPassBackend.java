@@ -13,7 +13,7 @@ import net.vulkanmod.gpu.RenderPipeline;
 import net.vulkanmod.gpu.VanillaShaders;
 import net.vulkanmod.gpu.backend.DrawUniforms;
 import net.vulkanmod.gpu.backend.RenderPassBackend;
-import net.vulkanmod.integration.opengl.GlCompatState;
+import net.vulkanmod.vulkan.DrawState;
 import net.vulkanmod.vulkan.shader.descriptor.ImageDescriptor;
 import net.vulkanmod.interfaces.ShaderMixed;
 import net.vulkanmod.render.PipelineManager;
@@ -259,22 +259,29 @@ final class VkRenderPassBackend implements RenderPassBackend {
             GraphicsPipeline bound = renderer.getBoundPipeline() instanceof GraphicsPipeline graphics ? graphics : null;
             GraphicsPipeline graphicsPipeline;
             if (streamed) {
-                // BufferUploader.draw: the pipeline last bound, rebound as is.
+                // BufferUploader.draw: apply()/a direct bind selects the program;
+                // the actual draw supplies topology and refreshes its resources.
                 graphicsPipeline = bound;
                 if (graphicsPipeline == null) {
                     return;
                 }
+                VRenderSystem.setPrimitiveTopologyGL(pipeline.vertexFormatMode().asGLMode);
                 renderer.bindGraphicsPipeline(graphicsPipeline);
+                // Shader apply or the direct caller owns the prepared selectors.
             } else {
-                // VertexBuffer.draw: the current shader's pipeline, else the bound one, routed for the buffer's format.
+                // VertexBuffer.draw: explicit apply/direct binding wins over
+                // RenderSystem's potentially unrelated current shader.
                 ShaderInstance current = RenderSystem.getShader();
-                GraphicsPipeline requested = current != null ? ShaderMixed.of(current).getPipeline() : null;
-                graphicsPipeline = routeVertexFormat(requested != null ? requested : bound);
+                GraphicsPipeline requested = bound != null ? bound
+                        : current != null ? ShaderMixed.of(current).getPipeline() : null;
+                graphicsPipeline = routeVertexFormat(requested);
                 if (graphicsPipeline == null) {
                     return;
                 }
-                if (bound != graphicsPipeline) {
-                    renderer.bindGraphicsPipeline(graphicsPipeline);
+                VRenderSystem.setPrimitiveTopologyGL(pipeline.vertexFormatMode().asGLMode);
+                renderer.bindGraphicsPipeline(graphicsPipeline);
+                if (graphicsPipeline != requested) {
+                    VTextureSelector.bindShaderTextures(graphicsPipeline);
                 }
             }
             renderer.uploadAndBindUBOs(graphicsPipeline);
@@ -283,6 +290,8 @@ final class VkRenderPassBackend implements RenderPassBackend {
         }
 
         ShaderInstance shader = pipeline.shaderInstance();
+        VanillaShaders.applyRenderSystemSamplers(shader);
+        VanillaShaders.applyRenderSystemUniforms(shader);
         shader.apply();
         boolean explicit = uniforms.projection() != null || uniforms.transforms() != null;
         try {
@@ -313,7 +322,9 @@ final class VkRenderPassBackend implements RenderPassBackend {
             }
             VRenderSystem.setPrimitiveTopologyGL(pipeline.vertexFormatMode().asGLMode);
             renderer.bindGraphicsPipeline(graphicsPipeline);
-            VTextureSelector.bindShaderTextures(graphicsPipeline);
+            if (graphicsPipeline != ShaderMixed.of(shader).getPipeline()) {
+                VTextureSelector.bindShaderTextures(graphicsPipeline);
+            }
             renderer.uploadAndBindUBOs(graphicsPipeline);
             drawCommands.accept(graphicsPipeline);
         } finally {
@@ -380,6 +391,8 @@ final class VkRenderPassBackend implements RenderPassBackend {
         ShaderInstance shader = custom == null ? VanillaShaders.resolve(pipeline) : null;
         // VRenderSystem is written directly, behind GlStateManager's cache: vanilla would never undo our values.
         DrawState previousState = DrawState.capture();
+        Renderer renderer = Renderer.getInstance();
+        var previousPipeline = renderer.getBoundPipeline();
         int[] previousShaderTextures = shader == null ? null : new int[this.textures.length];
         if (previousShaderTextures != null) {
             for (int i = 0; i < previousShaderTextures.length; i++) {
@@ -389,33 +402,35 @@ final class VkRenderPassBackend implements RenderPassBackend {
         VkDrawUniforms savedUniforms = null;
         Map<Integer, VTextureSelector.TextureBinding> previousBindings = new HashMap<>();
         try {
-            GraphicsPipeline graphicsPipeline;
+            GraphicsPipeline shaderPipeline = shader == null ? null : ShaderMixed.of(shader).getPipeline();
+            GraphicsPipeline graphicsPipeline = custom != null ? custom.graphicsPipeline : shaderPipeline;
+            if (graphicsPipeline == null) {
+                graphicsPipeline = PipelineManager.getImmediatePipeline(pipeline.vertexFormat());
+            }
+            if (graphicsPipeline == null) {
+                throw new IllegalStateException("No Vulkan pipeline for shader '" + pipeline.shader() + "'");
+            }
+            // apply() now prepares selectors too; capture the entry bindings
+            // before it runs, not after we have overwritten the caller's images.
+            for (ImageDescriptor sampler : graphicsPipeline.getImageDescriptors()) {
+                previousBindings.computeIfAbsent(sampler.imageIdx, VTextureSelector::captureBinding);
+            }
             applyState(pipeline);
             if (custom != null) {
-                graphicsPipeline = custom.graphicsPipeline;
                 custom.writeUniforms(uniforms.custom());
                 custom.bindStorageBuffers(uniforms.storageBuffers());
             } else {
                 shader.apply();
                 VanillaShaders.applyStandardUniforms(shader, mode, uniforms.projection(), uniforms.transforms());
-                graphicsPipeline = ShaderMixed.of(shader).getPipeline();
-                if (graphicsPipeline == null) {
-                    graphicsPipeline = PipelineManager.getImmediatePipeline(pipeline.vertexFormat());
-                }
-                if (graphicsPipeline == null) {
-                    throw new IllegalStateException("No Vulkan pipeline for shader '" + pipeline.shader() + "'");
-                }
                 savedUniforms = VkDrawUniforms.apply(uniforms.projection(), uniforms.transforms());
             }
 
             VRenderSystem.setPrimitiveTopologyGL(mode.asGLMode);
-            Renderer renderer = Renderer.getInstance();
             renderer.bindGraphicsPipeline(graphicsPipeline);
-            for (ImageDescriptor sampler : graphicsPipeline.getImageDescriptors()) {
-                previousBindings.computeIfAbsent(sampler.imageIdx, VTextureSelector::captureBinding);
-            }
             if (custom == null) {
-                VTextureSelector.bindShaderTextures(graphicsPipeline);
+                if (graphicsPipeline != shaderPipeline) {
+                    VTextureSelector.bindShaderTextures(graphicsPipeline);
+                }
             } else {
                 for (ImageDescriptor sampler : graphicsPipeline.getImageDescriptors()) {
                     if (RenderPipeline.numberedSamplerSlot(sampler.name) >= 0) {
@@ -436,49 +451,40 @@ final class VkRenderPassBackend implements RenderPassBackend {
             renderer.uploadAndBindUBOs(graphicsPipeline);
             drawCommands.accept(graphicsPipeline);
         } finally {
-            if (savedUniforms != null) {
-                savedUniforms.restore();
-            }
-            if (shader != null) {
-                for (int i = 0; i < previousShaderTextures.length; i++) {
-                    if (RenderSystem.getShaderTexture(i) != previousShaderTextures[i]) {
-                        RenderSystem.setShaderTexture(i, previousShaderTextures[i]);
+            try {
+                try {
+                    if (savedUniforms != null) {
+                        savedUniforms.restore();
+                    }
+                } finally {
+                    if (shader != null) {
+                        try {
+                            for (int i = 0; i < previousShaderTextures.length; i++) {
+                                if (RenderSystem.getShaderTexture(i) != previousShaderTextures[i]) {
+                                    RenderSystem.setShaderTexture(i, previousShaderTextures[i]);
+                                }
+                            }
+                            VanillaShaders.applyStandardUniforms(shader, mode, new Matrix4f(RenderSystem.getProjectionMatrix()),
+                                    DynamicTransforms.fromRenderSystem());
+                            VanillaShaders.resetChunkOffset(shader);
+                        } finally {
+                            shader.clear();
+                        }
                     }
                 }
-                VanillaShaders.applyStandardUniforms(shader, mode, new Matrix4f(RenderSystem.getProjectionMatrix()),
-                        DynamicTransforms.fromRenderSystem());
-                VanillaShaders.resetChunkOffset(shader);
-                shader.clear();
+            } finally {
+                try {
+                    previousBindings.forEach((slot, binding) -> binding.restore(slot));
+                } finally {
+                    try {
+                        previousState.restore();
+                    } finally {
+                        // Non-legacy passes own their bindings. BOUND legacy draws must not inherit
+                        // the temporary custom pipeline (nor its incompatible descriptor layout).
+                        renderer.restoreGraphicsPipeline(previousPipeline);
+                    }
+                }
             }
-            previousBindings.forEach((slot, binding) -> binding.restore(slot));
-            if (previousState != null) {
-                previousState.restore();
-            }
-        }
-    }
-
-    private record DrawState(boolean blend, int srcRgb, int dstRgb, int srcAlpha, int dstAlpha,
-                             boolean depthTest, int depthFunc, boolean depthWrite,
-                             boolean red, boolean green, boolean blue, boolean alpha, boolean cull, int topology, int equationRgb, int equationAlpha) {
-        static DrawState capture() {
-            GlCompatState state = VRenderSystem.getCompatState();
-            return new DrawState(state.blendEnabled(), state.blendSrcRgb(), state.blendDstRgb(),
-                    state.blendSrcAlpha(), state.blendDstAlpha(), state.depthTestEnabled(), state.depthCompareFunction(),
-                    state.depthWriteMask(), state.colorMaskRed(), state.colorMaskGreen(), state.colorMaskBlue(),
-                    state.colorMaskAlpha(), state.cullEnabled(), VRenderSystem.topology,
-                    state.blendEquationRgb(), state.blendEquationAlpha());
-        }
-
-        void restore() {
-            VRenderSystem.blendFuncSeparate(this.srcRgb, this.dstRgb, this.srcAlpha, this.dstAlpha);
-            VRenderSystem.blendOpSeparate(this.equationRgb, this.equationAlpha);
-            VRenderSystem.depthFunc(this.depthFunc);
-            VRenderSystem.depthMask(this.depthWrite);
-            VRenderSystem.colorMask(this.red, this.green, this.blue, this.alpha);
-            if (this.blend) VRenderSystem.enableBlend(); else VRenderSystem.disableBlend();
-            if (this.depthTest) VRenderSystem.enableDepthTest(); else VRenderSystem.disableDepthTest();
-            if (this.cull) VRenderSystem.enableCull(); else VRenderSystem.disableCull();
-            VRenderSystem.restorePrimitiveTopology(this.topology);
         }
     }
 

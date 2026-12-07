@@ -1,12 +1,10 @@
 package net.vulkanmod.vulkan;
 
-import net.vulkanmod.integration.blaze3d.buffers.GpuBufferSlice;
 import com.mojang.blaze3d.platform.Window;
 
 import net.minecraft.client.Minecraft;
 import net.vulkanmod.integration.opengl.GlCompatState;
 import net.vulkanmod.integration.minecraft.client.renderer.fog.FogData;
-import net.vulkanmod.render.engine.VkGpuBuffer;
 import net.vulkanmod.vulkan.device.DeviceManager;
 import net.vulkanmod.vulkan.shader.PipelineState;
 import net.vulkanmod.vulkan.util.ColorUtil;
@@ -115,14 +113,6 @@ public abstract class VRenderSystem {
 
     public static void applyProjectionMatrix(Matrix4f mat) {
         mat.get(projectionMatrix.buffer.asFloatBuffer());
-    }
-
-    public static void applyProjectionMatrix(GpuBufferSlice bufferSlice) {
-        long ptr = ((VkGpuBuffer) bufferSlice.buffer()).getBuffer().getDataPtr();
-        ByteBuffer byteBuffer = MemoryUtil.memByteBuffer(ptr + bufferSlice.offset(), bufferSlice.length());
-        Matrix4f matrix4f = new Matrix4f().set(byteBuffer);
-
-        matrix4f.get(projectionMatrix.buffer.asFloatBuffer());
     }
 
     public static void calculateMVP() {

@@ -1,0 +1,1 @@
+package net.vulkanmod.vulkan.shader; public class GraphicsPipeline extends Pipeline { public int cleanups; public GraphicsPipeline(String name,net.vulkanmod.vulkan.shader.descriptor.ImageDescriptor... images){super(name,images);} public void scheduleCleanUp(){cleanups++;} }

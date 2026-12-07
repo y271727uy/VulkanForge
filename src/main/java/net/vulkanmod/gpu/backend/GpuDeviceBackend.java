@@ -14,6 +14,8 @@ import java.util.function.Supplier;
 public interface GpuDeviceBackend {
     String getBackendName();
 
+    net.vulkanmod.gpu.GpuDeviceInfo getDeviceInfo();
+
     CommandEncoderBackend createCommandEncoder();
 
     void reloadShaders(ResourceProvider resources);

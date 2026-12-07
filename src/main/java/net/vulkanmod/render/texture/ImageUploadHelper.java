@@ -46,8 +46,13 @@ public class ImageUploadHelper {
         }
         this.pendingSampledUploads.clear();
         Synchronization.INSTANCE.addCommandBuffer(this.currentCmdBuffer, true);
-        completionCallbacks.forEach(callback -> Synchronization.INSTANCE.addFenceCompletion(this.currentCmdBuffer, callback));
+        // The semaphore orders GPU draws but does not make waitFences() wait before staging reuse.
+        // Every upload needs its fence registered, even when nobody requested a completion callback.
+        Runnable[] callbacks = completionCallbacks.toArray(new Runnable[0]);
         completionCallbacks.clear();
+        Synchronization.INSTANCE.addFenceCompletion(this.currentCmdBuffer, callbacks.length == 0 ? null : () -> {
+            for (Runnable callback : callbacks) callback.run();
+        });
 
         this.currentCmdBuffer = null;
     }

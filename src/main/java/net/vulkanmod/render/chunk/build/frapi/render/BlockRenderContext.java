@@ -30,6 +30,8 @@ public class BlockRenderContext extends AbstractBlockRenderContext {
 
 	private BlockVertexConsumerProvider vertexConsumers;
     private ChunkSectionLayer defaultRenderLayer;
+    private BlockStateModel blockModel;
+    private boolean nonEmissive;
 
 	private final ArrayLightDataCache lightDataCache = new ArrayLightDataCache();
 
@@ -64,7 +66,11 @@ public class BlockRenderContext extends AbstractBlockRenderContext {
 		this.lightDataCache.reset(blockView, pos);
 
 		this.prepareForWorld(blockView, cull);
-		this.prepareForBlock(state, pos, state.getLightEmission() == 0);
+        this.blockModel = model;
+        this.nonEmissive = state.getLightEmission(blockView, pos) == 0;
+        boolean modelAo = model.useAmbientOcclusion(state, this.defaultRenderLayer.renderType());
+        this.prepareForBlock(state, pos, modelAo);
+        this.defaultAO = this.useAO && this.nonEmissive && modelAo;
 
 		model.emitQuads(getEmitter(), blockView, pos, state, random, this::isFaceCulled);
 
@@ -77,12 +83,14 @@ public class BlockRenderContext extends AbstractBlockRenderContext {
 	}
 
 	protected void endRenderQuad(MutableQuadViewImpl quad) {
-		final TriState aoMode = quad.ambientOcclusion();
-		final boolean ao = this.useAO && (aoMode == TriState.TRUE || (aoMode == TriState.DEFAULT && this.defaultAO));
-		final boolean emissive = quad.emissive();
-		final boolean vanillaShade = quad.shadeMode() == ShadeMode.VANILLA;
+        final TriState aoMode = quad.ambientOcclusion();
         final ChunkSectionLayer quadRenderLayer = quad.renderLayer();
         final ChunkSectionLayer renderLayer = quadRenderLayer == null ? defaultRenderLayer : quadRenderLayer;
+        final boolean modelAo = aoMode == TriState.DEFAULT && this.nonEmissive
+                && this.blockModel.useAmbientOcclusion(this.blockState, renderLayer.renderType());
+        final boolean ao = this.useAO && (aoMode == TriState.TRUE || modelAo);
+        final boolean emissive = quad.emissive();
+        final boolean vanillaShade = quad.shadeMode() == ShadeMode.VANILLA;
 		final VertexConsumer vertexConsumer = getVertexConsumer(renderLayer);
 
 		LightPipeline lightPipeline = ao ? this.smoothLightPipeline : this.flatLightPipeline;

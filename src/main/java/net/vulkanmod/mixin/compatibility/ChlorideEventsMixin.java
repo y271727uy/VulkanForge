@@ -15,8 +15,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
         "me.srrapero720.chloride.impl.HideNametag",
         "me.srrapero720.chloride.impl.Overlay",
         "me.srrapero720.chloride.impl.Zoom",
-        "me.srrapero720.chloride.impl.Zoom$ModEvents",
-        "me.srrapero720.chloride.impl.sodium.SodiumFeatures"
+        "me.srrapero720.chloride.impl.Zoom$ModEvents"
 }, remap = false)
 abstract class ChlorideEventsMixin {
     // Forge still invokes these event callbacks and the fullscreen setter during client setup.
@@ -24,8 +23,7 @@ abstract class ChlorideEventsMixin {
     @Inject(method = {
             "setFullScreenMode", "reloadFullscreenMode",
             "onChestSettingUpdateEvent", "onBedSettingUpdateEvent", "registerResourcePacks",
-            "onRenderNameTagEvent", "onRenderOverlay", "onMouseScrolling", "onGetFovEvent", "registerKeys",
-            "onSodiumPagesRegister", "onSodiumGroupRegister"
+            "onRenderNameTagEvent", "onRenderOverlay", "onMouseScrolling", "onGetFovEvent", "registerKeys"
     }, at = @At("HEAD"), cancellable = true, require = 0)
     private static void vulkanmod$disableOpenGlFeatures(CallbackInfo ci) {
         ci.cancel();

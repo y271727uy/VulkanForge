@@ -61,6 +61,23 @@ public final class VkDeviceBackend implements GpuDeviceBackend {
     }
 
     @Override
+    public net.vulkanmod.gpu.GpuDeviceInfo getDeviceInfo() {
+        return readDeviceInfo();
+    }
+
+    /** Reads the existing device only: no command encoder, cache, or renderer is created. */
+    public static net.vulkanmod.gpu.GpuDeviceInfo readDeviceInfo() {
+        var device = DeviceManager.device;
+        if (device == null || DeviceManager.deviceProperties == null) {
+            throw new IllegalStateException("Vulkan device information is not available before device initialisation");
+        }
+        var limits = DeviceManager.deviceProperties.limits();
+        return new net.vulkanmod.gpu.GpuDeviceInfo("Vulkan", device.vendorIdString, device.deviceName,
+                device.vkVersion, device.driverVersion, "Vulkan " + device.vkVersion + ", " + device.vendorIdString,
+                "Vulkan GLSL", limits.maxImageDimension2D(), limits.minUniformBufferOffsetAlignment());
+    }
+
+    @Override
     public CommandEncoderBackend createCommandEncoder() {
         return (color, clearColor, depth, clearDepth) -> color == null
                 ? new VkRenderPassBackend(this)

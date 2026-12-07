@@ -1,0 +1,1 @@
+package net.vulkanmod.vulkan.shader.layout; public class Uniform { public static class Info { public String name,type; } public String getName(){return "";} public Info getInfo(){return new Info();} public void setSupplier(java.util.function.Supplier<net.vulkanmod.vulkan.util.MappedBuffer> supplier){} }

@@ -55,6 +55,9 @@ final class EmbeddiumOptionPages {
             add(event, "graphics", "vulkanmod.options.pages.graphics", Options::getGraphicsOpts, vulkan);
             add(event, "optimizations", "vulkanmod.options.pages.optimizations", Options::getOptimizationOpts, vulkan);
             add(event, "other", "vulkanmod.options.pages.other", Options::getOtherOpts, vulkan);
+            if (vulkan && net.minecraftforge.fml.ModList.get().isLoaded("flerovium")) {
+                FleroviumOptionPage.add(event);
+            }
         });
     }
 
@@ -181,6 +184,34 @@ final class EmbeddiumOptionPages {
         TOOLTIP = tooltip;
     }
 
+    static void disableAddonOptions(OptionPage page) {
+        if (!BackendSelection.isVulkan()) return;
+        String pageMod = page.getId().getModId();
+        for (var option : page.getOptions()) {
+            String optionMod = option.getId() == null ? "" : option.getId().getModId();
+            String storage = option.getStorage().getClass().getName();
+            if ("chloride".equals(pageMod) || "flerovium".equals(pageMod)
+                    || "chloride".equals(optionMod) || "flerovium".equals(optionMod)
+                    || storage.startsWith("me.srrapero720.chloride.")) {
+                markUnavailable(option);
+            }
+        }
+    }
+
+    private static void markUnavailable(me.jellysquid.mods.sodium.client.gui.options.Option<?> option) {
+        if (ENABLED == null || !(option instanceof OptionImpl<?, ?> impl)) return;
+        try {
+            ENABLED.set(impl, (java.util.function.BooleanSupplier) () -> false);
+            Component note = Component.translatable("vulkanmod.options.unavailable.vulkan");
+            Component tooltip = impl.getTooltip();
+            if (tooltip == null || !tooltip.getString().contains(note.getString())) {
+                TOOLTIP.set(impl, tooltip == null ? note : Component.empty().append(tooltip).append("\n").append(note));
+            }
+        } catch (IllegalAccessException e) {
+            Initializer.LOGGER.warn("Cannot disable Embeddium option {}", impl.getId(), e);
+        }
+    }
+
     /** Embeddium's own options (vanilla and Embeddium ids) do nothing under Vulkan: grey them out with a note. */
     private static void disableUnderVulkan(me.jellysquid.mods.sodium.client.gui.options.Option<?> option) {
         if (ENABLED == null || !(option instanceof OptionImpl<?, ?> impl)) {
@@ -195,14 +226,7 @@ final class EmbeddiumOptionPages {
                 || ("minecraft".equals(modId) && VULKAN_USABLE.contains(path))) {
             return; // works under Vulkan too (a plain vanilla option, or one VulkanMod reads), so it stays usable
         }
-        try {
-            ENABLED.set(impl, (java.util.function.BooleanSupplier) () -> false);
-            Component note = Component.translatable("vulkanmod.options.unavailable.vulkan");
-            Component tooltip = impl.getTooltip();
-            TOOLTIP.set(impl, tooltip == null ? note : Component.empty().append(tooltip).append("\n").append(note));
-        } catch (IllegalAccessException e) {
-            Initializer.LOGGER.warn("Cannot disable Embeddium option {}", impl.getId(), e);
-        }
+        markUnavailable(option);
     }
 
     private static <T> OptionImpl.Builder<Object, T> builder(Class<T> type, Option<?> option, String path) {

@@ -81,10 +81,6 @@ public abstract class ShaderInstanceM implements ShaderMixed {
 
     @Unique
     private static final Logger VULKANMOD$LOGGER = LogUtils.getLogger();
-    @Unique
-    private static final float VULKANMOD$GUI_NO_FOG_START = 1_000_000.0F;
-    @Unique
-    private static final float VULKANMOD$GUI_NO_FOG_END = 1_000_001.0F;
 
     @Shadow @Final private Map<String, Uniform> uniformMap;
     @Shadow @Final private Map<String, Object> samplerMap;
@@ -163,82 +159,35 @@ public abstract class ShaderInstanceM implements ShaderMixed {
 
     /**
      * @author
-     * @reason Vulkan shaders need their vanilla uniform values refreshed from RenderSystem before Vulkan UBO upload.
+     * @reason Explicit apply binds this shader and its samplers, without overwriting caller-owned uniforms.
      */
     @Overwrite
     public void apply() {
         RenderSystem.assertOnRenderThread();
         this.blend.apply();
-        for (int i = 0; i < this.samplerNames.size(); ++i) {
-            String samplerName = this.samplerNames.get(i);
-            Object sampler = this.samplerMap.get(samplerName);
-            int textureId = vulkanmod$getSamplerTextureId(sampler);
-            if (textureId != -1) {
-                int textureSlot = VTextureSelector.getTextureIdx(samplerName);
-                RenderSystem.setShaderTexture(textureSlot >= 0 ? textureSlot : i, textureId);
+
+        var renderer = net.vulkanmod.vulkan.Renderer.getInstance();
+        if (this.vulkanmod$pipeline == null) {
+            // Never let an unsuccessful apply inherit an unrelated draw's pipeline.
+            renderer.restoreGraphicsPipeline(null);
+            return;
+        }
+
+        // The converted pipeline owns sampler slot assignment. JSON sampler order
+        // can differ from GLSL declaration order, especially for named samplers.
+        for (var descriptor : this.vulkanmod$pipeline.getImageDescriptors()) {
+            Object sampler = this.samplerMap.get(descriptor.name);
+            int textureId = sampler == null ? RenderSystem.getShaderTexture(descriptor.imageIdx)
+                    : Math.max(vulkanmod$getSamplerTextureId(sampler), 0);
+            if (sampler != null) {
+                RenderSystem.setShaderTexture(descriptor.imageIdx, textureId);
             }
+            VTextureSelector.bindShaderTexture(descriptor, textureId, this.name);
         }
 
-        long phase4Matrix = net.vulkanmod.dev.PerformanceProbe.entityMatrixStart(this.name);
-        try {
-        if (this.MODEL_VIEW_MATRIX != null) {
-            this.MODEL_VIEW_MATRIX.set(RenderSystem.getModelViewMatrix());
-        }
-
-        if (this.PROJECTION_MATRIX != null) {
-            this.PROJECTION_MATRIX.set(RenderSystem.getProjectionMatrix());
-        }
-
-        if (this.INVERSE_VIEW_ROTATION_MATRIX != null) {
-            this.INVERSE_VIEW_ROTATION_MATRIX.set(RenderSystem.getInverseViewRotationMatrix());
-        }
-
-        if (this.TEXTURE_MATRIX != null) {
-            this.TEXTURE_MATRIX.set(RenderSystem.getTextureMatrix());
-        }
-
-        } finally { net.vulkanmod.dev.PerformanceProbe.stop(net.vulkanmod.dev.PerformanceProbe.Cpu.ENTITY_MATRIX, phase4Matrix); }
-
-        if (this.SCREEN_SIZE != null) {
-            Window window = Minecraft.getInstance().getWindow();
-            this.SCREEN_SIZE.set((float) window.getWidth(), (float) window.getHeight());
-        }
-
-        if (this.COLOR_MODULATOR != null) {
-            this.COLOR_MODULATOR.set(RenderSystem.getShaderColor());
-        }
-
-        if (this.LIGHT0_DIRECTION != null || this.LIGHT1_DIRECTION != null) {
-            RenderSystem.setupShaderLights((ShaderInstance) (Object) this);
-        }
-
-        if (this.GLINT_ALPHA != null) {
-            this.GLINT_ALPHA.set(RenderSystem.getShaderGlintAlpha());
-        }
-
-        if (this.FOG_START != null) {
-            this.FOG_START.set(VRenderSystem.isGuiRenderPass() ? VULKANMOD$GUI_NO_FOG_START : RenderSystem.getShaderFogStart());
-        }
-
-        if (this.FOG_END != null) {
-            this.FOG_END.set(VRenderSystem.isGuiRenderPass() ? VULKANMOD$GUI_NO_FOG_END : RenderSystem.getShaderFogEnd());
-        }
-
-        if (this.FOG_COLOR != null) {
-            this.FOG_COLOR.set(RenderSystem.getShaderFogColor());
-        }
-
-        if (this.FOG_SHAPE != null) {
-            this.FOG_SHAPE.set(RenderSystem.getShaderFogShape().getIndex());
-        }
-
-        if (this.LINE_WIDTH != null) {
-            this.LINE_WIDTH.set(RenderSystem.getShaderLineWidth());
-        }
-
-        if (this.GAME_TIME != null) {
-            this.GAME_TIME.set(RenderSystem.getShaderGameTime());
-        }
+        renderer.bindGraphicsPipeline(this.vulkanmod$pipeline);
+        // Upload at draw time, after the draw's topology and final uniform values
+        // are known. apply() itself must not emit descriptors for an earlier draw.
     }
 
     @Unique
@@ -354,7 +303,12 @@ public abstract class ShaderInstanceM implements ShaderMixed {
         for (var uniform : ubo.getUniforms()) {
             Uniform vanillaUniform = this.uniformMap.get(uniform.getName());
             if (vanillaUniform == null) {
-                VULKANMOD$LOGGER.warn("Legacy shader {} missing vanilla uniform {}", this.name, uniform.getName());
+                Supplier<MappedBuffer> standard = vulkanmod$missingStandardUniform(uniform.getInfo());
+                if (standard != null) {
+                    uniform.setSupplier(standard);
+                } else {
+                    VULKANMOD$LOGGER.warn("Legacy shader {} missing vanilla uniform {}", this.name, uniform.getName());
+                }
                 continue;
             }
 
@@ -373,6 +327,25 @@ public abstract class ShaderInstanceM implements ShaderMixed {
             supplier = () -> mappedBuffer;
             uniform.setSupplier(supplier);
         }
+    }
+
+    @Unique
+    private static Supplier<MappedBuffer> vulkanmod$missingStandardUniform(Info info) {
+        if ("mat3".equals(info.type) && "IViewRotMat".equals(info.name)) {
+            MappedBuffer buffer = MappedBuffer.createFromBuffer(org.lwjgl.BufferUtils.createByteBuffer(9 * Float.BYTES));
+            return () -> {
+                RenderSystem.getInverseViewRotationMatrix().get(0, buffer.buffer);
+                return buffer;
+            };
+        }
+        if ("int".equals(info.type) && "FogShape".equals(info.name)) {
+            MappedBuffer buffer = MappedBuffer.createFromBuffer(org.lwjgl.BufferUtils.createByteBuffer(Integer.BYTES));
+            return () -> {
+                buffer.putInt(0, RenderSystem.getShaderFogShape().getIndex());
+                return buffer;
+            };
+        }
+        return null;
     }
 
     @Unique

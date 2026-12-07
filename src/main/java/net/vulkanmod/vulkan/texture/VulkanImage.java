@@ -810,6 +810,9 @@ public class VulkanImage {
     }
 
     public long getLevelImageView(int i) {
+        if (this.id == 0L) {
+            throw new IllegalStateException("Cannot create an attachment view for released image " + this.name);
+        }
         if (this.levelImageViews[i] == 0L) {
             this.levelImageViews[i] = createImageView(this.id, this.viewType, this.format, this.aspect, this.arrayLayers, i, 1);
         }

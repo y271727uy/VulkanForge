@@ -4,7 +4,7 @@ import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.vulkanmod.gl.*;
-import net.vulkanmod.render.engine.VkGpuDevice;
+import net.vulkanmod.gpu.GpuDevice;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.VRenderSystem;
 import org.jetbrains.annotations.Nullable;
@@ -173,16 +173,16 @@ public class GlStateManagerM {
      */
     @Overwrite(remap = false)
     public static String _getString(int name) {
-        VkGpuDevice device = VkGpuDevice.getActive();
-        if (device == null) {
+        var info = GpuDevice.getDeviceInfoIfInitialized();
+        if (info == null) {
             return "";
         }
 
         return switch (name) {
-            case 7936 -> device.getVendor();
-            case 7937 -> device.getRenderer();
-            case 7938 -> device.getImplementationInformation();
-            case 35724 -> "Vulkan GLSL";
+            case 7936 -> info.vendor();
+            case 7937 -> info.renderer();
+            case 7938 -> info.implementationInformation();
+            case 35724 -> info.shadingLanguageVersion();
             default -> "";
         };
     }

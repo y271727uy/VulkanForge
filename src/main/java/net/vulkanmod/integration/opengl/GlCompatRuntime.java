@@ -1,6 +1,7 @@
 package net.vulkanmod.integration.opengl;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import net.vulkanmod.backend.BackendSelection;
 import net.vulkanmod.Initializer;
 import net.vulkanmod.integration.CompatEnvironment;
 import net.vulkanmod.integration.CompatModDetection;
@@ -16,7 +17,7 @@ import org.lwjgl.opengl.GLCapabilities;
 public final class GlCompatRuntime {
     public static final String PROVIDER_PROPERTY = "vulkanmod.glCompatProvider";
     public static final String PROBE_PROPERTY = "vulkanmod.devGlProviderProbe";
-    /** AUTO is safe because supported Flywheel is prepared before installation and unknown versions fail closed. */
+    /** AUTO installs independently of optional-mod versions; Flywheel is forced off separately. */
     public static final GlProviderActivationMode DEFAULT_ACTIVATION_MODE = GlProviderActivationMode.AUTO;
 
     private static SemanticGlFunctionProvider provider;
@@ -34,11 +35,11 @@ public final class GlCompatRuntime {
     }
 
     /**
-     * Resolve the activation mode, prepare Flywheel while the provider is
-     * absent, and only then install the semantic provider.  Safety failures
-     * deliberately leave the provider disabled.
+     * Resolve activation mode and install the semantic provider independently of optional-mod versions.
+     * Flywheel preparation is best-effort; only provider installation failures disable it.
      */
     public static void installAccordingToPolicy() {
+        if (!BackendSelection.isVulkan()) return;
         if (ModernUiCompatibility.isEnabled()) {
             // LWJGL creates Modern UI's hardware capabilities through its native function provider.
             activationMode = GlProviderActivationMode.OFF;
@@ -69,37 +70,35 @@ public final class GlCompatRuntime {
         environment = CompatModDetection.snapshot();
         logEnvironment(environment);
         if (environment.detectionFailed()) {
-            Initializer.LOGGER.error("VulkanMod compatibility detection was incomplete; semantic GL provider remains disabled");
-            return;
+            Initializer.LOGGER.warn("VulkanMod compatibility detection was incomplete; continuing semantic GL provider installation independently of optional-mod metadata");
         }
         if (environment.flywheelLoaded()) {
-            if (!environment.flywheelVersionSupported()) {
-                Initializer.LOGGER.warn("Flywheel version not validated for VulkanMod semantic-provider coexistence: detected={} supported={}; provider automatic activation disabled. Set {}=off to make the choice explicit.",
-                        environment.flywheelVersion(), CompatEnvironment.VALIDATED_FLYWHEEL_VERSION, PROVIDER_PROPERTY);
-                return;
-            }
             try {
                 FlywheelCompatAdapter.prepareBeforeProvider(environment);
-            } catch (FlywheelCompatAdapter.FlywheelPolicyException unsafe) {
-                Initializer.LOGGER.error("VulkanMod semantic GL provider blocked by Flywheel safety policy", unsafe);
-                return;
+            } catch (Throwable failure) {
+                Initializer.LOGGER.warn("Flywheel preparation failed; semantic GL provider installation will continue", failure);
             }
         }
 
         try {
             install();
-            if (environment.flywheelLoaded()) {
-                FlywheelCompatAdapter.verifyProviderIsolation();
-            }
-            Initializer.LOGGER.info("VULKANMOD_GL_PROVIDER_ACTIVATION mode={} installed={} nativeOpenGl={} flywheelLoaded={} flywheelVersion={}",
-                    activationMode, isInstalled(), GlCapabilityPolicy.nativeOpenGlAvailable(),
-                    environment.flywheelLoaded(), environment.flywheelVersion());
-            if (developmentProbe) {
-                GlProviderRuntimeProbe.run();
-            }
         } catch (Throwable failure) {
             Initializer.LOGGER.error("VulkanMod semantic GL provider activation failed; disabling provider", failure);
             shutdown();
+            return;
+        }
+        if (environment.flywheelLoaded()) {
+            try {
+                FlywheelCompatAdapter.verifyProviderIsolation();
+            } catch (Throwable failure) {
+                Initializer.LOGGER.warn("Flywheel isolation diagnostics failed; installed semantic GL provider is retained", failure);
+            }
+        }
+        Initializer.LOGGER.info("VULKANMOD_GL_PROVIDER_ACTIVATION mode={} installed={} nativeOpenGl={} flywheelLoaded={} flywheelVersion={}",
+                activationMode, isInstalled(), GlCapabilityPolicy.nativeOpenGlAvailable(),
+                environment.flywheelLoaded(), environment.flywheelVersion());
+        if (developmentProbe) {
+            GlProviderRuntimeProbe.run();
         }
     }
 
@@ -111,6 +110,7 @@ public final class GlCompatRuntime {
     }
 
     public static void install() {
+        if (!BackendSelection.isVulkan()) return;
         if (provider != null) return;
         if (!RenderSystem.isOnRenderThread()) {
             throw new IllegalStateException("Semantic GL provider installation requires the render thread");

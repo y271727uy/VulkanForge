@@ -5,7 +5,8 @@
   "refmap": "vulkanmod.refmap.json",
   "compatibilityLevel": "JAVA_17",
   "client": [
-    "screen.OptionsScreenM"
+    "screen.OptionsScreenM",
+    "debug.GuiBatchProbeM"
   ],
   "injectors": {
     "defaultRequire": 1

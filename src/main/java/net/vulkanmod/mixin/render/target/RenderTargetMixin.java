@@ -1,6 +1,6 @@
 package net.vulkanmod.mixin.render.target;
 
-import net.vulkanmod.integration.blaze3d.opengl.GlStateManager;
+import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.pipeline.MainTarget;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -204,6 +204,11 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
             Renderer.resetViewport();
             Renderer.resetScissor();
         } else {
+            // beginFrame may recreate the swapchain and resize this post target recursively.
+            // Resolve frameBufferId only after that lifecycle work has finished.
+            if (!Renderer.isRecording() && !Renderer.getInstance().isRecreatingSwapChain()) {
+                Renderer.getInstance().beginFrame();
+            }
             VkGlFramebuffer.bindFramebuffer(GL30.GL_FRAMEBUFFER, this.frameBufferId);
         }
 

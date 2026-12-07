@@ -57,7 +57,7 @@ public final class CreateKineticBatchRenderer {
     }
 
     public static boolean shouldCreatePipeline() {
-        return CreateDynamicObjectContract.pathEnabled()
+        return !CreateGpuRenderer.requested() && CreateDynamicObjectContract.pathEnabled()
                 && CreateDynamicObjectContract.persistentMeshEnabled()
                 && (Boolean.getBoolean("vulkanmod.devCreateBatching")
                 || CreateDynamicObjectContract.productionOptimizationEnabled());
@@ -105,6 +105,10 @@ public final class CreateKineticBatchRenderer {
     }
 
     public static void beginFrame(int worldIdentity) {
+        if (CreateGpuRenderer.requested()) {
+            CreateGpuRenderer.beginFrame(worldIdentity);
+            return;
+        }
         if (!enabled()) {
             return;
         }
@@ -144,6 +148,10 @@ public final class CreateKineticBatchRenderer {
     }
 
     public static void flush() {
+        if (CreateGpuRenderer.requested()) {
+            CreateGpuRenderer.flush();
+            return;
+        }
         long flushStart = System.nanoTime();
         if (!enabled() || queuedInstances == 0) {
             GROUPS.clear();
@@ -163,34 +171,32 @@ public final class CreateKineticBatchRenderer {
             return;
         }
 
-        int frame = Renderer.getCurrentFrame();
-        long baseBytes = partitionBaseBytes(frame, frames, capacity, INSTANCE_STRIDE);
-        ByteBuffer mapped = MemoryUtil.memByteBuffer(instanceBuffer.getDataPtr() + baseBytes,
-                Math.max(1, queuedInstances * INSTANCE_STRIDE)).order(ByteOrder.nativeOrder());
-        int firstInstance = frame * capacity;
-        if (frame >= 0 && frame < partitionDiagnostics.length && !partitionDiagnostics[frame]) {
-            partitionDiagnostics[frame] = true;
-            Initializer.LOGGER.info("CREATE_INSTANCE_PARTITION frame={} frames={} capacity={} baseBytes={} firstInstance={} instanceCount={} stride={}",
-                    frame, frames, capacity, baseBytes, firstInstance, queuedInstances, INSTANCE_STRIDE);
-        }
         int writeIndex = 0;
-        boolean renderStateSet = false;
+        CreateDrawState previousState = null;
         try {
+            int frame = Renderer.getCurrentFrame();
+            long baseBytes = partitionBaseBytes(frame, frames, capacity, INSTANCE_STRIDE);
+            ByteBuffer mapped = MemoryUtil.memByteBuffer(instanceBuffer.getDataPtr() + baseBytes,
+                    Math.max(1, queuedInstances * INSTANCE_STRIDE)).order(ByteOrder.nativeOrder());
+            int firstInstance = frame * capacity;
+            if (frame >= 0 && frame < partitionDiagnostics.length && !partitionDiagnostics[frame]) {
+                partitionDiagnostics[frame] = true;
+                Initializer.LOGGER.info("CREATE_INSTANCE_PARTITION frame={} frames={} capacity={} baseBytes={} firstInstance={} instanceCount={} stride={}",
+                        frame, frames, capacity, baseBytes, firstInstance, queuedInstances, INSTANCE_STRIDE);
+            }
+            var pipeline = PipelineManager.getCreateKineticBatchedPipeline();
+            if (pipeline == null) {
+                return;
+            }
+            previousState = CreateDrawState.capture(renderer, pipeline);
+            VRenderSystem.setGuiRenderPass(false);
             RenderType.solid().setupRenderState();
-            renderStateSet = true;
             VRenderSystem.applyModelViewMatrix(RenderSystem.getModelViewMatrix());
             VRenderSystem.applyProjectionMatrix(RenderSystem.getProjectionMatrix());
             VRenderSystem.calculateMVP();
             VRenderSystem.setPrimitiveTopologyGL(org.lwjgl.opengl.GL11.GL_TRIANGLES);
 
-            var pipeline = PipelineManager.getCreateKineticBatchedPipeline();
-            if (pipeline == null) {
-                return;
-            }
             renderer.bindGraphicsPipeline(pipeline);
-            // Create wheels are world geometry.  Establish both halves of
-            // that contract instead of inheriting GUI/deferred item state.
-            VRenderSystem.setGuiRenderPass(false);
             VTextureSelector.bindCurrentWorldLightTexture();
             VTextureSelector.bindShaderTextures(pipeline);
             renderer.uploadAndBindUBOs(pipeline);
@@ -229,17 +235,33 @@ public final class CreateKineticBatchRenderer {
                 CreateKineticOptimizationPolicy.tripCircuitBreaker("optimized water-wheel batch flush failure", failure);
             }
         } finally {
-            if (renderStateSet) {
-                try {
-                    RenderType.solid().clearRenderState();
-                } catch (Throwable failure) {
-                    reportFailureOnce("Create kinetic batch render-state cleanup failed", failure);
+            try {
+                if (previousState != null) {
+                    try {
+                        RenderType.solid().clearRenderState();
+                    } finally {
+                        previousState.restore();
+                    }
                 }
+            } catch (Throwable failure) {
+                reportFailureOnce("Create kinetic batch state restoration failed", failure);
+                if (CreateDynamicObjectContract.productionOptimizationEnabled()) {
+                    CreateKineticOptimizationPolicy.tripCircuitBreaker(
+                            "optimized water-wheel batch state restoration failure", failure);
+                }
+            } finally {
+                GROUPS.clear();
+                queuedInstances = 0;
+                CreateOptimizationPerfProbe.batchFlush(System.nanoTime() - flushStart);
             }
-            GROUPS.clear();
-            queuedInstances = 0;
-            CreateOptimizationPerfProbe.batchFlush(System.nanoTime() - flushStart);
         }
+    }
+
+    /** Clears a partially collected stage without replaying it on a later frame/world. */
+    public static void abortFrame() {
+        GROUPS.clear();
+        queuedInstances = 0;
+        if (CreateGpuRenderer.requested()) CreateGpuRenderer.abortFrame();
     }
 
     public static void onResourceReload() {
@@ -265,7 +287,7 @@ public final class CreateKineticBatchRenderer {
             return;
         }
         frames = Math.max(1, Renderer.getFramesNum());
-        capacity = INITIAL_CAPACITY;
+        capacity = configuredInitialCapacity();
         instanceBuffer.createBuffer(Math.toIntExact(totalBytes(frames, capacity)));
         partitionDiagnostics = new boolean[frames];
     }
@@ -315,7 +337,7 @@ public final class CreateKineticBatchRenderer {
         return (long) frameCount * perFrameCapacity * INSTANCE_STRIDE;
     }
 
-    private static int configuredInitialCapacity() {
+    static int configuredInitialCapacity() {
         return Math.max(1, Integer.getInteger(INITIAL_CAPACITY_PROPERTY, INITIAL_CAPACITY));
     }
 

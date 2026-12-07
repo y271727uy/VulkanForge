@@ -95,7 +95,7 @@ public final class RenderStateSnapshot {
     public void restore() {
         State value = state;
         VRenderSystem.setGuiRenderPass(value.guiRenderPass());
-        VRenderSystem.setShaderColor(value.shaderColor().red(), value.shaderColor().green(),
+        RenderSystem.setShaderColor(value.shaderColor().red(), value.shaderColor().green(),
                 value.shaderColor().blue(), value.shaderColor().alpha());
         RenderSystem.setShaderTexture(0, value.shaderTexture0());
         RenderSystem.setShaderTexture(1, value.shaderTexture1());

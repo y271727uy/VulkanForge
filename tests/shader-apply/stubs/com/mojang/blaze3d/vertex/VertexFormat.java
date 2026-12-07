@@ -1,0 +1,1 @@
+package com.mojang.blaze3d.vertex; public class VertexFormat { public int getVertexSize(){return 16;} public enum Mode { TRIANGLES(4), LINES(1), LINE_STRIP(3); public final int asGLMode; Mode(int gl){asGLMode=gl;} } public enum IndexType { SHORT, INT } }

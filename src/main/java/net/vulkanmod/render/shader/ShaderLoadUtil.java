@@ -4,7 +4,6 @@ import com.google.common.collect.Sets;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import net.vulkanmod.integration.blaze3d.shaders.ShaderType;
 import net.minecraft.resources.ResourceLocation;
 import net.vulkanmod.vulkan.shader.Pipeline;
 import net.vulkanmod.vulkan.shader.SPIRVUtils;
@@ -123,10 +122,10 @@ public abstract class ShaderLoadUtil {
         return null;
     }
 
-    public static String getShaderSource(ResourceLocation resourceLocation, ShaderType type) {
+    public static String getShaderSource(ResourceLocation resourceLocation, SPIRVUtils.ShaderKind type) {
         String shaderExtension = switch (type) {
-            case VERTEX -> ".vsh";
-            case FRAGMENT -> ".fsh";
+            case VERTEX_SHADER -> ".vsh";
+            case FRAGMENT_SHADER -> ".fsh";
             default -> throw new UnsupportedOperationException("Unsupported Mojang shader type: " + type);
         };
 
@@ -152,10 +151,10 @@ public abstract class ShaderLoadUtil {
         }
     }
 
-    public static String getShaderSource(String path, ShaderType type) {
+    public static String getShaderSource(String path, SPIRVUtils.ShaderKind type) {
         String shaderExtension = switch (type) {
-            case VERTEX -> ".vsh";
-            case FRAGMENT -> ".fsh";
+            case VERTEX_SHADER -> ".vsh";
+            case FRAGMENT_SHADER -> ".fsh";
             default -> throw new UnsupportedOperationException("Unsupported Mojang shader type: " + type);
         };
 

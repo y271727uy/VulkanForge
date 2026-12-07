@@ -237,6 +237,11 @@ public final class CreateFallbackPerfProbe {
         result.put("rendererClasses", rendererClassSummary());
         result.put("summary", summarize());
         result.put("optimization", CreateOptimizationPerfProbe.snapshot());
+        result.put("createOptimizationDecision", net.vulkanmod.integration.create.CreateKineticOptimizationPolicy.currentDecision());
+        result.put("selectedCreateImplementation", net.vulkanmod.integration.create.CreateGpuRenderer.selectedImplementation());
+        if (net.vulkanmod.integration.create.CreateGpuRenderer.requested()) {
+            result.put("gpuApiCensus", net.vulkanmod.integration.create.CreateGpuRenderer.census());
+        }
         try {
             Path directory = Path.of(OUTPUT);
             Files.createDirectories(directory);

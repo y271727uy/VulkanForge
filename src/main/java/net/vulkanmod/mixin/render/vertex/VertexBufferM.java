@@ -3,7 +3,7 @@ package net.vulkanmod.mixin.render.vertex;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.VertexBuffer;
 import net.minecraft.client.renderer.ShaderInstance;
-import net.vulkanmod.integration.blaze3d.vertex.MeshData;
+import net.vulkanmod.render.vertex.MeshUploadData;
 import net.vulkanmod.render.VBO;
 import org.joml.Matrix4f;
 import org.spongepowered.asm.mixin.Mixin;
@@ -75,8 +75,8 @@ public class VertexBufferM {
             java.nio.ByteBuffer explicitIndexBuffer = drawState.sequentialIndex() || drawState.indexOnly()
                     ? null
                     : renderedBuffer.indexBuffer();
-            MeshData meshData = new MeshData(
-                    new MeshData.DrawState(
+            MeshUploadData meshData = MeshUploadData.borrowed(
+                    new MeshUploadData.DrawState(
                             drawState.format(),
                             drawState.vertexCount(),
                             drawState.indexCount(),
