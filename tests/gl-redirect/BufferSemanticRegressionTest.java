@@ -284,6 +284,7 @@ public final class BufferSemanticRegressionTest {
     }
 
     private static void testLegacyTargets() {
+        net.vulkanmod.gl.VkGlVertexArray.bind(net.vulkanmod.gl.VkGlVertexArray.gen());
         int id = VkGlBuffer.glGenBuffers();
         for (int target : new int[]{GL_ARRAY_BUFFER, GL_ELEMENT_ARRAY_BUFFER, GL_PIXEL_PACK_BUFFER, GL_PIXEL_UNPACK_BUFFER}) {
             VkGlBuffer.glBindBuffer(target, id);

@@ -87,9 +87,8 @@ final class GlProviderRuntimeProbe {
             ByteBuffer name = stack.UTF8("glEnable");
             require(provider.getFunctionAddress(name) == provider.getFunctionAddress("glEnable"), "ByteBuffer lookup differs");
         }
-        String[] forbidden = {"glCreateShader", "glCompileShader", "glLinkProgram", "glDrawArrays", "glDrawElements",
-                "glDrawArraysInstanced", "glDrawElementsInstanced", "glMultiDrawElementsIndirect", "glVertexAttribPointer",
-                "glMapBuffer", "glFinish", "glHint"};
+        String[] forbidden = {"glCreateShader", "glCompileShader", "glLinkProgram",
+                "glMultiDrawElementsIndirect", "glMapBuffer", "glFinish", "glHint"};
         for (String name : forbidden) require(provider.getFunctionAddress(name) == 0L, "forbidden address is non-zero: " + name);
     }
 

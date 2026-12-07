@@ -10,6 +10,9 @@ import net.vulkanmod.vulkan.VRenderSystem;
 import net.vulkanmod.vulkan.shader.GraphicsPipeline;
 import net.vulkanmod.vulkan.shader.Pipeline;
 import net.vulkanmod.vulkan.shader.SPIRVUtils;
+import net.vulkanmod.vulkan.shader.VertexInputLayout;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.vulkan.VkFormatProperties;
 import net.vulkanmod.vulkan.shader.descriptor.ImageDescriptor;
 import net.vulkanmod.vulkan.shader.descriptor.UBO;
 import net.vulkanmod.vulkan.texture.VTextureSelector;
@@ -21,16 +24,35 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import static org.lwjgl.vulkan.VK10.VK_SHADER_STAGE_ALL_GRAPHICS;
+import static org.lwjgl.vulkan.VK10.*;
 
 /** Vulkan executables for the explicit compatibility-program owner only. */
 final class GlProgramPipelines {
-    private record Key(int program, long generation, VertexFormat format) { }
+    private record Key(int program, long generation, Object inputLayout) { }
     private record Entry(GlShaderProgramStore.Executable executable, GraphicsPipeline pipeline) { }
     private final Map<Key, Entry> cache = new HashMap<>();
     private long created;
 
     GraphicsPipeline prepare(GlShaderProgramStore store, GlShaderProgramStore.Executable executable, VertexFormat format) {
+        return prepare(store, executable, format, null);
+    }
+
+    GraphicsPipeline prepareNative(GlShaderProgramStore store, GlShaderProgramStore.Executable executable, VertexInputLayout layout) {
+        if (!validVertexLayout(layout)) return null;
+        // Unlike the legacy MC route, an unbound or unallocated texture cannot be a silent fallback.
+        var state = VRenderSystem.getCompatState();
+        for (var sampler : executable.samplers()) {
+            int unit = executable.samplerUnit(sampler.name());
+            var texture = unit >= 0 && unit < 32 ? VkGlTexture.getTexture(state.textureBinding2D(unit)) : null;
+            if (texture == null || texture.getVulkanImage() == null) {
+                state.errors().record(GlCompatErrors.GL_INVALID_OPERATION); return null;
+            }
+        }
+        return prepare(store, executable, null, layout);
+    }
+
+    private GraphicsPipeline prepare(GlShaderProgramStore store, GlShaderProgramStore.Executable executable,
+                                     VertexFormat format, VertexInputLayout layout) {
         cache.entrySet().removeIf(item -> {
             if (store.isExecutableLive(item.getValue().executable)) return false;
             item.getValue().pipeline.scheduleCleanUp();
@@ -40,11 +62,11 @@ final class GlProgramPipelines {
         for (var block : executable.uniformBlocks()) {
             if (!VkGlBuffer.validateUniformBinding(executable.uniformBlockBinding(block.index()), block.size())) return null;
         }
-        Key key = new Key(executable.program(), executable.generation(), format);
+        Key key = new Key(executable.program(), executable.generation(), layout == null ? format : layout);
         Entry entry = cache.get(key);
         if (entry == null) {
             if (!validDeviceLayout(executable)) return null;
-            validateInput(executable, format);
+            if (layout == null) validateInput(executable, format);
             List<UBO> blocks = new ArrayList<>();
             if (executable.uniformSize() > 0) blocks.add(new PackedBlock(executable));
             for (var block : executable.uniformBlocks()) {
@@ -55,8 +77,9 @@ final class GlProgramPipelines {
             for (var sampler : executable.samplers()) {
                 images.add(new ImageDescriptor(sampler.binding(), "sampler2D", sampler.name(), sampler.slot()));
             }
-            Pipeline.Builder builder = new Pipeline.Builder(format,
-                    "gl_program_" + executable.program() + "_" + executable.generation());
+            String name = "gl_program_" + executable.program() + "_" + executable.generation();
+            Pipeline.Builder builder = layout == null ? new Pipeline.Builder(format, name)
+                    : Pipeline.Builder.explicit(layout, name);
             builder.setUniforms(blocks, images);
             SPIRVUtils.SPIRV vertex = spirv(executable.vertexSpirv());
             SPIRVUtils.SPIRV fragment = null;
@@ -84,6 +107,35 @@ final class GlProgramPipelines {
         renderer.uploadAndBindUBOs(entry.pipeline);
         return entry.pipeline;
     }
+
+    private static boolean validVertexLayout(VertexInputLayout layout) {
+        if (DeviceManager.deviceProperties == null || DeviceManager.physicalDevice == null) {
+            VRenderSystem.getCompatState().errors().record(GlCompatErrors.GL_INVALID_OPERATION); return false;
+        }
+        var limits = DeviceManager.deviceProperties.limits();
+        boolean valid = layout.bindings().size() <= limits.maxVertexInputBindings()
+                && layout.attributes().size() <= limits.maxVertexInputAttributes();
+        for (var binding : layout.bindings()) valid &= binding.binding() < limits.maxVertexInputBindings()
+                && binding.stride() <= limits.maxVertexInputBindingStride();
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkFormatProperties properties = VkFormatProperties.calloc(stack);
+            for (var attribute : layout.attributes()) {
+                valid &= attribute.location() < limits.maxVertexInputAttributes()
+                        && attribute.offset() <= limits.maxVertexInputAttributeOffset();
+                vkGetPhysicalDeviceFormatProperties(DeviceManager.physicalDevice, attribute.format(), properties);
+                valid &= (properties.bufferFeatures() & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) != 0;
+            }
+        }
+        if (!valid) {
+            VRenderSystem.getCompatState().errors().record(GlCompatErrors.GL_INVALID_OPERATION);
+            if (!vertexLimitLogged) {
+                vertexLimitLogged = true;
+                net.vulkanmod.Initializer.LOGGER.warn("GL native vertex layout exceeds device limits or lacks vertex format support");
+            }
+        }
+        return valid;
+    }
+    private static boolean vertexLimitLogged;
 
     private static boolean validDeviceLayout(GlShaderProgramStore.Executable executable) {
         if (DeviceManager.deviceProperties == null) {

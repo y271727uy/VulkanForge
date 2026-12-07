@@ -16,6 +16,10 @@ final class GlNativeCall {
         return MemoryUtil.memGetInt(argumentAddress(args, index));
     }
 
+    static long longArg(long args, int index) {
+        return MemoryUtil.memGetLong(argumentAddress(args, index));
+    }
+
     static boolean booleanArg(long args, int index) {
         return MemoryUtil.memGetByte(argumentAddress(args, index)) != 0;
     }

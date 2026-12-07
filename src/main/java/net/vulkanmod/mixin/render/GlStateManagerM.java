@@ -25,8 +25,6 @@ import java.util.function.Consumer;
 public class GlStateManagerM {
     @Unique
     private static int vulkanmod$numBuffers;
-    @Unique
-    private static int vulkanmod$numVertexArrays;
 
     /**
      * @author
@@ -581,7 +579,7 @@ public class GlStateManagerM {
     @Overwrite(remap = false)
     public static int _glGenVertexArrays() {
         RenderSystem.assertOnRenderThread();
-        return ++vulkanmod$numVertexArrays;
+        return net.vulkanmod.gl.VkGlVertexArray.gen();
     }
 
     /**
@@ -591,6 +589,7 @@ public class GlStateManagerM {
     @Overwrite(remap = false)
     public static void _glBindVertexArray(int vertexArray) {
         RenderSystem.assertOnRenderThread();
+        net.vulkanmod.gl.VkGlVertexArray.bind(vertexArray);
     }
 
     /**
@@ -600,6 +599,7 @@ public class GlStateManagerM {
     @Overwrite(remap = false)
     public static void _glDeleteVertexArrays(int vertexArray) {
         RenderSystem.assertOnRenderThread();
+        net.vulkanmod.gl.VkGlVertexArray.delete(vertexArray);
     }
 
     /**

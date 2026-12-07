@@ -11,7 +11,7 @@ import org.spongepowered.asm.mixin.Overwrite;
 
 @Mixin(GL30.class)
 public class GL30M {
-    private static int vulkanmod$vertexArrays;
+
 
     /**
      * @author
@@ -38,7 +38,7 @@ public class GL30M {
      */
     @Overwrite(remap = false)
     public static int glGenVertexArrays() {
-        return ++vulkanmod$vertexArrays;
+        return net.vulkanmod.gl.VkGlVertexArray.gen();
     }
 
     /**
@@ -47,7 +47,7 @@ public class GL30M {
      */
     @Overwrite(remap = false)
     public static void glBindVertexArray(@NativeType("GLuint") int array) {
-        VRenderSystem.getCompatState().bindVertexArray(array);
+        net.vulkanmod.gl.VkGlVertexArray.bind(array);
     }
 
     /**
@@ -56,9 +56,7 @@ public class GL30M {
      */
     @Overwrite(remap = false)
     public static void glDeleteVertexArrays(@NativeType("GLuint const *") int array) {
-        if (VRenderSystem.getCompatState().vertexArray() == array) {
-            VRenderSystem.getCompatState().bindVertexArray(0);
-        }
+        net.vulkanmod.gl.VkGlVertexArray.delete(array);
     }
 
     /**

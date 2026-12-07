@@ -25,7 +25,18 @@ public final class GlShaderProgramStore implements AutoCloseable {
         public ApiException(int errorCode,String message) { super(message); this.errorCode=errorCode; }
         public int errorCode() { return errorCode; }
     }
-    public record Input(int location,String name,String type) { }
+    public static final int MAX_VERTEX_ATTRIBS=16;
+    /** One active attribute: matrices occupy columns() locations per array element. */
+    public record Input(int location,String name,String type,int count,boolean array) {
+        public Input(int location,String name,String type) { this(location,name,type,1,false); }
+        public Input(int location,String name,String type,int count) { this(location,name,type,count,count>1); }
+        public int columns() { return type.matches("mat[234](?:x[234])?")?type.charAt(3)-'0':1; }
+        public int componentsPerColumn() {
+            if(type.matches("mat[234](?:x[234])?"))return type.charAt(type.length()-1)-'0';
+            return type.matches("[iu]?vec[234]")?type.charAt(type.length()-1)-'0':1;
+        }
+        public int locationWidth() { return columns()*count; }
+    }
     public record Sampler(int binding,int slot,String name) { }
     /** Descriptor binding is deliberately independent of the mutable GL binding point. */
     public record UniformBlock(int index,String name,int size,int binding,List<UniformBlockMember> members) {
@@ -87,6 +98,7 @@ public final class GlShaderProgramStore implements AutoCloseable {
         final int id; final LinkedHashSet<Shader> attached=new LinkedHashSet<>();
         String log="";boolean linked,deleted;Executable executable;
         final Map<String,Integer> locations=new HashMap<>();
+        final Map<String,Integer> attributeBindings=new LinkedHashMap<>();
         Program(int id) { this.id=id; }
     }
     private record Location(Executable executable,GlProgramCompiler.Uniform uniform) { }
@@ -117,6 +129,37 @@ public final class GlShaderProgramStore implements AutoCloseable {
         var p=program(program);var s=shader(shader);
         if(!p.attached.add(s))throw new ApiException(INVALID_OPERATION,"shader already attached");s.references++;
     }
+    /** Records a binding for the next link; explicit shader locations take precedence. */
+    public void bindAttribLocation(int program,int index,CharSequence name) {
+        var p=attributeProgram(program);
+        if(index<0||index>=MAX_VERTEX_ATTRIBS)throw new ApiException(INVALID_VALUE,"attribute index out of range");
+        if(name==null)throw new ApiException(INVALID_VALUE,"null attribute name");
+        String key=name.toString();
+        if(key.startsWith("gl_"))throw new ApiException(INVALID_OPERATION,"reserved attribute name");
+        if(key.endsWith("[0]"))key=key.substring(0,key.length()-3);
+        p.attributeBindings.put(key,index);
+    }
+    public int getAttribLocation(int program,CharSequence name) {
+        var p=attributeProgram(program);
+        if(!p.linked||p.executable==null)throw new ApiException(INVALID_OPERATION,"attribute lookup requires linked program");
+        if(name==null)throw new ApiException(INVALID_VALUE,"null attribute name");
+        String key=name.toString();if(key.startsWith("gl_"))return -1;
+        for(var input:p.executable.inputs) {
+            if(input.name().equals(key))return input.location();
+            String prefix=input.name()+"[";
+            if(input.array()&&key.startsWith(prefix)&&key.endsWith("]")) {
+                String element=key.substring(prefix.length(),key.length()-1);
+                if(!element.matches("0|[1-9][0-9]*"))return -1;
+                try {int index=Integer.parseInt(element);return index<input.count()?input.location()+index*input.columns():-1;}
+                catch(NumberFormatException ignored) {return -1;}
+            }
+        }
+        return -1;
+    }
+    private Program attributeProgram(int id) {
+        live();if(shaders.containsKey(id))throw new ApiException(INVALID_OPERATION,"object is not a program: "+id);
+        return program(id);
+    }
     public void linkProgram(int id) {
         var p=program(id);p.linked=false;p.log="";count("programLinkAttempts");
         Shader vs=null,fs=null;
@@ -127,7 +170,7 @@ public final class GlShaderProgramStore implements AutoCloseable {
                 else { if(fs!=null)throw new GlProgramCompiler.Failure("multiple fragment shaders unsupported");fs=s; }
             }
             if(vs==null||fs==null)throw new GlProgramCompiler.Failure("vertex and fragment stages required");
-            var linked=compiler().link(vs.compiledSource,fs.compiledSource);
+            var linked=compiler().link(vs.compiledSource,fs.compiledSource,p.attributeBindings);
             invalidateLocations(p);
             p.executable=new Executable(id,++generation,linked);p.log=linked.log();p.linked=true;count("programLinkSuccess");
         } catch(GlUniformBlocks.Failure failure) { p.log=failure.getMessage();count("programLinkFailure"); }

@@ -15,7 +15,7 @@ import java.nio.IntBuffer;
 public class VkGlBuffer {
     private static int ID_COUNTER = 1;
     private static final Int2ReferenceOpenHashMap<VkGlBuffer> map = new Int2ReferenceOpenHashMap<>();
-    private static VkGlBuffer arrayBufferBound, elementArrayBufferBound, pixelPackBufferBound,
+    private static VkGlBuffer arrayBufferBound, pixelPackBufferBound,
             pixelUnpackBufferBound, uniformBufferBound;
     private record UniformBinding(VkGlBuffer buffer, long offset, long size, boolean wholeStore) { }
     private static final UniformBinding[] uniformBindings = new UniformBinding[GlBufferLimits.UNIFORM_BUFFER_BINDINGS];
@@ -23,7 +23,8 @@ public class VkGlBuffer {
     final int id;
     // Kept package-visible for the existing texture pack/unpack paths.
     ByteBuffer data;
-    private boolean mapped;
+    private boolean mapped, deleted;
+    private int vertexReferences;
 
     public VkGlBuffer(int id) { this.id = id; }
 
@@ -52,7 +53,7 @@ public class VkGlBuffer {
         int id = buffer == null ? 0 : buffer.id;
         switch (target) {
             case GL32.GL_ARRAY_BUFFER -> { arrayBufferBound = buffer; VRenderSystem.getCompatState().bindArrayBuffer(id); }
-            case GL32.GL_ELEMENT_ARRAY_BUFFER -> { elementArrayBufferBound = buffer; VRenderSystem.getCompatState().bindElementArrayBuffer(id); }
+            case GL32.GL_ELEMENT_ARRAY_BUFFER -> VkGlVertexArray.bindElement(buffer);
             case GL32.GL_PIXEL_PACK_BUFFER -> pixelPackBufferBound = buffer;
             case GL32.GL_PIXEL_UNPACK_BUFFER -> pixelUnpackBufferBound = buffer;
             case GL32.GL_UNIFORM_BUFFER -> uniformBufferBound = buffer;
@@ -293,13 +294,14 @@ public class VkGlBuffer {
         VkGlBuffer buffer = map.remove(id);
         if (buffer == null) return;
         if (arrayBufferBound == buffer) bind(GL32.GL_ARRAY_BUFFER, null);
-        if (elementArrayBufferBound == buffer) bind(GL32.GL_ELEMENT_ARRAY_BUFFER, null);
+        VkGlVertexArray.bufferDeleted(buffer);
         if (pixelPackBufferBound == buffer) bind(GL32.GL_PIXEL_PACK_BUFFER, null);
         if (pixelUnpackBufferBound == buffer) bind(GL32.GL_PIXEL_UNPACK_BUFFER, null);
         if (uniformBufferBound == buffer) bind(GL32.GL_UNIFORM_BUFFER, null);
         for (int i = 0; i < uniformBindings.length; i++)
             if (uniformBindings[i] != null && uniformBindings[i].buffer == buffer) uniformBindings[i] = null;
-        buffer.freeData();
+        buffer.deleted = true;
+        if (buffer.vertexReferences == 0) buffer.freeData();
     }
 
     public static VkGlBuffer getBuffer(int id) { return map.get(id); }
@@ -322,7 +324,7 @@ public class VkGlBuffer {
     private static VkGlBuffer getBoundBuffer(int target) {
         VkGlBuffer buffer = switch (target) {
             case GL32.GL_ARRAY_BUFFER -> arrayBufferBound;
-            case GL32.GL_ELEMENT_ARRAY_BUFFER -> elementArrayBufferBound;
+            case GL32.GL_ELEMENT_ARRAY_BUFFER -> VkGlVertexArray.elementBuffer();
             case GL32.GL_PIXEL_PACK_BUFFER -> pixelPackBufferBound;
             case GL32.GL_PIXEL_UNPACK_BUFFER -> pixelUnpackBufferBound;
             case GL32.GL_UNIFORM_BUFFER -> uniformBufferBound;
@@ -332,6 +334,19 @@ public class VkGlBuffer {
         return buffer;
     }
 
+    public void retainVertexReference() { vertexReferences++; }
+    public void releaseVertexReference() {
+        if (--vertexReferences < 0) throw new IllegalStateException("unbalanced VAO buffer reference");
+        if (deleted && vertexReferences == 0) freeData();
+    }
+    public int byteSize() { return size(); }
+    public boolean isMapped() { return mapped; }
+    /** Bounds checked read-only view; render-thread caller must not keep it across store changes. */
+    public ByteBuffer vertexView(long offset, long length) {
+        if (mapped || !within(offset, length, size())) { error(GlCompatErrors.GL_INVALID_OPERATION); return null; }
+        ByteBuffer view = view(offset); view.limit((int) length);
+        return view.asReadOnlyBuffer().order(ByteOrder.nativeOrder());
+    }
     private int size() { return data == null ? 0 : data.capacity(); }
     private long address() { return MemoryUtil.memAddress0(data); }
     private ByteBuffer view(long offset) {

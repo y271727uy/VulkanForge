@@ -7,8 +7,8 @@ src = open(root + '/src/main/java/net/vulkanmod/integration/opengl/GlCoreFunctio
 T = {'int':'I','float':'F','double':'D','boolean':'Z','long':'J','void':'V',
      'ByteBuffer':'Ljava/nio/ByteBuffer;','IntBuffer':'Ljava/nio/IntBuffer;','CharSequence':'Ljava/lang/CharSequence;',
      'GLDebugMessageCallbackI':'Lorg/lwjgl/opengl/GLDebugMessageCallbackI;',
-     'FloatBuffer':'Ljava/nio/FloatBuffer;','float[]':'[F','int[]':'[I','String':'Ljava/lang/String;'}
-FQ = {'ByteBuffer':'java.nio.ByteBuffer','IntBuffer':'java.nio.IntBuffer','FloatBuffer':'java.nio.FloatBuffer',
+     'ShortBuffer':'Ljava/nio/ShortBuffer;','FloatBuffer':'Ljava/nio/FloatBuffer;','float[]':'[F','int[]':'[I','String':'Ljava/lang/String;'}
+FQ = {'ShortBuffer':'java.nio.ShortBuffer','ByteBuffer':'java.nio.ByteBuffer','IntBuffer':'java.nio.IntBuffer','FloatBuffer':'java.nio.FloatBuffer',
       'GLDebugMessageCallbackI':'org.lwjgl.opengl.GLDebugMessageCallbackI'}
 funcs = []
 for m in re.finditer(r'public static (\w+) (n?gl\w+)\(([^)]*)\)', src):
@@ -89,7 +89,7 @@ stub = ['package net.vulkanmod.integration.opengl;',
         '        if (GlProgramRuntime.failure != null) throw GlProgramRuntime.failure;',
         '        if (GlProgramRuntime.linkageFailure != null) throw GlProgramRuntime.linkageFailure;',
         '    }']
-RET = {'int':'GlProgramRuntime.intResult', 'boolean':'GlProgramRuntime.intResult != 0', 'ByteBuffer':'MAPPED', 'String':'GlProgramRuntime.stringResult'}
+RET = {'long':'GlProgramRuntime.longResult','int':'GlProgramRuntime.intResult', 'boolean':'GlProgramRuntime.intResult != 0', 'ByteBuffer':'MAPPED', 'String':'GlProgramRuntime.stringResult'}
 for name, desc, ret, ps in funcs:
     sig = ', '.join(jt(t) + ' ' + n for t, n in ps)
     args = ''.join(', ' + n for _, n in ps)

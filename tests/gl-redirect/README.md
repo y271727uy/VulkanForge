@@ -64,7 +64,7 @@ This validates the production transformer and Java dispatch boundaries with dete
   delegates to the shared semantics (`GlCompatFunctions`, `VkGl*`). The dispatch entries, the mapping rows, the
   JS audited whitelist and the test stub for these adapters are generated together from its signatures, so they
   cannot drift apart; any new adapter must go through the same generation.
-- `glFinish` is deliberately unmapped: there is no truthful GPU-completion semantics behind it yet.
+- `glFinish` maps to real completion through `GlFrameSync`; see synchronisation below.
 
 ## Capability queries
 
@@ -120,3 +120,19 @@ for the coverage comparison, remaining gaps, exact supported subset, and the GPU
   `glScale*`, `glRotate*`, `glMultMatrixf`, `glLoadMatrixf`) behave as in Minecraft's own 3.2 core, forward-compatible
   context: `GL_INVALID_OPERATION`, no effect.
 - The generator skips counter names that already have a hand-written counter (overloads share one counter).
+
+## Native vertex specification and draw regressions
+
+The same runner now compiles the real `VkGlVertexArray`, `GlVertexDraw`, buffer stores and immutable
+`VertexInputLayout`. Cached LWJGL memory utilities and Vulkan **structs** verify CPU packing and the
+actual vertex binding/attribute description fields, without creating a Vulkan device or GL context.
+It also runs `tests/gl-sync/run.ps1` (real sync semantics and real libffi uint64 callback ABI) and
+`tests/gl-native-draw/run.ps1` (real runtime, store, shaderc and packing; GPU/MC boundaries are stubs).
+
+Native layouts use explicit Vulkan inputs, never synthetic Minecraft VertexFormats. Validation failures
+stop submission; runtime tests count both native submissions and MC calls to prove there is no fallback.
+Fence creation synchronously finishes preceding work before publishing an already-signaled handle;
+this is deliberately blocking and does not provide asynchronous fence performance.
+
+See [VAO/native draw delivery report](<VAO_NATIVE_DRAW_REPORT.md>) for exact supported types, limits,
+coverage comparison, remaining gaps, and the GPU/game verification checklist.

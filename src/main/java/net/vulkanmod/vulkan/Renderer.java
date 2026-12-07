@@ -824,6 +824,9 @@ public class Renderer {
                 RayTracingManager.recordDeviceLost("frame-fence-wait");
                 throw new RuntimeException("Frame fence wait failed: VK_ERROR_DEVICE_LOST");
             }
+            if (frameFenceResult != VK_SUCCESS) {
+                throw new RuntimeException("Frame fence wait failed: " + VkResult.decode(frameFenceResult));
+            }
             MemoryManager.getInstance().drainCompletedSubmission(frameSerial);
 
             if (beginMainPass) this.beginMainRenderPass(stack);

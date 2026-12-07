@@ -47,6 +47,59 @@ public final class GlProgramRuntime {
         customOwner = program != 0;
         Renderer.getInstance().restoreGraphicsPipeline(null);
     }
+    public static int glGetAttribLocation(int program, CharSequence name) {
+        try { return store().getAttribLocation(program, name); }
+        catch (GlShaderProgramStore.ApiException failure) { VRenderSystem.getCompatState().errors().record(failure.errorCode()); return -1; }
+    }
+    public static void glBindAttribLocation(int program, int index, CharSequence name) {
+        try { store().bindAttribLocation(program, index, name); }
+        catch (GlShaderProgramStore.ApiException failure) { VRenderSystem.getCompatState().errors().record(failure.errorCode()); }
+    }
+
+    /** Native GL entry: validation failure consumes this draw, with no MC fallback. */
+    public static void drawNative(int mode, int first, int count, boolean indexed, int type, long offset,
+                                  int instanceCount, int baseVertex) {
+        RenderSystem.assertOnRenderThread();
+        var executable=store().currentExecutable();
+        boolean valid=customOwner && executable!=null && store().currentProgram()!=0
+                && store().getProgrami(store().currentProgram(),0x8B82)!=0;
+        java.util.List<GlVertexDraw.Input> inputs=new java.util.ArrayList<>();
+        if(valid) for(var input:executable.inputs()) {
+            String component=input.columns()>1 ? "vec"+input.componentsPerColumn() : input.type();
+            for(int column=0;column<input.locationWidth();column++) inputs.add(new GlVertexDraw.Input(input.location()+column,component));
+        }
+        if(mode!=0 && mode!=1 && mode!=3 && mode!=4 && mode!=5 && mode!=6 && rejectedModes.add(mode))
+            net.vulkanmod.Initializer.LOGGER.warn("GL native draw rejects unsupported primitive mode {}",mode);
+        int previousTopology=VRenderSystem.topology;
+        try(var packet=GlVertexDraw.prepare(inputs,valid,mode,first,count,indexed,type,offset,instanceCount,baseVertex)) {
+            if(packet==null || packet.empty())return;
+            Renderer renderer=Renderer.getInstance();
+            if(renderer==null || !Renderer.isRecording() || renderer.getBoundRenderPass()==null || !renderer.getBoundRenderPass().isActive()) {
+                VRenderSystem.getCompatState().errors().record(GlCompatErrors.GL_INVALID_OPERATION); return;
+            }
+            if(pipelines==null)pipelines=new GlProgramPipelines();
+            VRenderSystem.restorePrimitiveTopology(packet.topology);
+            if(pipelines.prepareNative(store(),executable,packet.layout)==null)return;
+            Renderer.getDrawer().drawExplicit(packet.vertices,packet.instances,packet.indices,
+                    packet.vertexCount,packet.firstVertex,packet.indexCount,packet.indexType,packet.instanceCount,
+                    packet.layout.bindings().stream().anyMatch(b->b.binding()==0),
+                    packet.layout.bindings().stream().anyMatch(b->b.binding()==1));
+            draws++;
+        } catch(OutOfMemoryError failure) {
+            VRenderSystem.getCompatState().errors().record(0x505);
+        } catch(RuntimeException failure) {
+            VRenderSystem.getCompatState().errors().record(GlCompatErrors.GL_INVALID_OPERATION);
+            if(!nativeFailureLogged) {
+                nativeFailureLogged=true;
+                net.vulkanmod.Initializer.LOGGER.warn("GL native draw rejected after preparation",failure);
+            }
+        } finally {
+            VRenderSystem.restorePrimitiveTopology(previousTopology);
+        }
+    }
+    private static final java.util.Set<Integer> rejectedModes=new java.util.HashSet<>();
+    private static boolean nativeFailureLogged;
+
     public static int glGetUniformLocation(int program, CharSequence name) { return store().getUniformLocation(program, name); }
     public static int glGetUniformBlockIndex(int program, CharSequence name) { return store().getUniformBlockIndex(program, name); }
     public static void glUniformBlockBinding(int program, int blockIndex, int binding) { store().uniformBlockBinding(program, blockIndex, binding); }

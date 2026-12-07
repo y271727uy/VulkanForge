@@ -14,8 +14,8 @@ final class GlProgramCompiler implements AutoCloseable {
     record Linked(byte[] vertex,byte[] fragment,LinkedHashMap<String,Uniform> uniforms,int size,
                   List<GlShaderProgramStore.Input> inputs,List<GlShaderProgramStore.Sampler> samplers,
                   List<GlShaderProgramStore.UniformBlock> blocks,List<Integer> blockBindings,String log) { }
-    private record Declaration(String qualifier,String storage,String type,String name,int count,String initial,int start,int end) { }
-    private static final Pattern DECL=Pattern.compile("(?m)^[ \\t]*(?:(flat|smooth|noperspective)\\s+)?(uniform|in|out)\\s+(\\w+)\\s+(\\w+)\\s*(?:\\[\\s*(\\d+)\\s*])?\\s*(?:=\\s*([^;]+))?;");
+    private record Declaration(String qualifier,String storage,String type,String name,int count,boolean array,Integer location,String initial,int start,int end) { }
+    private static final Pattern DECL=Pattern.compile("(?m)^[ \\t]*(?:layout\\s*\\(\\s*location\\s*=\\s*(\\d+)\\s*\\)\\s*)?(?:(flat|smooth|noperspective)\\s+)?(uniform|in|out)\\s+(\\w+)\\s+(\\w+)\\s*(?:\\[\\s*(\\d+)\\s*])?\\s*(?:=\\s*([^;]+))?;");
     private long compiler;
     private String lastLog="";
     record Validation(String source,String log,boolean versionRaised) { }
@@ -42,7 +42,11 @@ final class GlProgramCompiler implements AutoCloseable {
             String preprocessed,preprocessLog;
             try {check(result,"OpenGL preprocess");preprocessLog=shaderc_result_get_error_message(result);ByteBuffer bytes=shaderc_result_get_bytes(result);byte[] copy=new byte[bytes.remaining()];bytes.get(copy);preprocessed=new String(copy,StandardCharsets.UTF_8);}
             finally {if(result!=0)shaderc_result_release(result);}
-            declarations(preprocessed); // Audit block layouts before native validation; no guessed layouts.
+            if(type==0x8B31&&GlUniformBlocks.word(preprocessed,"gl_PointSize"))
+                throw new Failure("user gl_PointSize is unsupported; fixed-size points only (1.0), GL_PROGRAM_POINT_SIZE is not supported");
+            var audited=declarations(preprocessed); // Audit block layouts before native validation; no guessed layouts.
+            for(var d:audited.ordinary())if(d.location!=null&&(type!=0x8B31||!d.storage.equals("in")))
+                throw new Failure("explicit location is supported only for vertex inputs");
             compile(preprocessed,type,false);
             return new Validation(preprocessed,policy+preprocessLog+lastLog,raised);
         } finally {shaderc_compile_options_release(options);}
@@ -56,8 +60,10 @@ final class GlProgramCompiler implements AutoCloseable {
         shaderc_compile_options_set_auto_bind_uniforms(options,true);
         return options;
     }
-    private byte[] compile(String source,int type,boolean vulkan) {
+    private byte[] compile(String source,int type,boolean vulkan) { return compile(source,type,vulkan,false); }
+    private byte[] compile(String source,int type,boolean vulkan,boolean optimize) {
         long options=options(vulkan),result=0;
+        if(optimize)shaderc_compile_options_set_optimization_level(options,shaderc_optimization_level_performance);
         try {
             result=shaderc_compile_into_spv(compiler(),source,kind(type),vulkan?"generic-linked.glsl":"generic-validation.glsl","main",options);
             check(result,vulkan?"Vulkan compile":"OpenGL compile");
@@ -70,7 +76,44 @@ final class GlProgramCompiler implements AutoCloseable {
         if(shaderc_result_get_compilation_status(result)!=shaderc_compilation_status_success)
             throw new Failure(stage+": "+shaderc_result_get_error_message(result));
     }
-    Linked link(String vertex,String fragment) {
+    /** Reflect optimized native SPIR-V: OpVariable Input plus OpDecorate Location. */
+    private static Set<Integer> activeInputLocations(byte[] bytes) {
+        IntBuffer words=ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
+        Set<Integer> variables=new HashSet<>();Map<Integer,Integer> locations=new HashMap<>();
+        for(int i=5;i<words.limit();) {
+            int header=words.get(i),size=header>>>16,op=header&65535;
+            if(size==0||i+size>words.limit())throw new Failure("malformed native SPIR-V");
+            if(op==59&&size>=4&&words.get(i+3)==1)variables.add(words.get(i+2)); // Input storage class
+            if(op==71&&size>=4&&words.get(i+2)==30)locations.put(words.get(i+1),words.get(i+3));
+            i+=size;
+        }
+        Set<Integer> active=new HashSet<>();for(int id:variables)if(locations.containsKey(id))active.add(locations.get(id));
+        return active;
+    }
+    private static List<GlShaderProgramStore.Input> allocateInputs(List<Declaration> declarations,
+            List<GlShaderProgramStore.Input> provisional,Set<Integer> active,Map<String,Integer> bindings) {
+        List<Declaration> inputs=declarations.stream().filter(d->d.storage.equals("in")).toList();
+        Map<String,Integer> assigned=new HashMap<>();boolean[] used=new boolean[GlShaderProgramStore.MAX_VERTEX_ATTRIBS];
+        for(int priority=0;priority<3;priority++)for(int i=0;i<inputs.size();i++) {
+            var d=inputs.get(i);if(!active.contains(provisional.get(i).location()))continue;
+            int mode=d.location!=null?0:bindings.containsKey(d.name)?1:2;if(mode!=priority)continue;
+            int width=locationWidth(d),location=mode==0?d.location:mode==1?bindings.get(d.name):0;
+            if(mode==2) {
+                while(location+width<=used.length&&!free(used,location,width))location++;
+            }
+            if(location<0||width>used.length||location>used.length-width)
+                throw new Failure("vertex input exceeds 16 attribute locations: "+d.name);
+            if(!free(used,location,width))throw new Failure("vertex input location overlap: "+d.name);
+            Arrays.fill(used,location,location+width,true);assigned.put(d.name,location);
+        }
+        List<GlShaderProgramStore.Input> result=new ArrayList<>();
+        for(var d:inputs)if(assigned.containsKey(d.name))result.add(new GlShaderProgramStore.Input(assigned.get(d.name),d.name,d.type,d.count,d.array));
+        return result;
+    }
+    private static boolean free(boolean[] used,int location,int width) {
+        for(int i=location;i<location+width;i++)if(used[i])return false;return true;
+    }
+    Linked link(String vertex,String fragment,Map<String,Integer> attributeBindings) {
         var vertexDeclarations=declarations(vertex);var fragmentDeclarations=declarations(fragment);
         var vd=vertexDeclarations.ordinary();var fd=fragmentDeclarations.ordinary();
         LinkedHashMap<String,GlUniformBlocks.Block> mergedBlocks=new LinkedHashMap<>();
@@ -120,7 +163,11 @@ final class GlProgramCompiler implements AutoCloseable {
         }
         size=align(size,16);block.append("};\n");
         List<GlShaderProgramStore.Input> inputs=new ArrayList<>();int location=0;
-        for(var d:vd)if(d.storage.equals("in")) {inputs.add(new GlShaderProgramStore.Input(location,d.name,d.type));location+=locationWidth(d);}
+        for(var d:vd)if(d.storage.equals("in")) {
+            if(!d.type.matches("(?:float|int|uint|[iu]?vec[234]|mat[234](?:x[234])?)"))
+                throw new Failure("unsupported vertex input type: "+d.type);
+            inputs.add(new GlShaderProgramStore.Input(location,d.name,d.type,d.count,d.array));location+=locationWidth(d);
+        }
         String prefix= size>0?block.toString():"";
         for(var sampler:samplers)prefix+="layout(set=0,binding="+sampler.binding()+") uniform sampler2D "+sampler.name()+";\n";
         List<GlShaderProgramStore.UniformBlock> blocks=new ArrayList<>();List<Integer> blockBindings=new ArrayList<>();
@@ -132,12 +179,21 @@ final class GlProgramCompiler implements AutoCloseable {
             blocks.add(new GlShaderProgramStore.UniformBlock(index,b.name(),b.size(),binding,members));
             blockBindings.add(b.initialBinding()==null?0:b.initialBinding());
         }
-        String vs=translate(vertex,vertexDeclarations,prefix,varyingLocations,inputs,true,descriptors);
-        String fs=translate(fragment,fragmentDeclarations,prefix,varyingLocations,inputs,false,descriptors);
+        String probe=translate(vertex,vertexDeclarations,prefix,varyingLocations,inputs,true,descriptors);
+        Set<Integer> active=activeInputLocations(compile(probe,0x8B31,true,true));
+        List<GlShaderProgramStore.Input> activeInputs=allocateInputs(vd,inputs,active,attributeBindings);
+        List<GlShaderProgramStore.Input> translatedInputs=new ArrayList<>(activeInputs);
+        int unusedLocation=GlShaderProgramStore.MAX_VERTEX_ATTRIBS;
+        for(var input:inputs)if(!active.contains(input.location())) {
+            translatedInputs.add(new GlShaderProgramStore.Input(unusedLocation,input.name(),input.type(),input.count(),input.array()));
+            unusedLocation+=input.locationWidth();
+        }
+        String vs=translate(vertex,vertexDeclarations,prefix,varyingLocations,translatedInputs,true,descriptors);
+        String fs=translate(fragment,fragmentDeclarations,prefix,varyingLocations,translatedInputs,false,descriptors);
         if(size>65536)throw new Failure("generic uniform block exceeds audited 64KiB bound");
-        byte[] vertexBytes=compile(vs,0x8B31,true);String vertexLog=lastLog;
+        byte[] vertexBytes=compile(vs,0x8B31,true,true);String vertexLog=lastLog;
         byte[] fragmentBytes=compile(fs,0x8B30,true);String fragmentLog=lastLog;
-        return new Linked(vertexBytes,fragmentBytes,uniforms,size,inputs,samplers,blocks,blockBindings,vertexLog+fragmentLog);
+        return new Linked(vertexBytes,fragmentBytes,uniforms,size,activeInputs,samplers,blocks,blockBindings,vertexLog+fragmentLog);
     }
     private record StageDeclarations(List<Declaration> ordinary,List<GlUniformBlocks.Block> blocks) { }
     private static StageDeclarations declarations(String source) {
@@ -154,12 +210,14 @@ final class GlProgramCompiler implements AutoCloseable {
             }
             Matcher matcher=DECL.matcher(text);
             if(matcher.matches()) {
-                String name=matcher.group(4);if(!names.add(name))throw new Failure("duplicate global declaration: "+name);
-                int count;
-                try {count=matcher.group(5)==null?1:Integer.parseInt(matcher.group(5));}
-                catch(NumberFormatException e){throw new Failure("uniform array bound unsupported");}
+                String name=matcher.group(5);if(!names.add(name))throw new Failure("duplicate global declaration: "+name);
+                int count;Integer location=null;
+                try {
+                    count=matcher.group(6)==null?1:Integer.parseInt(matcher.group(6));
+                    if(matcher.group(1)!=null)location=Integer.parseInt(matcher.group(1));
+                } catch(NumberFormatException e){throw new Failure("array bound or input location out of range");}
                 if(count<1||count>256)throw new Failure("uniform array bound unsupported");
-                result.add(new Declaration(matcher.group(1),matcher.group(2),matcher.group(3),name,count,matcher.group(6),segment.start(),segment.end()));
+                result.add(new Declaration(matcher.group(2),matcher.group(3),matcher.group(4),name,count,matcher.group(6)!=null,location,matcher.group(7),segment.start(),segment.end()));
             } else if(GlUniformBlocks.word(text,"uniform")||GlUniformBlocks.word(text,"in")||GlUniformBlocks.word(text,"out"))
                 throw new Failure("unsupported global declaration layout/shape: "+text);
         }
@@ -178,7 +236,7 @@ final class GlProgramCompiler implements AutoCloseable {
             result.append("layout(location=").append(location).append(") ");
             if(d.qualifier!=null)result.append(d.qualifier).append(' ');
             result.append(d.storage).append(' ').append(d.type).append(' ').append(d.name);
-            if(d.count>1)result.append('[').append(d.count).append(']');result.append(';');
+            if(d.array)result.append('[').append(d.count).append(']');result.append(';');
         }
         result.append(source,cursor,source.length());
         String translated=result.toString();
@@ -189,6 +247,11 @@ final class GlProgramCompiler implements AutoCloseable {
         }
         String body=translated.replaceAll("(?m)^\\s*#version[^\\n]*","").replaceAll("(?m)^\\s*#line[^\\n]*","");
         body=body.replaceAll("\\bgl_VertexID\\b","gl_VertexIndex").replaceAll("\\bgl_InstanceID\\b","gl_InstanceIndex");
+        if(vertex) {
+            Matcher main=Pattern.compile("\\bvoid\\s+main\\s*\\(\\s*(?:void\\s*)?\\)\\s*\\{").matcher(body);
+            if(!main.find())throw new Failure("unsupported vertex main signature");
+            body=body.substring(0,main.end())+"\ngl_PointSize=1.0;\n"+body.substring(main.end());
+        }
         return "#version 450\n"+prefix+body;
     }
     private static int align(int value,int alignment) {return (value+alignment-1)/alignment*alignment;}
@@ -201,7 +264,7 @@ final class GlProgramCompiler implements AutoCloseable {
     }
     private static boolean integer(String type) {return type.equals("int")||type.equals("uint")||type.equals("bool")||type.startsWith("ivec")||type.startsWith("uvec")||type.startsWith("bvec");}
     private static int alignment(String type) {int dim=dimension(type),n=components(type);return dim>0||n>=3?16:n==2?8:4;}
-    private static int locationWidth(Declaration d) {int dim=dimension(d.type);return Math.max(1,dim)*d.count;}
+    private static int locationWidth(Declaration d) {return (d.type.matches("mat[234](?:x[234])?")?d.type.charAt(3)-'0':1)*d.count;}
     private static double[] defaults(Declaration declaration) {
         int n=components(declaration.type)*declaration.count;
         if(declaration.initial==null)return new double[n];

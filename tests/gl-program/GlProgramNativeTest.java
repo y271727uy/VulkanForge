@@ -125,6 +125,78 @@ public final class GlProgramNativeTest {
         blockProgram(store,"layout(std140) uniform GenericUniforms { vec4 v; };","",false,"reserved");
         System.out.println("PASS real shaderc UBO declarations, layouts, reflection, binding APIs and relink semantics");
     }
+    private static void testAttributes(GlShaderProgramStore store) {
+        int f=shader(store,0x8B30,"#version 450\nout vec4 color; void main(){color=vec4(1);}");
+        int v=shader(store,0x8B31,"#version 450\n"+
+                "in vec4 automatic; layout(location=3) in mat2x3 explicitMatrix; in vec4 bound; "+
+                "in mat2 transforms[2]; in vec2 singles[1]; in vec4 unused; in vec4 dead; "+
+                "void main(){vec4 ignored=dead; gl_Position=automatic+bound+vec4(explicitMatrix[0]+explicitMatrix[1],1)+"+
+                "vec4(transforms[0][0]+transforms[0][1]+transforms[1][0]+transforms[1][1]+singles[0],0,1);}");
+        int p=store.createProgram();store.attachShader(p,v);store.attachShader(p,f);
+        apiError(0x502,()->store.getAttribLocation(p,"bound"),"unlinked attribute query");
+        apiError(0x501,()->store.bindAttribLocation(p,-1,"bound"),"negative attribute index");
+        apiError(0x501,()->store.bindAttribLocation(p,16,"bound"),"attribute limit 16");
+        apiError(0x501,()->store.bindAttribLocation(p,0,null),"null attribute binding");
+        apiError(0x502,()->store.bindAttribLocation(p,0,"gl_Position"),"reserved attribute binding");
+        apiError(0x501,()->store.bindAttribLocation(Integer.MAX_VALUE,0,"bound"),"unknown program binding");
+        apiError(0x502,()->store.bindAttribLocation(v,0,"bound"),"shader object attribute binding");
+        store.bindAttribLocation(p,0,"explicitMatrix");store.bindAttribLocation(p,2,"bound");
+        store.bindAttribLocation(p,3,"unused");store.bindAttribLocation(p,3,"dead");
+        store.linkProgram(p);check(store.getProgrami(p,0x8B82)==1,store.getProgramInfoLog(p,65536));store.useProgram(p);
+        var exe=store.currentExecutable();
+        check(store.getAttribLocation(p,"explicitMatrix")==3,"explicit location wins over prebinding");
+        check(store.getAttribLocation(p,"bound")==2&&store.getAttribLocation(p,"automatic")==0,"prebinding wins over auto assignment");
+        check(store.getAttribLocation(p,"transforms")==5&&store.getAttribLocation(p,"singles")==1,"auto allocation finds free contiguous matrix/array ranges");
+        check(store.getAttribLocation(p,"transforms[0]")==5&&store.getAttribLocation(p,"transforms[1]")==7,"matrix array element locations");
+        check(store.getAttribLocation(p,"transforms[2]")==-1&&store.getAttribLocation(p,"transforms[-1]")==-1&&store.getAttribLocation(p,"transforms[999999999999999]")==-1,"invalid array locations");
+        check(store.getAttribLocation(p,"singles[0]")==1,"array of one preserved");
+        check(store.getAttribLocation(p,"automatic[0]")==-1&&store.getAttribLocation(p,"explicitMatrix[0]")==-1,"non-array scalar/vector/matrix inputs reject element query");
+        var single=exe.inputs().stream().filter(i->i.name().equals("singles")).findFirst().orElseThrow();
+        check(single.array()&&single.count()==1,"single-element input array preserves shape metadata");
+        check(!new GlShaderProgramStore.Input(0,"legacy","float").array()&&new GlShaderProgramStore.Input(0,"legacyArray","vec2",2).array(),"three/four argument Input constructors retained");
+        check(store.getAttribLocation(p,"unused")==-1&&store.getAttribLocation(p,"dead")==-1&&store.getAttribLocation(p,"missing")==-1&&store.getAttribLocation(p,"gl_VertexID")==-1,"native reflection removes unused/dead inputs");
+        check(exe.inputs().size()==5,"active metadata excludes dead attributes");
+        var transforms=exe.inputs().stream().filter(i->i.name().equals("transforms")).findFirst().orElseThrow();
+        check(transforms.count()==2&&transforms.columns()==2&&transforms.componentsPerColumn()==2&&transforms.locationWidth()==4,"matrix array draw metadata");
+        var matrix=exe.inputs().stream().filter(i->i.name().equals("explicitMatrix")).findFirst().orElseThrow();
+        check(matrix.columns()==2&&matrix.componentsPerColumn()==3&&matrix.locationWidth()==2,"non-square matrix draw metadata");
+        check(new GlShaderProgramStore.Input(0,"legacy","vec3").count()==1,"three-argument Input constructor retained");
+        Set<Integer> nativeLocations=new HashSet<>();for(var d:decorations(exe.vertexSpirv()))if(d.kind==30)nativeLocations.add(d.value);
+        check(nativeLocations.equals(Set.of(0,1,2,3,5)),"real vertex SPIR-V location decorations agree with metadata: "+nativeLocations);
+        check(decorations(exe.vertexSpirv()).stream().anyMatch(d->d.kind==11&&d.value==1),"real vertex SPIR-V has PointSize builtin member");
+        apiError(0x501,()->store.getAttribLocation(p,null),"null attribute query");
+        apiError(0x502,()->store.getAttribLocation(v,"bound"),"shader object attribute query");
+        store.bindAttribLocation(p,10,"bound");check(store.getAttribLocation(p,"bound")==2&&store.currentExecutable()==exe,"binding change deferred until link");
+        store.linkProgram(p);check(store.getProgrami(p,0x8B82)==1,store.getProgramInfoLog(p,65536));
+        check(store.getAttribLocation(p,"bound")==10&&store.getAttribLocation(p,"explicitMatrix")==3&&!store.isExecutableLive(exe),"successful relink applies bindings and preserves explicit layout");
+        var relinked=store.currentExecutable();store.bindAttribLocation(p,3,"bound");store.linkProgram(p);
+        check(store.getProgrami(p,0x8B82)==0&&store.getProgramInfoLog(p,65536).contains("overlap"),"active prebind overlap fails link");
+        check(store.currentExecutable()==relinked&&store.isExecutableLive(relinked),"failed attribute link preserves old executable");
+        apiError(0x502,()->store.getAttribLocation(p,"bound"),"failed-link attribute query");
+        int edge=shader(store,0x8B31,"#version 450\nin mat4 matrices[4]; void main(){gl_Position=matrices[0]*matrices[1]*matrices[2]*matrices[3]*vec4(1);}");
+        int q=program(store,edge,f);store.useProgram(q);check(store.currentExecutable().inputs().get(0).locationWidth()==16,"exactly 16 matrix-array locations accepted");
+        store.bindAttribLocation(q,1,"matrices");store.linkProgram(q);check(store.getProgrami(q,0x8B82)==0&&store.getProgramInfoLog(q,65536).contains("16"),"matrix-array range overflow fails link");
+        int overflow=shader(store,0x8B31,"#version 450\nlayout(location=15) in mat2 m; void main(){gl_Position=vec4(m[0]+m[1],0,1);}");
+        int r=store.createProgram();store.attachShader(r,overflow);store.attachShader(r,f);store.linkProgram(r);
+        check(store.getProgrami(r,0x8B82)==0&&store.getProgramInfoLog(r,65536).contains("16"),"explicit matrix range overflow fails link");
+        String[] unsupportedDeclarations={"layout(location=1) out vec4 color;",
+                "layout(location=1) out vec4 value;","layout(location=1) uniform vec4 value;"};
+        for(int i=0;i<unsupportedDeclarations.length;i++) {
+            int unsupported=store.createShader(i==0?0x8B30:0x8B31);
+            store.shaderSource(unsupported,"#version 450\n"+unsupportedDeclarations[i]+" void main(){} ");store.compileShader(unsupported);
+            check(store.getShaderi(unsupported,0x8B81)==0&&store.getShaderInfoLog(unsupported,65536).contains("only for vertex inputs"),"unsupported explicit IO/uniform location rejected clearly: "+unsupportedDeclarations[i]);
+        }
+        store.bindAttribLocation(q,0,"matrices[0]");store.linkProgram(q);
+        check(store.getProgrami(q,0x8B82)==1&&store.getAttribLocation(q,"matrices")==0&&store.getAttribLocation(q,"matrices[3]")==12,"array first-element prebinding canonicalizes to base name");
+        int scalar=shader(store,0x8B31,"#version 450\nin float scalar; void main(){gl_Position=vec4(scalar);}");
+        int scalarProgram=program(store,scalar,f);
+        check(store.getAttribLocation(scalarProgram,"scalar")==0&&store.getAttribLocation(scalarProgram,"scalar[0]")==-1,"real scalar input has no array element zero");
+        for(String body:List.of("gl_Position=vec4(0);gl_PointSize=3.0;","gl_Position=vec4(gl_PointSize);")) {
+            int pointSize=store.createShader(0x8B31);store.shaderSource(pointSize,"#version 450\nvoid main(){"+body+"}");store.compileShader(pointSize);
+            check(store.getShaderi(pointSize,0x8B81)==0&&store.getShaderInfoLog(pointSize,65536).contains("fixed-size points only"),"user programmable point size must be rejected explicitly");
+        }
+        System.out.println("PASS native active vertex attributes, explicit/prebind/auto priority, contiguous ranges, matrix/array metadata and relink APIs");
+    }
     public static void main(String[] args)throws Exception{
         try(var store=new GlShaderProgramStore();var jar=new ZipFile(args[0])){
             var ids=new LinkedHashMap<String,Integer>();
@@ -170,6 +242,7 @@ public final class GlProgramNativeTest {
             int commentF=shader(store,0x8B30,"#version 150\nout vec4 color;\nuniform vec4 tint=vec4(30.0)/255.0; // real initializer\nvoid main(){color=tint;}");
             int comments=program(store,commentV,commentF);store.useProgram(comments);check(store.getUniformLocation(comments,"bogus")==-1,"comments are not declarations");check(Math.abs(store.currentExecutable().uniformData().getFloat(0)-30f/255f)<.00001,"constructor arithmetic defaults");
             testUniformBlocks(store);
+            testAttributes(store);
             System.out.println("PASS assertions="+assertions+" statistics="+store.statistics());
         }
     }

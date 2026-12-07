@@ -296,6 +296,7 @@ public abstract class Pipeline {
 
     public static class Builder {
         final VertexFormat vertexFormat;
+        final VertexInputLayout vertexInputLayout;
         final String shaderPath;
         List<UBO> UBOs;
         List<StorageBufferDescriptor> storageBuffers;
@@ -334,8 +335,17 @@ public abstract class Pipeline {
         Function<Uniform.Info, Supplier<MappedBuffer>> uniformSupplierGetter;
 
         public Builder(VertexFormat vertexFormat, String path) {
+            this(vertexFormat, null, path);
+        }
+
+        private Builder(VertexFormat vertexFormat, VertexInputLayout vertexInputLayout, String path) {
             this.vertexFormat = vertexFormat;
+            this.vertexInputLayout = vertexInputLayout;
             this.shaderPath = path;
+        }
+
+        public static Builder explicit(VertexInputLayout layout, String path) {
+            return new Builder(null, java.util.Objects.requireNonNull(layout, "layout"), path);
         }
 
         public Builder(VertexFormat vertexFormat) {

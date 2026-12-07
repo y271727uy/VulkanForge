@@ -11,7 +11,7 @@ import org.spongepowered.asm.mixin.Overwrite;
 
 @Mixin(GL30C.class)
 public class GL30CM {
-    private static int vulkanmod$vertexArrays;
+
 
     /**
      * @author
@@ -34,31 +34,29 @@ public class GL30CM {
 
     /**
      * @author
-     * @reason Route direct LWJGL GL30C vertex-array calls into the no-op compatibility path.
+     * @reason Route direct LWJGL GL30C vertex-array calls into the shared VAO compatibility semantics.
      */
     @Overwrite(remap = false)
     public static int glGenVertexArrays() {
-        return ++vulkanmod$vertexArrays;
+        return net.vulkanmod.gl.VkGlVertexArray.gen();
     }
 
     /**
      * @author
-     * @reason Route direct LWJGL GL30C vertex-array calls into the no-op compatibility path.
+     * @reason Route direct LWJGL GL30C vertex-array calls into the shared VAO compatibility semantics.
      */
     @Overwrite(remap = false)
     public static void glBindVertexArray(@NativeType("GLuint") int array) {
-        VRenderSystem.getCompatState().bindVertexArray(array);
+        net.vulkanmod.gl.VkGlVertexArray.bind(array);
     }
 
     /**
      * @author
-     * @reason Route direct LWJGL GL30C vertex-array calls into the no-op compatibility path.
+     * @reason Route direct LWJGL GL30C vertex-array calls into the shared VAO compatibility semantics.
      */
     @Overwrite(remap = false)
     public static void glDeleteVertexArrays(@NativeType("GLuint const *") int array) {
-        if (VRenderSystem.getCompatState().vertexArray() == array) {
-            VRenderSystem.getCompatState().bindVertexArray(0);
-        }
+        net.vulkanmod.gl.VkGlVertexArray.delete(array);
     }
 
     /**

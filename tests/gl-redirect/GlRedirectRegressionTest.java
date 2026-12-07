@@ -289,7 +289,7 @@ public final class GlRedirectRegressionTest implements Opcodes {
         Harness h = new Harness();
         ScriptObjectMirror data = (ScriptObjectMirror) h.engine.get("__mapping");
         ScriptObjectMirror mappings = (ScriptObjectMirror) data.get("mappings");
-        check(mappings.size() == 148, "full approved mapping count: " + mappings.size());
+        check(mappings.size() == 208, "full approved mapping count: " + mappings.size());
         ClassNode node = newClass(FIXTURE);
         List<String> names = new ArrayList<>();
         List<String> descriptors = new ArrayList<>();
@@ -326,8 +326,8 @@ public final class GlRedirectRegressionTest implements Opcodes {
             lambda.instructions.add(new InsnNode(ARETURN));
         }
         h.transform(node);
-        check(redirectedCount(node) == 298, "all 148 sources direct/LDC plus two original-style shader create indy handles");
-        check(summaryCounter(2) == 148 && summaryCounter(3) == 148 && summaryCounter(5) == 0,
+        check(redirectedCount(node) == names.size() * 2 + 2, "all sources direct/LDC plus two original-style shader create indy handles");
+        check(summaryCounter(2) == names.size() && summaryCounter(3) == names.size() && summaryCounter(5) == 0,
                 "complete surface summary includes exact MC source aliases");
         byte[] classfile = bytes(node);
         StringWriter errors = new StringWriter();
@@ -390,6 +390,7 @@ public final class GlRedirectRegressionTest implements Opcodes {
         if (type == org.lwjgl.opengl.GLDebugMessageCallbackI.class) return null;
         if (type == CharSequence.class) return "uniform-name";
         if (type == java.nio.FloatBuffer.class) return java.nio.FloatBuffer.allocate(16);
+        if (type == java.nio.ShortBuffer.class) return java.nio.ShortBuffer.allocate(4);
         if (type == java.nio.IntBuffer.class) return java.nio.IntBuffer.allocate(4);
         if (type == float[].class) return new float[]{1.25f, -2.5f};
         if (type == int[].class) return new int[]{17, -23};

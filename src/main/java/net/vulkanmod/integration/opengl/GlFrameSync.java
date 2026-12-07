@@ -34,6 +34,15 @@ public final class GlFrameSync {
         boolean scissor = state.scissorEnabled();
         boolean cull = state.cullEnabled();
         Renderer.Scissor physicalScissor = Renderer.getScissor();
+        // Outside a frame flushForReadback is a no-op. Submit pending uploads and wait for
+        // the device explicitly, otherwise a fence could claim completion of an in-flight frame.
+        if (!Renderer.isRecording()) {
+            renderer.submitUploads();
+            int result = org.lwjgl.vulkan.VK10.vkDeviceWaitIdle(net.vulkanmod.vulkan.device.DeviceManager.vkDevice);
+            if (result != org.lwjgl.vulkan.VK10.VK_SUCCESS)
+                throw new IllegalStateException("GL completion device wait failed: " + result);
+            return afterCompletion.get();
+        }
         // Submits and waits all recorded draws, then leaves a fresh command buffer without a pass.
         renderer.flushForReadback();
         try {

@@ -26,6 +26,8 @@ public class GraphicsPipeline extends Pipeline {
 
     private final VertexFormat vertexFormat;
     public VertexFormat getVertexFormat() { return vertexFormat; }
+    private final VertexInputLayout vertexInputLayout;
+    public VertexInputLayout getVertexInputLayout() { return vertexInputLayout; }
     private final VertexInputDescription vertexInputDescription;
 
     private long vertShaderModule = 0;
@@ -48,9 +50,12 @@ public class GraphicsPipeline extends Pipeline {
         this.imageDescriptors = builder.imageDescriptors;
         this.pushConstants = builder.pushConstants;
         this.vertexFormat = builder.vertexFormat;
+        this.vertexInputLayout = builder.vertexInputLayout;
         this.frontFace = builder.frontFace;
         this.tessellationPatchControlPoints = builder.tessellationPatchControlPoints;
-        this.vertexInputDescription = new VertexInputDescription(this.vertexFormat);
+        this.vertexInputDescription = this.vertexInputLayout != null
+                ? new VertexInputDescription(this.vertexInputLayout)
+                : new VertexInputDescription(this.vertexFormat);
 
         createDescriptorSetLayout();
         createPipelineLayout();
@@ -364,8 +369,17 @@ public class GraphicsPipeline extends Pipeline {
         final VkVertexInputAttributeDescription.Buffer attributeDescriptions;
         final VkVertexInputBindingDescription.Buffer bindingDescriptions;
 
+        VertexInputDescription(VertexInputLayout layout) {
+            this.bindingDescriptions = layout.bindings().isEmpty() ? null
+                    : VkVertexInputBindingDescription.calloc(layout.bindings().size());
+            this.attributeDescriptions = layout.attributes().isEmpty() ? null
+                    : VkVertexInputAttributeDescription.calloc(layout.attributes().size());
+            if (this.bindingDescriptions != null) layout.fillBindings(this.bindingDescriptions);
+            if (this.attributeDescriptions != null) layout.fillAttributes(this.attributeDescriptions);
+        }
+
         VertexInputDescription(VertexFormat vertexFormat) {
-            if (!vertexFormat.getElements().isEmpty()) {
+            if (vertexFormat != null && !vertexFormat.getElements().isEmpty()) {
                 this.bindingDescriptions = getBindingDescription(vertexFormat);
                 this.attributeDescriptions = getAttributeDescriptions(vertexFormat);
             }
@@ -378,6 +392,8 @@ public class GraphicsPipeline extends Pipeline {
         void cleanUp() {
             if (this.bindingDescriptions != null) {
                 MemoryUtil.memFree(this.bindingDescriptions);
+            }
+            if (this.attributeDescriptions != null) {
                 MemoryUtil.memFree(this.attributeDescriptions);
             }
         }

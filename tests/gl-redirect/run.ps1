@@ -72,11 +72,19 @@ foreach ($filename in @('lwjgl-3.3.1.jar', 'lwjgl-3.3.1-natives-windows.jar')) {
     if ($matches.Count -ne 1) { throw "Expected exactly one cached $filename; found $($matches.Count). No downloads attempted." }
     $bufferDependencies += $matches[0].FullName
 }
+$coordinate = Join-Path $cache 'org.lwjgl/lwjgl-vulkan/3.3.1'
+$matches = @(Get-ChildItem -LiteralPath $coordinate -Recurse -File | Where-Object Name -eq 'lwjgl-vulkan-3.3.1.jar')
+if ($matches.Count -ne 1) { throw 'Expected one cached lwjgl-vulkan jar; no downloads attempted.' }
+$bufferDependencies += $matches[0].FullName
 $bufferClasses = Join-Path $output ('buffer-classes-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $bufferClasses -Force | Out-Null
 $bufferSources = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'buffer-stubs') -Recurse -File -Filter '*.java' | ForEach-Object FullName)
 $bufferSources += @('src/main/java/net/vulkanmod/gl/VkGlBuffer.java',
     'src/main/java/net/vulkanmod/gl/GlBufferLimits.java',
+    'src/main/java/net/vulkanmod/gl/VkGlVertexArray.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlVertexDraw.java',
+    'src/main/java/net/vulkanmod/vulkan/shader/VertexInputLayout.java',
+    'tests/gl-redirect/VertexSemanticRegressionTest.java',
     'src/main/java/net/vulkanmod/integration/opengl/GlCompatErrors.java',
     'src/main/java/net/vulkanmod/integration/opengl/GlCompatStrings.java',
     'src/main/java/net/vulkanmod/integration/opengl/GlBufferUniformBlock.java',
@@ -92,4 +100,8 @@ if ($LASTEXITCODE -ne 0) { throw "Buffer semantic regression execution failed ($
 Write-Host "Real buffer classes retained at $bufferClasses"
 & $Java '-ea' '-Xverify:all' '-cp' $bufferClasses 'net.vulkanmod.integration.opengl.shader.UniformBlockLayoutRegressionTest'
 if ($LASTEXITCODE -ne 0) { throw "Uniform block layout regression failed ($LASTEXITCODE)" }
-Write-Host 'PASS all GL redirect and buffer/UBO semantic regressions'
+& $Java '-ea' '-Xverify:all' '-cp' ($bufferClasses + [IO.Path]::PathSeparator + $bufferClasspath) 'test.glredirect.VertexSemanticRegressionTest'
+if ($LASTEXITCODE -ne 0) { throw "Vertex semantic regression failed ($LASTEXITCODE)" }
+& (Join-Path $repo 'tests/gl-sync/run.ps1') -Javac $Javac -Java $Java -GradleUserHome $GradleUserHome
+& (Join-Path $repo 'tests/gl-native-draw/run.ps1') -Javac $Javac -Java $Java -GradleUserHome $GradleUserHome
+Write-Host 'PASS all GL redirect, buffer/UBO, vertex and sync semantic regressions'

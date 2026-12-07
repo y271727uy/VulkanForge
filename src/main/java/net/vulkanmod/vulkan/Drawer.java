@@ -104,6 +104,7 @@ public class Drawer {
         boolean measuredCreateUpload = net.vulkanmod.dev.CreateFallbackPerfProbe.beginDynamicRawUpload();
         try {
             if (Renderer.getInstance().getBoundPipeline() instanceof net.vulkanmod.vulkan.shader.GraphicsPipeline graphics
+                    && graphics.getVertexFormat() != null
                     && net.vulkanmod.render.vertex.ShaderEntityVertices.extended(graphics.getVertexFormat())) {
                 ByteBuffer expanded = net.vulkanmod.render.vertex.ShaderEntityVertices.expand(vertexData, mode, vertexCount, vertexFormat);
                 try { vertexBuffer.copyBuffer(expanded, expanded.remaining()); }
@@ -141,6 +142,94 @@ public class Drawer {
             else {
                 draw(vertexBuffer, vertexCount);
             }
+        }
+    }
+
+    /**
+     * Draws already-packed native streams: vertex binding 0, instance binding 1.
+     * The caller supplies layout-compatible strides/data (including canonical 16-byte
+     * attribute slots); this method performs no Minecraft conversion or expansion.
+     * firstVertex is the native firstVertex, or vertexOffset for indexed draws.
+     * Input buffer positions and limits are preserved. indexType is a VK_INDEX_TYPE_* value.
+     */
+    public void drawExplicit(ByteBuffer vertices, ByteBuffer instances, ByteBuffer indices,
+                             int vertexCount, int firstVertex, int indexCount, int indexType,
+                             int instanceCount, boolean hasVertexBinding, boolean hasInstanceBinding) {
+        if (vertexCount < 0 || firstVertex < 0 || indexCount < 0 || instanceCount < 0) {
+            throw new IllegalArgumentException("Negative explicit draw argument");
+        }
+        if (indices == null && indexCount != 0) {
+            throw new IllegalArgumentException("Explicit index count requires index data");
+        }
+        final int indexSize;
+        if (indices != null) {
+            indexSize = switch (indexType) {
+                case VK_INDEX_TYPE_UINT16 -> 2;
+                case VK_INDEX_TYPE_UINT32 -> 4;
+                default -> throw new IllegalArgumentException("Unsupported native index type " + indexType);
+            };
+            if ((long) indexCount * indexSize > indices.remaining()) {
+                throw new IllegalArgumentException("Insufficient explicit index data");
+            }
+        } else {
+            indexSize = 0;
+        }
+        if (instanceCount == 0 || (indices == null ? vertexCount == 0 : indexCount == 0)) {
+            return;
+        }
+        if ((hasVertexBinding && (vertices == null || !vertices.hasRemaining()))
+                || (hasInstanceBinding && (instances == null || !instances.hasRemaining()))) {
+            throw new IllegalArgumentException("Missing explicit vertex/instance stream");
+        }
+        int vertexBytes = hasVertexBinding ? vertices.remaining() : 0;
+        int instanceBytes = hasInstanceBinding ? instances.remaining() : 0;
+        int totalBytes = Math.addExact(vertexBytes, instanceBytes);
+        VertexBuffer vertexBuffer = this.vertexBuffers[this.currentFrame];
+        long vertexOffset = 0L;
+        long vertexBufferId = 0L;
+        if (totalBytes != 0) {
+            // Exactly one copy/growth decision for both streams: a later instance copy
+            // must never invalidate the VkBuffer captured for the vertex stream.
+            ByteBuffer combined = MemoryUtil.memAlloc(totalBytes);
+            try {
+                if (hasVertexBinding) combined.put(vertices.duplicate());
+                if (hasInstanceBinding) combined.put(instances.duplicate());
+                combined.flip();
+                int alignedOffset = Math.toIntExact((vertexBuffer.getUsedBytes() + 15L) & ~15L);
+                vertexBuffer.copyBuffer(combined, totalBytes, alignedOffset);
+                vertexOffset = vertexBuffer.getOffset();
+                vertexBufferId = vertexBuffer.getId();
+            } finally {
+                MemoryUtil.memFree(combined);
+            }
+        }
+        VkCommandBuffer commandBuffer = Renderer.getCommandBuffer();
+        try (org.lwjgl.system.MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) {
+            if (hasVertexBinding) {
+                vkCmdBindVertexBuffers(commandBuffer, 0, stack.longs(vertexBufferId), stack.longs(vertexOffset));
+            }
+            if (hasInstanceBinding) {
+                vkCmdBindVertexBuffers(commandBuffer, 1, stack.longs(vertexBufferId),
+                        stack.longs(vertexOffset + vertexBytes));
+            }
+        }
+        if (indices != null) {
+            IndexBuffer indexBuffer = this.indexBuffers[this.currentFrame];
+            int alignedOffset = Math.toIntExact((indexBuffer.getUsedBytes() + 3L) & ~3L);
+            indexBuffer.copyBuffer(indices.duplicate(), Math.multiplyExact(indexCount, indexSize), alignedOffset);
+            bindIndexBuffer(commandBuffer, indexBuffer, indexType);
+        }
+        net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.DRAWS);
+        net.vulkanmod.dev.PerformanceProbe.Cpu drawScope = net.vulkanmod.dev.PerformanceProbe.drawScope();
+        long commandStart = net.vulkanmod.dev.PerformanceProbe.start(drawScope);
+        try {
+            if (indices != null) {
+                vkCmdDrawIndexed(commandBuffer, indexCount, instanceCount, 0, firstVertex, 0);
+            } else {
+                vkCmdDraw(commandBuffer, vertexCount, instanceCount, firstVertex, 0);
+            }
+        } finally {
+            net.vulkanmod.dev.PerformanceProbe.stop(drawScope, commandStart);
         }
     }
 

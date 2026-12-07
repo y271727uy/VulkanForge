@@ -133,15 +133,18 @@ public final class DispatchRegressionTest {
                         ? (org.lwjgl.opengl.GLDebugMessageCallbackI) (a, b, c, d, e, f, g) -> { }
                         : type == float[].class ? new float[]{1.25f, -2.5f}
                         : type == int[].class ? new int[]{19, -31}
+                        : type == java.nio.ShortBuffer.class ? java.nio.ShortBuffer.allocate(4)
                         : type == java.nio.IntBuffer.class ? java.nio.IntBuffer.allocate(4) : null;
                 if (args[i] == null) throw new AssertionError("Unhandled service argument: " + type);
             }
             // Status zero is a legitimate compile/link result returned by the real service, not a dispatch fault.
             GlProgramRuntime.intResult = 0;
+            GlProgramRuntime.longResult = 0;
             var before = GlCallsiteDispatch.diagnostics(name);
             Object result = invoke(method, args, null);
             delta(before, name, 1, 1, 0, 0, 0);
             if (method.getReturnType() == int.class) check(result.equals(0), name + " preserves real zero/false result");
+            if (method.getReturnType() == long.class) check(result.equals(0L), name + " preserves long handle zero");
             if (method.getReturnType() == boolean.class) check(result.equals(false), name + " preserves real false result");
             if (method.getReturnType() == java.nio.ByteBuffer.class) check(result == GlCoreFunctions.MAPPED, name + " returns the service buffer");
             if (!legacy.contains(name) && !java.util.Set.of("glEnable", "glDisable", "glLogicOp", "glReadPixels").contains(name)) {
@@ -149,6 +152,12 @@ public final class DispatchRegressionTest {
                         name + " forwards to the same-named service with unchanged arguments");
             }
             if (method.getReturnType() == String.class) check(result.equals(GlProgramRuntime.stringResult), name + " preserves diagnostics");
+            if (method.getReturnType() == long.class) {
+                GlProgramRuntime.longResult = 0x123456789abcdefL;
+                before = GlCallsiteDispatch.diagnostics(name);
+                check(invoke(method, args, null).equals(GlProgramRuntime.longResult), name + " preserves all 64 handle bits");
+                delta(before, name, 1, 1, 0, 0, 0);
+            }
             RenderSystem.onRenderThread = false;
             before = GlCallsiteDispatch.diagnostics(name);
             invoke(method, args, IllegalStateException.class);
@@ -181,8 +190,8 @@ public final class DispatchRegressionTest {
             }
         }
         GlProgramRuntime.intResult = 73;
-        // 29 audited program/state services + getCapabilities + 91 generated LWJGL-shaped adapters.
-        check(methods == 143, "all 143 strict services exercised: " + methods);
+        // 29 audited program/state services + getCapabilities + 173 generated LWJGL-shaped adapters.
+        check(methods == 203, "all 203 strict services exercised: " + methods);
     }
 
     private static void testCapabilities() {

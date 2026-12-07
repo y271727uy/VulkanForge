@@ -61,6 +61,7 @@ public final class GlCompatQueries {
 
     public static int scalar(int pname) {
         switch (pname) {
+            case GL20.GL_MAX_VERTEX_ATTRIBS: return net.vulkanmod.gl.VkGlVertexArray.MAX_ATTRIBUTES;
             case GL31.GL_UNIFORM_BUFFER_BINDING: return VkGlBuffer.getUniformBufferBinding();
             case GL31.GL_MAX_UNIFORM_BUFFER_BINDINGS: return GlBufferLimits.UNIFORM_BUFFER_BINDINGS;
             case GL31.GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT: return GlBufferLimits.UNIFORM_BUFFER_OFFSET_ALIGNMENT;
@@ -86,7 +87,7 @@ public final class GlCompatQueries {
     }
 
     private static boolean isSupportedScalar(int pname) {
-        return pname == GL31.GL_UNIFORM_BUFFER_BINDING || pname == GL31.GL_MAX_UNIFORM_BUFFER_BINDINGS
+        return pname == GL20.GL_MAX_VERTEX_ATTRIBS || pname == GL31.GL_UNIFORM_BUFFER_BINDING || pname == GL31.GL_MAX_UNIFORM_BUFFER_BINDINGS
                 || pname == GL31.GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT || pname == GL31.GL_MAX_UNIFORM_BLOCK_SIZE
                 || pname == GL31.GL_MAX_VERTEX_UNIFORM_BLOCKS || pname == GL31.GL_MAX_FRAGMENT_UNIFORM_BLOCKS
                 || pname == GL31.GL_MAX_COMBINED_UNIFORM_BLOCKS

@@ -12,6 +12,8 @@ import org.lwjgl.system.MemoryUtil;
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
+import java.nio.ShortBuffer;
+import net.vulkanmod.gl.VkGlVertexArray;
 
 /**
  * LWJGL-shaped adapters over the shared GL semantics ({@link GlCompatFunctions} and the {@code VkGl*} objects).
@@ -25,7 +27,7 @@ public final class GlCoreFunctions {
     private static final int GL_NICEST = 0x1102;
     private static final int GL_INFO_LOG_LENGTH = 0x8B84;
     private static final int MAX_TEXTURE_UNITS = 32; // GlCompatState's texture unit count
-    private static int vertexArrays;
+
 
     private GlCoreFunctions() {
     }
@@ -202,13 +204,71 @@ public final class GlCoreFunctions {
     public static void glRenderbufferStorage(int target, int internalFormat, int width, int height) { GlCompatFunctions.renderbufferStorage(target, internalFormat, width, height); }
     public static void glDeleteRenderbuffers(int renderbuffer) { if (renderbuffer != 0) VkGlRenderbuffer.deleteRenderbuffer(renderbuffer); }
 
-    /** Vertex array objects are binding names only here; attribute state is not yet part of the compat layer. */
-    public static int glGenVertexArrays() { return ++vertexArrays; }
-    public static void glBindVertexArray(int array) { VRenderSystem.getCompatState().bindVertexArray(array); }
+    // --- vertex specification and native draws -------------------------------------------------------------
+    public static int glGenVertexArrays() { return VkGlVertexArray.gen(); }
+    public static void glGenVertexArrays(IntBuffer arrays) { VkGlVertexArray.gen(arrays); }
+    public static void nglGenVertexArrays(int count, long arrays) { VkGlVertexArray.gen(count, arrays); }
+    public static void glBindVertexArray(int array) { VkGlVertexArray.bind(array); }
+    public static boolean glIsVertexArray(int array) { return VkGlVertexArray.is(array); }
+    public static void glDeleteVertexArrays(int array) { VkGlVertexArray.delete(array); }
+    public static void glDeleteVertexArrays(IntBuffer arrays) { VkGlVertexArray.delete(arrays); }
+    public static void nglDeleteVertexArrays(int count, long arrays) { VkGlVertexArray.delete(count, arrays); }
+    public static void glVertexAttribPointer(int index, int size, int type, boolean normalized, int stride, long offset) { VkGlVertexArray.pointer(index, size, type, normalized, false, stride, offset); }
+    public static void nglVertexAttribPointer(int index, int size, int type, boolean normalized, int stride, long offset) { VkGlVertexArray.pointer(index, size, type, normalized, false, stride, offset); }
+    public static void glVertexAttribIPointer(int index, int size, int type, int stride, long offset) { VkGlVertexArray.pointer(index, size, type, false, true, stride, offset); }
+    public static void nglVertexAttribIPointer(int index, int size, int type, int stride, long offset) { VkGlVertexArray.pointer(index, size, type, false, true, stride, offset); }
+    public static void glEnableVertexAttribArray(int index) { VkGlVertexArray.enable(index, true); }
+    public static void glDisableVertexAttribArray(int index) { VkGlVertexArray.enable(index, false); }
+    public static void glVertexAttribDivisor(int index, int divisor) { VkGlVertexArray.divisor(index, divisor); }
+    public static int glGetAttribLocation(int program, CharSequence name) { return GlProgramRuntime.glGetAttribLocation(program, name); }
+    public static void glBindAttribLocation(int program, int index, CharSequence name) { GlProgramRuntime.glBindAttribLocation(program, index, name); }
+    public static void glDrawArrays(int mode, int first, int count) { GlProgramRuntime.drawNative(mode, first, count, false, 0, 0, 1, 0); }
+    public static void glDrawArraysInstanced(int mode, int first, int count, int instances) { GlProgramRuntime.drawNative(mode, first, count, false, 0, 0, instances, 0); }
+    public static void glDrawElements(int mode, int count, int type, long indices) { GlProgramRuntime.drawNative(mode, 0, count, true, type, indices, 1, 0); }
+    public static void nglDrawElements(int mode, int count, int type, long indices) { GlProgramRuntime.drawNative(mode, 0, count, true, type, indices, 1, 0); }
+    public static void glDrawElementsInstanced(int mode, int count, int type, long indices, int instances) { GlProgramRuntime.drawNative(mode, 0, count, true, type, indices, instances, 0); }
+    public static void nglDrawElementsInstanced(int mode, int count, int type, long indices, int instances) { GlProgramRuntime.drawNative(mode, 0, count, true, type, indices, instances, 0); }
+    public static void glDrawElementsBaseVertex(int mode, int count, int type, long indices, int baseVertex) { GlProgramRuntime.drawNative(mode, 0, count, true, type, indices, 1, baseVertex); }
+    public static void nglDrawElementsBaseVertex(int mode, int count, int type, long indices, int baseVertex) { GlProgramRuntime.drawNative(mode, 0, count, true, type, indices, 1, baseVertex); }
+    public static void glDrawElementsInstancedBaseVertex(int mode, int count, int type, long indices, int instances, int baseVertex) { GlProgramRuntime.drawNative(mode, 0, count, true, type, indices, instances, baseVertex); }
+    public static void nglDrawElementsInstancedBaseVertex(int mode, int count, int type, long indices, int instances, int baseVertex) { GlProgramRuntime.drawNative(mode, 0, count, true, type, indices, instances, baseVertex); }
+    public static void glVertexAttribPointer(int index, int size, int type, boolean normalized, int stride, ByteBuffer data) { GlVertexDraw.rejectClientArray(); }
+    public static void glVertexAttribIPointer(int index, int size, int type, int stride, ByteBuffer data) { GlVertexDraw.rejectClientArray(); }
+    public static void glVertexAttribPointer(int index, int size, int type, boolean normalized, int stride, ShortBuffer data) { GlVertexDraw.rejectClientArray(); }
+    public static void glVertexAttribIPointer(int index, int size, int type, int stride, ShortBuffer data) { GlVertexDraw.rejectClientArray(); }
+    public static void glVertexAttribPointer(int index, int size, int type, boolean normalized, int stride, IntBuffer data) { GlVertexDraw.rejectClientArray(); }
+    public static void glVertexAttribIPointer(int index, int size, int type, int stride, IntBuffer data) { GlVertexDraw.rejectClientArray(); }
+    public static void glVertexAttribPointer(int index, int size, int type, boolean normalized, int stride, FloatBuffer data) { GlVertexDraw.rejectClientArray(); }
+    public static void glDrawElements(int mode, int type, ByteBuffer indices) { GlVertexDraw.rejectClientArray(); }
+    public static void glDrawElements(int mode, ByteBuffer indices) { GlVertexDraw.rejectClientArray(); }
+    public static void glDrawElements(int mode, ShortBuffer indices) { GlVertexDraw.rejectClientArray(); }
+    public static void glDrawElements(int mode, IntBuffer indices) { GlVertexDraw.rejectClientArray(); }
+    public static void glDrawElementsInstanced(int mode, int type, ByteBuffer indices, int instances) { GlVertexDraw.rejectClientArray(); }
+    public static void glDrawElementsInstanced(int mode, ByteBuffer indices, int instances) { GlVertexDraw.rejectClientArray(); }
+    public static void glDrawElementsInstanced(int mode, ShortBuffer indices, int instances) { GlVertexDraw.rejectClientArray(); }
+    public static void glDrawElementsInstanced(int mode, IntBuffer indices, int instances) { GlVertexDraw.rejectClientArray(); }
+    public static void glDrawElementsBaseVertex(int mode, int type, ByteBuffer indices, int baseVertex) { GlVertexDraw.rejectClientArray(); }
+    public static void glDrawElementsBaseVertex(int mode, ByteBuffer indices, int baseVertex) { GlVertexDraw.rejectClientArray(); }
+    public static void glDrawElementsBaseVertex(int mode, ShortBuffer indices, int baseVertex) { GlVertexDraw.rejectClientArray(); }
+    public static void glDrawElementsBaseVertex(int mode, IntBuffer indices, int baseVertex) { GlVertexDraw.rejectClientArray(); }
+    public static void glDrawElementsInstancedBaseVertex(int mode, int type, ByteBuffer indices, int instances, int baseVertex) { GlVertexDraw.rejectClientArray(); }
+    public static void glDrawElementsInstancedBaseVertex(int mode, ByteBuffer indices, int instances, int baseVertex) { GlVertexDraw.rejectClientArray(); }
+    public static void glDrawElementsInstancedBaseVertex(int mode, ShortBuffer indices, int instances, int baseVertex) { GlVertexDraw.rejectClientArray(); }
+    public static void glDrawElementsInstancedBaseVertex(int mode, IntBuffer indices, int instances, int baseVertex) { GlVertexDraw.rejectClientArray(); }
 
-    public static void glDeleteVertexArrays(int array) {
-        if (array != 0 && VRenderSystem.getCompatState().vertexArray() == array) VRenderSystem.getCompatState().bindVertexArray(0);
-    }
+    public static long glFenceSync(int condition, int flags) { return GlSyncObjects.glFenceSync(condition, flags); }
+    public static int glClientWaitSync(long sync, int flags, long timeout) { return GlSyncObjects.glClientWaitSync(sync, flags, timeout); }
+    public static int nglClientWaitSync(long sync, int flags, long timeout) { return GlSyncObjects.glClientWaitSync(sync, flags, timeout); }
+    public static void glWaitSync(long sync, int flags, long timeout) { GlSyncObjects.glWaitSync(sync, flags, timeout); }
+    public static void nglWaitSync(long sync, int flags, long timeout) { GlSyncObjects.glWaitSync(sync, flags, timeout); }
+    public static void nglDeleteSync(long sync) { GlSyncObjects.glDeleteSync(sync); }
+    public static boolean nglIsSync(long sync) { return GlSyncObjects.glIsSync(sync); }
+    public static void glDeleteSync(long sync) { GlSyncObjects.glDeleteSync(sync); }
+    public static boolean glIsSync(long sync) { return GlSyncObjects.glIsSync(sync); }
+    public static void glGetSynciv(long sync, int pname, IntBuffer length, IntBuffer values) { GlSyncObjects.glGetSynciv(sync, pname, length, values); }
+    public static void glGetSynciv(long sync, int pname, int[] length, int[] values) { GlSyncObjects.glGetSynciv(sync, pname, length, values); }
+    public static void nglGetSynciv(long sync, int pname, int bufSize, long length, long values) { GlSyncObjects.nglGetSynciv(sync, pname, bufSize, length, values); }
+    public static int glGetSynci(long sync, int pname, IntBuffer length) { return GlSyncObjects.glGetSynci(sync, pname, length); }
 
     // --- synchronisation, identification, programs, stencil, samplers ----------------------------------------------
     /** Recorded work is submitted at frame end at the latest, which is all glFlush promises. */

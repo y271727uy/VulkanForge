@@ -6,6 +6,7 @@ public final class GlProgramRuntime {
     public static RuntimeException failure;
     public static LinkageError linkageFailure;
     public static int intResult = 73;
+    public static long longResult = 0x123456789abcdefL;
     public static String stringResult = "real-service-log";
     private static void call(String function, Object... args) {
         lastFunction = function; lastArgs = args;
