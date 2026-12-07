@@ -72,6 +72,91 @@ public abstract class ImageUtil {
         }
     }
 
+    /**
+     * Synchronous depth-aspect-only copy. Caller must first submit all rendering that writes this image.
+     * Combined depth/stencil formats copy only the depth plane (D32 -> 4 bytes, D24 -> 4, D16 -> 2).
+     * Coordinates are Vulkan image coordinates, not GL coordinates. No renderer/pass is started here.
+     */
+    public static java.nio.ByteBuffer downloadDepthPixel(VulkanImage image, int x, int y) {
+        if (image == null || (image.aspect & VK_IMAGE_ASPECT_DEPTH_BIT) == 0)
+            throw new IllegalArgumentException("A real depth image is required");
+        if ((image.usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) == 0)
+            throw new IllegalStateException("Depth image lacks TRANSFER_SRC usage: " + image.name);
+        if (x < 0 || y < 0 || x >= image.width || y >= image.height)
+            throw new IndexOutOfBoundsException("Depth pixel is outside the image");
+        int bytes = switch (image.format) {
+            case VK_FORMAT_D32_SFLOAT, VK_FORMAT_D32_SFLOAT_S8_UINT, VK_FORMAT_D24_UNORM_S8_UINT -> 4;
+            case VK_FORMAT_D16_UNORM -> 2;
+            default -> throw new UnsupportedOperationException("Unsupported depth copy format: " + image.format);
+        };
+        int previousLayout = image.getCurrentLayout(0);
+        if (previousLayout == VK_IMAGE_LAYOUT_UNDEFINED)
+            throw new IllegalStateException("Cannot read undefined depth image contents");
+        long buffer = 0L;
+        long allocation = 0L;
+        CommandPool.CommandBuffer commands = null;
+        boolean submitted = false;
+        boolean completed = false;
+        try (MemoryStack stack = stackPush()) {
+            LongBuffer pBuffer = stack.mallocLong(1);
+            PointerBuffer pAllocation = stack.mallocPointer(1);
+            MemoryManager.getInstance().createBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, pBuffer, pAllocation);
+            buffer = pBuffer.get(0);
+            allocation = pAllocation.get(0);
+            commands = DeviceManager.getGraphicsQueue().beginCommands();
+            VkCommandBuffer commandBuffer = commands.getHandle();
+            // Combined depth/stencil layout transitions cover both aspects, while the copy covers DEPTH only.
+            image.transitionImageLayout(stack, commandBuffer, 0, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            VkBufferImageCopy.Buffer region = VkBufferImageCopy.calloc(1, stack);
+            region.bufferOffset(0).bufferRowLength(0).bufferImageHeight(0);
+            region.imageSubresource().aspectMask(VK_IMAGE_ASPECT_DEPTH_BIT).mipLevel(0).baseArrayLayer(0).layerCount(1);
+            region.imageOffset().set(x, y, 0);
+            region.imageExtent().set(1, 1, 1);
+            vkCmdCopyImageToBuffer(commandBuffer, image.getId(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, region);
+            VkBufferMemoryBarrier.Buffer hostBarrier = VkBufferMemoryBarrier.calloc(1, stack);
+            hostBarrier.sType$Default().srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT).dstAccessMask(VK_ACCESS_HOST_READ_BIT)
+                    .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                    .buffer(buffer).offset(0).size(bytes);
+            vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                    0, null, hostBarrier, null);
+            image.transitionImageLayout(stack, commandBuffer, 0, previousLayout);
+            checkDepthResult(vkEndCommandBuffer(commandBuffer), "end depth copy command buffer");
+            checkDepthResult(vkResetFences(DeviceManager.vkDevice, commands.getFence()), "reset depth copy fence");
+            VkSubmitInfo submit = VkSubmitInfo.calloc(stack).sType$Default().pCommandBuffers(stack.pointers(commandBuffer));
+            checkDepthResult(vkQueueSubmit(DeviceManager.getGraphicsQueue().vkQueue(), submit, commands.getFence()),
+                    "submit depth copy");
+            submitted = true;
+            checkDepthResult(vkWaitForFences(DeviceManager.vkDevice, commands.getFence(), true, VUtil.UINT64_MAX),
+                    "wait depth copy fence");
+            completed = true;
+            PointerBuffer mapped = stack.mallocPointer(1);
+            checkDepthResult(org.lwjgl.util.vma.Vma.vmaMapMemory(net.vulkanmod.vulkan.Vulkan.getAllocator(), allocation, mapped),
+                    "map depth staging");
+            try {
+                java.nio.ByteBuffer result = java.nio.ByteBuffer.allocate(bytes).order(java.nio.ByteOrder.nativeOrder());
+                result.put(org.lwjgl.system.MemoryUtil.memByteBuffer(mapped.get(0), bytes)).flip();
+                return result;
+            } finally {
+                org.lwjgl.util.vma.Vma.vmaUnmapMemory(net.vulkanmod.vulkan.Vulkan.getAllocator(), allocation);
+            }
+        } finally {
+            // Never free a staging allocation or recycle a command buffer while a submitted copy may still use it.
+            // A failed fence wait is fatal; retain those resources for device teardown rather than use-after-free.
+            if (!submitted || completed) {
+                if (buffer != 0L) MemoryManager.freeBuffer(buffer, allocation);
+                if (commands != null) {
+                    vkResetCommandBuffer(commands.getHandle(), 0);
+                    commands.reset();
+                }
+            }
+        }
+    }
+
+    private static void checkDepthResult(int result, String operation) {
+        if (result != VK_SUCCESS) throw new IllegalStateException(operation + " failed with VkResult " + result);
+    }
+
     public static void copyImageToBuffer(VulkanImage image, Buffer buffer, int mipLevel,
                                          int width, int height, int xOffset, int yOffset,
                                          int bufferOffset, int bufferRowLength, int bufferImageHeight) {

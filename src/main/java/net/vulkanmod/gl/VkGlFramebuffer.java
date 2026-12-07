@@ -342,6 +342,22 @@ public class VkGlFramebuffer {
         return renderer.getSwapChain() != null ? renderer.getSwapChain().getColorAttachment() : null;
     }
 
+    /** Exact GL read target, independent of the currently bound draw target. */
+    public static VulkanImage getReadDepthAttachment() {
+        int readId = VRenderSystem.getCompatState().readFramebuffer();
+        if (readId != 0) {
+            VkGlFramebuffer framebuffer = map.get(readId);
+            return framebuffer == null ? null : framebuffer.depthAttachment;
+        }
+        Renderer renderer = Renderer.getInstance();
+        if (renderer == null) return null;
+        if (renderer.getMainPass() != null
+                && renderer.getMainPass().getDepthAttachment() instanceof net.vulkanmod.render.engine.VkGpuTexture texture) {
+            return texture.getVulkanImage();
+        }
+        return renderer.getSwapChain() == null ? null : renderer.getSwapChain().getDepthAttachment();
+    }
+
     public static VkGlFramebuffer getFramebuffer(int id) {
         return map.get(id);
     }

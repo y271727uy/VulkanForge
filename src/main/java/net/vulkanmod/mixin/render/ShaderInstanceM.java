@@ -164,6 +164,7 @@ public abstract class ShaderInstanceM implements ShaderMixed {
     @Overwrite
     public void apply() {
         RenderSystem.assertOnRenderThread();
+        net.vulkanmod.integration.opengl.GlProgramRuntime.minecraftShaderSelected();
         this.blend.apply();
 
         var renderer = net.vulkanmod.vulkan.Renderer.getInstance();
@@ -248,10 +249,10 @@ public abstract class ShaderInstanceM implements ShaderMixed {
         converter.process(vertexSource, fragmentSource);
 
         UBO ubo = converter.getUBO();
-        this.vulkanmod$setUniformSuppliers(ubo);
+        if (ubo != null) this.vulkanmod$setUniformSuppliers(ubo);
 
         Pipeline.Builder builder = new Pipeline.Builder(this.vertexFormat, this.name);
-        builder.setUniforms(Collections.singletonList(ubo), converter.getSamplerList());
+        builder.setUniforms(ubo == null ? java.util.List.of() : Collections.singletonList(ubo), converter.getSamplerList());
         builder.compileShaders(this.name, converter.getVshConverted(), converter.getFshConverted());
         return builder.createGraphicsPipeline();
     }

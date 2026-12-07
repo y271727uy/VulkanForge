@@ -333,6 +333,10 @@ public class Renderer {
             return;
         }
 
+        if (this.recursion == 0 && !recreatingSwapChain) {
+            net.vulkanmod.integration.render.RenderTargetAllocationScope.drainPendingResize();
+        }
+
         // The render queue size can change on Embeddium's settings screen (shared setting) without a callback here.
         if (!swapChainUpdate && net.vulkanmod.config.SharedRenderSettings.frameQueueSize() != framesNum) {
             swapChainUpdate = true;
@@ -421,6 +425,11 @@ public class Renderer {
     }
 
     private void beginMainRenderPass(MemoryStack stack) {
+        beginRecordingCommands(stack);
+        mainPass.begin(currentCmdBuffer, stack);
+    }
+
+    private void beginRecordingCommands(MemoryStack stack) {
         VkCommandBufferBeginInfo beginInfo = VkCommandBufferBeginInfo.calloc(stack);
         beginInfo.sType(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);
         beginInfo.flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
@@ -437,7 +446,6 @@ public class Renderer {
         net.vulkanmod.dev.PerformanceProbe.gpuBegin(commandBuffer, currentFrame);
         // Pass startup may already draw; initialize the new command buffer first.
         resetDynamicState(commandBuffer);
-        mainPass.begin(commandBuffer, stack);
     }
 
     public void endFrame() {
@@ -757,6 +765,15 @@ public class Renderer {
      * Called in case draw results are needed before the end of the frame
      */
     public void flushCmds() {
+        flushCommands(true);
+    }
+
+    /** Submit and wait before a host read; the caller restores its LOAD pass after the copy. */
+    public void flushForReadback() {
+        flushCommands(false);
+    }
+
+    private void flushCommands(boolean beginMainPass) {
         if (!this.recordingCmds)
             return;
 
@@ -809,7 +826,8 @@ public class Renderer {
             }
             MemoryManager.getInstance().drainCompletedSubmission(frameSerial);
 
-            this.beginMainRenderPass(stack);
+            if (beginMainPass) this.beginMainRenderPass(stack);
+            else this.beginRecordingCommands(stack);
         }
     }
 
@@ -989,7 +1007,7 @@ public class Renderer {
             suppressSwapChainUpdateRequests = true;
             try {
                 this.onResizeCallbacks.forEach(Runnable::run);
-                ((WindowAccessor) (Object) Minecraft.getInstance().getWindow()).getEventHandler().resizeDisplay();
+                net.vulkanmod.integration.render.RenderTargetAllocationScope.requestResize(this::notifyWindowResize);
             } finally {
                 suppressSwapChainUpdateRequests = false;
             }
@@ -997,6 +1015,19 @@ public class Renderer {
             currentFrame = 0;
         } finally {
             recreatingSwapChain = false;
+        }
+    }
+
+    private void notifyWindowResize() {
+        boolean previousRecreating = recreatingSwapChain;
+        boolean previousSuppress = suppressSwapChainUpdateRequests;
+        recreatingSwapChain = true;
+        suppressSwapChainUpdateRequests = true;
+        try {
+            ((WindowAccessor) (Object) Minecraft.getInstance().getWindow()).getEventHandler().resizeDisplay();
+        } finally {
+            suppressSwapChainUpdateRequests = previousSuppress;
+            recreatingSwapChain = previousRecreating;
         }
     }
 

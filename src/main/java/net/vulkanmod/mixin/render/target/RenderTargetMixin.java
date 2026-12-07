@@ -47,6 +47,21 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
         return net.vulkanmod.render.TargetGpuRouting.argb(this.clearChannels);
     }
 
+    @com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod(method = "createBuffers(IIZ)V")
+    private void vulkanmod$scopeTargetAllocation(int width, int height, boolean onMac,
+            com.llamalad7.mixinextras.injector.wrapoperation.Operation<Void> original) {
+        if ((Object) this instanceof MainTarget) {
+            original.call(width, height, onMac);
+            return;
+        }
+        net.vulkanmod.integration.render.RenderTargetAllocationScope.enter();
+        try {
+            original.call(width, height, onMac);
+        } finally {
+            net.vulkanmod.integration.render.RenderTargetAllocationScope.exit();
+        }
+    }
+
     @Inject(method = "createBuffers", at = @At("HEAD"), cancellable = true)
     private void vulkanmod$createBuffers(int width, int height, boolean onMac, CallbackInfo ci) {
         if (!((Object) this instanceof MainTarget)) {

@@ -12,6 +12,8 @@
     "compatibility.ChlorideEventsMixin",
     "compatibility.EmbeddiumVideoOptionsMixin",
     "compatibility.EmbeddiumAddonOptionsMixin",
+    "compatibility.sdmcore.SdmImGuiHandlerMixin",
+    "compatibility.sdmcore.SdmLegacyGlGuardMixin",
     "compatibility.modernui.ModernUiCoreMixin",
     "compatibility.modernui.ModernUiManagerMixin",
     "compatibility.modernui.ModernUiViewRootAccessor",

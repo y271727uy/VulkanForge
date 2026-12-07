@@ -20,9 +20,8 @@ public class VkGlProgram {
     }
 
     public static int genProgramId() {
-        int id = ID_COUNTER;
+        int id = GlObjectNames.allocate();
         map.put(id, new VkGlProgram(id));
-        ID_COUNTER++;
         return id;
     }
 

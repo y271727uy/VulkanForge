@@ -70,7 +70,8 @@ public class UniformParser {
     }
 
     public String createUniformsCode() {
-        if (this.samplerSlots != null && this.globalUniforms.isEmpty()) {
+        if (this.globalUniforms.isEmpty()) {
+            this.ubo = null;
             return "";
         }
         StringBuilder builder = new StringBuilder();

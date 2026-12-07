@@ -42,7 +42,7 @@ The suite prints 15 named regression groups covering:
 - A direct post-effect pipeline preserves its selector image, sampled view and high-slot texture despite stale RenderSystem texture and shader state.
 - Failed `apply()` clears the stale bound pipeline; plain draws without a pipeline release once without drawing.
 - Empty and exceptional state/bind/UBO/draw paths release the rendered buffer exactly once.
-- Ordinary `drawWithShader()` refreshes all standard RenderSystem uniforms and twelve numbered samplers, preserves custom uniforms and retains topology/bind/UBO/draw order.
+- Ordinary `drawWithShader()` refreshes all standard RenderSystem uniforms and twelve numbered samplers, preserves custom uniforms and retains topology/bind/UBO/draw order. Its explicit high-slot named sampler remains bound, and GUI fog keeps the no-fog range after the standard-uniform migration.
 - `drawWithShader()` handles missing shader/pipeline, immediate and GL-program fallback pipelines, and injected failures with one release.
 - Legacy immediate dispatch releases once, and real shader close schedules pipeline cleanup once.
 
@@ -51,3 +51,39 @@ The suite prints 15 named regression groups covering:
 This suite validates Java-side production control flow and observable state changes. It does not validate mixin weaving, shader resource parsing, GLSL conversion, native pipeline compilation, GPU descriptor writes, real UBO byte contents, command submission or rendered pixels. Loading/compilation fixture methods throw if accidentally exercised. `Renderer` is an observation fixture, so the suite verifies calls and their order rather than the internal native renderer implementation. Legacy routing is recorded only; its backend is not compiled. The real post-effect render-pass backend and VBO are outside this suite's explicit production compilation set.
 
 For high slots the supported regression is an explicitly supplied sampler value. An absent sampler at slot >=12 would fall back to RenderSystem's bounded array and is intentionally not claimed as supported by this test.
+
+## Real Ponder validation
+
+The standalone suite is supplemented by a real-client smoke run using local Create 6.0.8, nested Ponder 1.0.91 and Flywheel 1.0.6 on the Vulkan backend, with Modern UI also loaded. Use a **new isolated run directory and a copy of a disposable test save**, never an existing player save: the `stencil_ui` development probe temporarily places fixture blocks and writes a schematic. Retain an independent snapshot before running it.
+
+Use the existing Gradle installation and cache on D:, without installing another distribution:
+
+```powershell
+$env:GRADLE_USER_HOME = 'D:\document\dev\gradle\.gradle'
+.\gradlew.bat --no-daemon compileJava
+```
+
+For the real client, use `--offline -PwithCreate=true -PflywheelVersion=1.0.6 -I tests/gui-render/probe.init.gradle runClient` with the following process-local properties (all `vulkanmod.*` properties are forwarded by the build):
+
+```text
+vulkanmod.guiProbe.withDevelopmentMods=true
+vulkanmod.guiProbe.runDir=<absolute isolated runtime directory>
+vulkanmod.backend=vulkan
+vulkanmod.devMode=true
+vulkanmod.devAutoLoadDemoWorld=true
+vulkanmod.devAutoLoadWorld=<copied test save directory name>
+vulkanmod.devWorldSnapshot=<absolute independent snapshot directory>
+vulkanmod.devCreateSchematicProbe=true
+vulkanmod.devCreateSchematicScenario=stencil_ui
+vulkanmod.devScreenCapture=true
+vulkanmod.devScreenCaptureSource=swapchain
+vulkanmod.devScreenCaptureTarget=PonderUI
+vulkanmod.devScreenCaptureDir=<absolute evidence directory>
+vulkanmod.devScreenCaptureName=<unique name per run>
+vulkanmod.devScreenCaptureFrameDelay=120
+vulkanmod.devScreenCaptureExit=true
+```
+
+Repeat with `vulkanmod.legacyGpuApi=true` to exercise the optional GPU API BOUND route. Check the `VULKANMOD_CREATE_STENCIL_UI_OPEN`, `VULKANMOD_CREATE_STENCIL_UI_PASS`, `VULKANMOD_CREATE_STENCIL_TARGET_PASS` and `VULKANMOD_SAFE_CAPTURE_PASS` log markers, and inspect the captured image for the actual scene, controls, text and blurred background composite. Check shader compilation logs too: a successful UI marker alone is not proof of correct pixels or use of the converted blit shader.
+
+The target probe checks a custom render target's resize/destruction; it does not simulate resizing the game window. Single-scene captures do not establish all animation frames, alpha values, scene navigation, resource reload, exit/re-entry behavior or OpenGL parity. A `validationDeltaErrors=0` capture marker is not a substitute for an enabled native Vulkan validation layer.

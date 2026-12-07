@@ -1,0 +1,234 @@
+{
+  "schema_version": 1,
+  "mappings": [
+    {"source_owner":"org/lwjgl/opengl/GL20","name":"glEnable","descriptor":"(I)V","target_owner":"net/vulkanmod/integration/opengl/GlCallsiteDispatch","target_name":"glEnable"},
+    {"source_owner":"org/lwjgl/opengl/GL20","name":"glDisable","descriptor":"(I)V","target_owner":"net/vulkanmod/integration/opengl/GlCallsiteDispatch","target_name":"glDisable"},
+    {"source_owner":"org/lwjgl/opengl/GL20","name":"glLogicOp","descriptor":"(I)V","target_owner":"net/vulkanmod/integration/opengl/GlCallsiteDispatch","target_name":"glLogicOp"},
+    {"source_owner": "org/lwjgl/opengl/GL11", "name": "glEnable", "descriptor": "(I)V", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glEnable"},
+    {"source_owner": "org/lwjgl/opengl/GL11", "name": "glDisable", "descriptor": "(I)V", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glDisable"},
+    {
+      "source_owner": "org/lwjgl/opengl/GL30",
+      "name": "glBindFramebuffer",
+      "descriptor": "(II)V",
+      "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch",
+      "target_name": "glBindFramebuffer"
+    },
+    {
+      "source_owner": "org/lwjgl/opengl/GL30",
+      "name": "glCheckFramebufferStatus",
+      "descriptor": "(I)I",
+      "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch",
+      "target_name": "glCheckFramebufferStatus"
+    },
+    {
+      "source_owner": "org/lwjgl/opengl/GL30C",
+      "name": "glBindFramebuffer",
+      "descriptor": "(II)V",
+      "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch",
+      "target_name": "glBindFramebuffer"
+    },
+    {
+      "source_owner": "org/lwjgl/opengl/GL30C",
+      "name": "glCheckFramebufferStatus",
+      "descriptor": "(I)I",
+      "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch",
+      "target_name": "glCheckFramebufferStatus"
+    },
+    {
+      "source_owner": "org/lwjgl/opengl/GL11",
+      "name": "glScissor",
+      "descriptor": "(IIII)V",
+      "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch",
+      "target_name": "glScissor"
+    },
+    {
+      "source_owner": "org/lwjgl/opengl/GL20",
+      "name": "glCreateShader",
+      "descriptor": "(I)I",
+      "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch",
+      "target_name": "glCreateShader"
+    },
+    {
+      "source_owner": "org/lwjgl/opengl/GL43",
+      "name": "glCreateShader",
+      "descriptor": "(I)I",
+      "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch",
+      "target_name": "glCreateShader"
+    },
+    {
+      "source_owner": "org/lwjgl/opengl/GL20C",
+      "name": "nglShaderSource",
+      "descriptor": "(IIJJ)V",
+      "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch",
+      "target_name": "nglShaderSource"
+    },
+    {
+      "source_owner": "org/lwjgl/opengl/GL20",
+      "name": "glCompileShader",
+      "descriptor": "(I)V",
+      "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch",
+      "target_name": "glCompileShader"
+    },
+    {
+      "source_owner": "org/lwjgl/opengl/GL20",
+      "name": "glGetShaderi",
+      "descriptor": "(II)I",
+      "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch",
+      "target_name": "glGetShaderi"
+    },
+    {
+      "source_owner": "org/lwjgl/opengl/GL20",
+      "name": "glGetShaderInfoLog",
+      "descriptor": "(II)Ljava/lang/String;",
+      "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch",
+      "target_name": "glGetShaderInfoLog"
+    },
+    {
+      "source_owner": "com/mojang/blaze3d/platform/GlStateManager",
+      "name": "glDeleteShader",
+      "descriptor": "(I)V",
+      "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch",
+      "target_name": "glDeleteShader"
+    },
+    {
+      "source_owner": "com/mojang/blaze3d/platform/GlStateManager",
+      "name": "glAttachShader",
+      "descriptor": "(II)V",
+      "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch",
+      "target_name": "glAttachShader"
+    },
+    {
+      "source_owner": "org/lwjgl/opengl/GL20",
+      "name": "glCreateProgram",
+      "descriptor": "()I",
+      "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch",
+      "target_name": "glCreateProgram"
+    },
+    {
+      "source_owner": "org/lwjgl/opengl/GL20",
+      "name": "glLinkProgram",
+      "descriptor": "(I)V",
+      "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch",
+      "target_name": "glLinkProgram"
+    },
+    {
+      "source_owner": "org/lwjgl/opengl/GL20",
+      "name": "glGetProgrami",
+      "descriptor": "(II)I",
+      "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch",
+      "target_name": "glGetProgrami"
+    },
+    {
+      "source_owner": "org/lwjgl/opengl/GL20",
+      "name": "glGetProgramInfoLog",
+      "descriptor": "(II)Ljava/lang/String;",
+      "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch",
+      "target_name": "glGetProgramInfoLog"
+    },
+    {
+      "source_owner": "org/lwjgl/opengl/GL20",
+      "name": "glUseProgram",
+      "descriptor": "(I)V",
+      "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch",
+      "target_name": "glUseProgram"
+    },
+    {
+      "source_owner": "org/lwjgl/opengl/GL20",
+      "name": "glDeleteProgram",
+      "descriptor": "(I)V",
+      "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch",
+      "target_name": "glDeleteProgram"
+    },
+    {
+      "source_owner": "org/lwjgl/opengl/GL20",
+      "name": "glGetUniformLocation",
+      "descriptor": "(ILjava/lang/CharSequence;)I",
+      "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch",
+      "target_name": "glGetUniformLocation"
+    },
+    {
+      "source_owner": "org/lwjgl/opengl/GL20",
+      "name": "glUniform1f",
+      "descriptor": "(IF)V",
+      "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch",
+      "target_name": "glUniform1f"
+    },
+    {
+      "source_owner": "org/lwjgl/opengl/GL20",
+      "name": "glUniform2f",
+      "descriptor": "(IFF)V",
+      "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch",
+      "target_name": "glUniform2f"
+    },
+    {
+      "source_owner": "org/lwjgl/opengl/GL20",
+      "name": "glUniform3f",
+      "descriptor": "(IFFF)V",
+      "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch",
+      "target_name": "glUniform3f"
+    },
+    {
+      "source_owner": "org/lwjgl/opengl/GL20",
+      "name": "glUniform4f",
+      "descriptor": "(IFFFF)V",
+      "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch",
+      "target_name": "glUniform4f"
+    },
+    {
+      "source_owner": "org/lwjgl/opengl/GL20",
+      "name": "glUniform1i",
+      "descriptor": "(II)V",
+      "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch",
+      "target_name": "glUniform1i"
+    },
+    {
+      "source_owner": "org/lwjgl/opengl/GL20",
+      "name": "glUniform2i",
+      "descriptor": "(III)V",
+      "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch",
+      "target_name": "glUniform2i"
+    },
+    {
+      "source_owner": "org/lwjgl/opengl/GL20",
+      "name": "glUniform3i",
+      "descriptor": "(IIII)V",
+      "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch",
+      "target_name": "glUniform3i"
+    },
+    {
+      "source_owner": "org/lwjgl/opengl/GL20",
+      "name": "glUniform4i",
+      "descriptor": "(IIIII)V",
+      "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch",
+      "target_name": "glUniform4i"
+    },
+    {
+      "source_owner": "org/lwjgl/opengl/GL20",
+      "name": "glUniformMatrix2fv",
+      "descriptor": "(IZLjava/nio/FloatBuffer;)V",
+      "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch",
+      "target_name": "glUniformMatrix2fv"
+    },
+    {
+      "source_owner": "org/lwjgl/opengl/GL20",
+      "name": "glUniformMatrix4fv",
+      "descriptor": "(IZLjava/nio/FloatBuffer;)V",
+      "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch",
+      "target_name": "glUniformMatrix4fv"
+    },
+    {
+      "source_owner": "org/lwjgl/opengl/GL11",
+      "name": "glReadPixels",
+      "descriptor": "(IIIIIILjava/nio/FloatBuffer;)V",
+      "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch",
+      "target_name": "glReadPixels"
+    },
+    {
+      "source_owner": "org/lwjgl/opengl/GL11",
+      "name": "glGetIntegerv",
+      "descriptor": "(ILjava/nio/IntBuffer;)V",
+      "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch",
+      "target_name": "glGetIntegerv"
+    }
+  ]
+}

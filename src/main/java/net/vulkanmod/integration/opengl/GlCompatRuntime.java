@@ -152,6 +152,9 @@ public final class GlCompatRuntime {
     }
 
     public static void shutdown() {
+        if (RenderSystem.isOnRenderThread() && net.minecraftforge.fml.ModList.get().isLoaded("sdmcore"))
+            net.vulkanmod.integration.sdmcore.SdmCoreBridge.shutdown();
+        if (RenderSystem.isOnRenderThread()) GlProgramRuntime.shutdown();
         if (provider == null) return;
         if (!RenderSystem.isOnRenderThread()) {
             Initializer.LOGGER.warn("Semantic GL provider shutdown requested off render thread; deferring cleanup");

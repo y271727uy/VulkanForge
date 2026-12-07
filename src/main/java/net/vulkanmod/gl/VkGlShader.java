@@ -10,7 +10,7 @@ public class VkGlShader {
     private static int boundTextureId = 0;
 
     public static int glCreateShader(int type) {
-        int id = ID_COUNTER++;
+        int id = GlObjectNames.allocate();
         VkGlShader shader = new VkGlShader(id, type);
 
         map.put(id, shader);

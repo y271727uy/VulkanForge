@@ -106,6 +106,16 @@ public class BufferUploaderM {
     public static void draw(BufferBuilder.RenderedBuffer renderedBuffer) {
         RenderSystem.assertOnRenderThread();
 
+        try {
+            if (net.vulkanmod.integration.opengl.GlProgramRuntime.drawIfSelected(renderedBuffer)) {
+                renderedBuffer.release();
+                return;
+            }
+        } catch (RuntimeException | Error failure) {
+            renderedBuffer.release();
+            throw failure;
+        }
+
         if (net.vulkanmod.render.LegacyGpuRouting.ENABLED) {
             try {
                 net.vulkanmod.render.LegacyGpuRouting.drawImmediate(renderedBuffer, false);

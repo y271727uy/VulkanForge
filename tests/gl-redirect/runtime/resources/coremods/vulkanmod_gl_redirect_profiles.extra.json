@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "profiles": [
+    {"id": "probe-fixture", "classes": ["dev.vulkanforge.fixture.GlRedirectFboCalls"]}
+  ]
+}

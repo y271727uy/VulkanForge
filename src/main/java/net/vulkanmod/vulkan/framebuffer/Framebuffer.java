@@ -131,7 +131,8 @@ public class Framebuffer {
             this.depthAttachment = VulkanImage.builder(width, height)
                                               .setName(this.name != null ? String.format("%s Depth", this.name) : null)
                                               .setFormat(depthFormat)
-                                              .setUsage(VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)
+                                              .setUsage(VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
+                                                      | VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
                                               .setLinearFiltering(depthLinearFiltering)
                                               .setClamp(true)
                                               .createVulkanImage();

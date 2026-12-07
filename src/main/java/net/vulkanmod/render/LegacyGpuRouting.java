@@ -49,6 +49,7 @@ public final class LegacyGpuRouting {
      * the buffer.
      */
     public static void drawImmediate(BufferBuilder.RenderedBuffer renderedBuffer, boolean withShader) {
+        if (!withShader && net.vulkanmod.integration.opengl.GlProgramRuntime.drawIfSelected(renderedBuffer)) return;
         BufferBuilder.DrawState drawState = renderedBuffer.drawState();
         if (drawState.vertexCount() <= 0) {
             return;

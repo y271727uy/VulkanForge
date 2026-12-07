@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "profiles": [
+    {
+      "id": "ldlib",
+      "classes": [
+        "com.lowdragmc.lowdraglib.client.shader.management.Shader$ShaderType",
+        "com.lowdragmc.lowdraglib.client.shader.management.Shader",
+        "com.lowdragmc.lowdraglib.client.shader.management.ShaderProgram",
+        "com.lowdragmc.lowdraglib.client.shader.uniform.UniformCache",
+        "com.lowdragmc.lowdraglib.client.scene.WorldSceneRenderer",
+        "com.lowdragmc.lowdraglib.client.scene.ImmediateWorldSceneRenderer"
+      ]
+    },
+    {
+      "id": "guideme",
+      "classes": [
+        "guideme.internal.GuideMEClient",
+        "guideme.internal.screen.DocumentScreen"
+      ]
+    }
+  ]
+}

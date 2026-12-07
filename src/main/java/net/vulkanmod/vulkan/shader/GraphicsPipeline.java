@@ -440,6 +440,15 @@ public class GraphicsPipeline extends Pipeline {
 
                 case COLOR -> {
                     switch (type) {
+                        case FLOAT -> {
+                            posDescription.format(switch (elementCount) {
+                                case 1 -> VK_FORMAT_R32_SFLOAT;
+                                case 2 -> VK_FORMAT_R32G32_SFLOAT;
+                                case 3 -> VK_FORMAT_R32G32B32_SFLOAT;
+                                case 4 -> VK_FORMAT_R32G32B32A32_SFLOAT;
+                                default -> throw new IllegalArgumentException("Invalid FLOAT color component count " + elementCount);
+                            });
+                        }
                         case UBYTE -> {
                             posDescription.format(VK_FORMAT_R8G8B8A8_UNORM);
                         }

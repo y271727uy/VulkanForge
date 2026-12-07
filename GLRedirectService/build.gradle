@@ -1,32 +1,76 @@
 plugins {
-    id 'base'
+    id 'java-library'
 }
 
-def classList = providers.gradleProperty('glRedirectClasses').orElse('')
-def targetsDirectory = layout.buildDirectory.dir('generated/targets')
-def resourcesDirectory = layout.buildDirectory.dir('coremod-resources')
+// Two outputs:
+//  * coremodResources: the Forge JS coremod (fallback path) merged into the main mod jar.
+//  * jar: the ModLauncher transformation service that redirects GL call sites in every installed mod automatically.
+//    It lives in the SERVICE layer, so it must be its own jar: a top-level jar in mods/ (or a classpath entry in dev).
+// src/main/java is NOT compiled here: those game-layer classes are compiled into the main mod by the root project.
 
-def generateTargets = tasks.register('generateCoremodTargets') {
-    inputs.property('classes', classList)
-    outputs.dir(targetsDirectory)
+repositories {
+    maven { url = 'https://maven.minecraftforge.net' }
+    mavenCentral()
+}
 
-    doLast {
-        def excludedPrefixes = ['java.', 'javax.', 'org.lwjgl.', 'net.minecraft.', 'net.minecraftforge.', 'net.vulkanmod.']
-        def classes = classList.get().split(',').collect { it.trim() }.findAll { !it.isEmpty() }.unique()
-        classes.each { name ->
-            if (!(name ==~ /[\w$]+(?:\.[\w$]+)+/) || excludedPrefixes.any { name.startsWith(it) }) {
-                throw new GradleException("Unsupported GL redirect target class ${name}")
-            }
-        }
-        def file = targetsDirectory.get().file('coremods/vulkanmod_gl_redirect_targets.json').asFile
-        file.parentFile.mkdirs()
-        file.setText(groovy.json.JsonOutput.toJson(classes), 'UTF-8')
+sourceSets {
+    main {
+        java.srcDirs = ['src/service/java']
+        resources.srcDirs = ['src/service/resources']
     }
 }
 
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 17
+}
+
+// Launcher APIs are provided by the BOOT layer at runtime and never bundled. They are referenced from the local
+// Gradle cache (already populated by ForgeGradle for Forge 47.4.10) so this module never triggers a download.
+def cachedJar = { String group, String artifact, String version ->
+    def directory = new File(gradle.gradleUserHomeDir, "caches/modules-2/files-2.1/${group}/${artifact}/${version}")
+    def jars = directory.isDirectory() ? fileTree(directory) { include "**/${artifact}-${version}.jar" }.files : [] as Set
+    if (jars.size() != 1) {
+        throw new GradleException("Expected exactly one cached ${group}:${artifact}:${version} jar under ${directory}; found ${jars.size()}. No download is attempted.")
+    }
+    return jars.iterator().next()
+}
+
+dependencies {
+    compileOnly files(
+            cachedJar('cpw.mods', 'modlauncher', '10.0.9'),
+            cachedJar('cpw.mods', 'securejarhandler', '2.1.10'),
+            cachedJar('net.minecraftforge', 'fmlloader', '1.20.1-47.4.10'),
+            cachedJar('net.minecraftforge', 'forgespi', '7.0.1'),
+            cachedJar('org.ow2.asm', 'asm', '9.8'),
+            cachedJar('org.ow2.asm', 'asm-tree', '9.8'),
+            cachedJar('org.apache.logging.log4j', 'log4j-api', '2.19.0'))
+}
+
+def coremodSource = 'src/main/resources'
+def sharedMappings = "${coremodSource}/coremods/vulkanmod_gl_redirect_mappings.json"
+
+tasks.named('processResources', ProcessResources).configure {
+    // One mapping table for both paths: the service reads the same file the JS coremod validates.
+    from(sharedMappings) { into 'glredirect' }
+}
+
+tasks.named('jar', Jar).configure {
+    archiveBaseName = 'VulkanMod-GLRedirectService'
+    archiveVersion = rootProject.mod_version
+    manifest {
+        attributes(
+                'Automatic-Module-Name': 'vulkanmod.glredirect',
+                'Implementation-Title': 'VulkanMod GL redirect service',
+                'Implementation-Version': rootProject.mod_version
+        )
+    }
+}
+
+def resourcesDirectory = layout.buildDirectory.dir('coremod-resources')
+
 def stageResources = tasks.register('stageCoremodResources', Sync) {
-    from('src/main/resources')
-    from(generateTargets)
+    from(coremodSource)
     into(resourcesDirectory)
 }
 

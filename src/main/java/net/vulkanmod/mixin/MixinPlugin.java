@@ -42,18 +42,25 @@ public class MixinPlugin implements IMixinConfigPlugin {
     public void onLoad(String mixinPackage) {
         // This plugin belongs to the renderer config (vulkanmod.mixins.json). With the OpenGL backend selected
         // none of its mixins are applied this session; backend-neutral mixins live in vulkanmod.common.mixins.json.
+        // Publish the complete cold-switch decision, not a partially resolved backend/bridge pair.
+        // Early target visits remain unmodified and are reported by the coremod; there is no retry.
+        net.vulkanmod.integration.opengl.GlRedirectLaunchState.beginResolution();
         this.openGlBackend = BackendSelection.isOpenGl();
-        // Forge's script reads the resolved result when it visits a target class.
-        System.setProperty("vulkanmod.glRedirect.vulkanBackend",
-                Boolean.toString(!this.openGlBackend && FMLLoader.getDist() == Dist.CLIENT));
-        if (this.openGlBackend) {
-            return;
-        }
-        if (FMLLoader.getDist() == Dist.CLIENT) {
+        boolean client = FMLLoader.getDist() == Dist.CLIENT;
+        if (!this.openGlBackend && client) {
             OpenGlOnlyMixinGate.register();
-            if (Boolean.getBoolean(ModernUiCompatibility.ENABLE_PROPERTY) && isModLoaded("modernui")) {
+            if (!ModernUiCompatibility.isOptedOut() && isModLoaded("modernui")) {
                 ModernUiCompatibility.enable();
             }
+        }
+        boolean vulkanClient = !this.openGlBackend && client;
+        boolean nativeBridge = vulkanClient && ModernUiCompatibility.isEnabled();
+        net.vulkanmod.integration.opengl.GlRedirectLaunchState.publish(client, vulkanClient, nativeBridge);
+        org.apache.logging.log4j.LogManager.getLogger("VulkanModGLRedirect").info(
+                "VULKANMOD_GL_REDIRECT state=resolved client={} vulkanBackend={} nativeBridge={}",
+                client, vulkanClient, nativeBridge);
+        if (this.openGlBackend) {
+            return;
         }
         this.indigoLoaded = isModLoaded(INDIGO_MOD_ID)
                 || (Boolean.getBoolean("vulkanmod.devMode") && Boolean.getBoolean("vulkanmod.devIndigoPresent"));
@@ -90,6 +97,9 @@ public class MixinPlugin implements IMixinConfigPlugin {
         if ("net.vulkanmod.mixin.compatibility.EmbeddiumVideoOptionsMixin".equals(mixinClassName)
                 || "net.vulkanmod.mixin.compatibility.EmbeddiumAddonOptionsMixin".equals(mixinClassName)) {
             return isModLoaded(EmbeddiumCompat.MOD_ID);
+        }
+        if (mixinClassName.startsWith("net.vulkanmod.mixin.compatibility.sdmcore.")) {
+            return isModLoaded("sdmcore");
         }
         if (mixinClassName.startsWith("net.vulkanmod.mixin.compatibility.modernui.")) {
             return ModernUiCompatibility.isEnabled();

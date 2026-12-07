@@ -44,6 +44,8 @@ public final class ShaderApplyRegressionTest {
         run("drawWithShader preserves explicit high samplers and GUI fog preparation", ShaderApplyRegressionTest::ordinaryHighSamplers);
         run("drawWithShader no pipeline, fallback and exceptional paths release once", ShaderApplyRegressionTest::ordinaryReleasePaths);
         run("legacy immediate paths release once", ShaderApplyRegressionTest::legacyReleasePaths);
+        run("custom immediate draw and failure release exactly once", ShaderApplyRegressionTest::customReleasePaths);
+        run("MC apply takes ownership from custom program", ShaderApplyRegressionTest::customToMinecraft);
         run("real ShaderInstanceM.close schedules pipeline cleanup once", ShaderApplyRegressionTest::closeOnce);
         System.out.println("PASS: " + passed + " production shader apply/draw regression groups");
     }
@@ -66,6 +68,9 @@ public final class ShaderApplyRegressionTest {
         VkGlProgram.bound = null;
         PipelineManager.fallback = null;
         LegacyGpuRouting.ENABLED = false;
+        net.vulkanmod.integration.opengl.GlProgramRuntime.selected = false;
+        net.vulkanmod.integration.opengl.GlProgramRuntime.failDraw = false;
+        net.vulkanmod.integration.opengl.GlProgramRuntime.customDraws = 0;
         VRenderSystem.gui = false;
         VTextureSelector.clearReservedTextures();
         for (int i = 0; i < VTextureSelector.SIZE; i++) VTextureSelector.bindTexture(i, null);
@@ -330,6 +335,31 @@ public final class ShaderApplyRegressionTest {
         BufferUploaderM.draw(raw); BufferUploaderM.drawWithShader(shader);
         equal(1, raw.releases, "legacy raw release"); equal(1, shader.releases, "legacy shader release");
         equal(List.of("legacy", "release", "legacy", "release"), Trace.events, "legacy routes only once each");
+    }
+
+    private static void customReleasePaths() {
+        net.vulkanmod.integration.opengl.GlProgramRuntime.selected = true;
+        BufferBuilder.RenderedBuffer normal = buffer(3);
+        BufferUploaderM.draw(normal);
+        equal(1, normal.releases, "custom success release once");
+        equal(1, net.vulkanmod.integration.opengl.GlProgramRuntime.customDraws, "custom submission once");
+        equal(List.of("release"), Trace.events, "custom draw must not fall through stale MC pipeline");
+        net.vulkanmod.integration.opengl.GlProgramRuntime.failDraw = true;
+        BufferBuilder.RenderedBuffer failure = buffer(3);
+        expectFailure(() -> BufferUploaderM.draw(failure));
+        equal(1, failure.releases, "custom failure release once");
+    }
+
+    private static void customToMinecraft() {
+        net.vulkanmod.integration.opengl.GlProgramRuntime.selected = true;
+        ShaderInstance shader = new ShaderInstance("mc-owner", pipeline("mc-owner"));
+        shader.apply();
+        check(!net.vulkanmod.integration.opengl.GlProgramRuntime.selected, "MC apply invalidates custom owner");
+        BufferBuilder.RenderedBuffer data = buffer(3);
+        BufferUploaderM.draw(data);
+        same(shader.getPipeline(), Renderer.getInstance().uploaded, "MC pipeline used after ownership transfer");
+        equal(0, net.vulkanmod.integration.opengl.GlProgramRuntime.customDraws, "no custom submission after MC apply");
+        equal(1, data.releases, "ownership change release once");
     }
 
     private static void closeOnce() {
