@@ -17,6 +17,7 @@ import net.minecraft.util.GsonHelper;
 import net.vulkanmod.interfaces.ShaderMixed;
 import net.vulkanmod.render.shader.ShaderLoadUtil;
 import net.vulkanmod.vulkan.VRenderSystem;
+import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.shader.GraphicsPipeline;
 import net.vulkanmod.vulkan.shader.Pipeline;
 import net.vulkanmod.vulkan.shader.descriptor.UBO;
@@ -246,10 +247,10 @@ public abstract class ShaderInstanceM implements ShaderMixed {
         String fragmentSource = this.vulkanmod$readShaderSource(resourceProvider, fragmentName, ".fsh");
 
         GlslConverter converter = new GlslConverter();
-        converter.process(vertexSource, fragmentSource);
+        converter.processLegacy(vertexSource, fragmentSource);
 
         UBO ubo = converter.getUBO();
-        if (ubo != null) this.vulkanmod$setUniformSuppliers(ubo);
+        if (ubo != null) this.vulkanmod$setUniformSuppliers(ubo, converter.getFragCoordTransformName());
 
         Pipeline.Builder builder = new Pipeline.Builder(this.vertexFormat, this.name);
         builder.setUniforms(ubo == null ? java.util.List.of() : Collections.singletonList(ubo), converter.getSamplerList());
@@ -300,8 +301,12 @@ public abstract class ShaderInstanceM implements ShaderMixed {
 
 
     @Unique
-    private void vulkanmod$setUniformSuppliers(UBO ubo) {
+    private void vulkanmod$setUniformSuppliers(UBO ubo, @Nullable String fragCoordTransform) {
         for (var uniform : ubo.getUniforms()) {
+            if (uniform.getName().equals(fragCoordTransform)) {
+                uniform.setSupplier(vulkanmod$legacyFragCoordSupplier());
+                continue;
+            }
             Uniform vanillaUniform = this.uniformMap.get(uniform.getName());
             if (vanillaUniform == null) {
                 Supplier<MappedBuffer> standard = vulkanmod$missingStandardUniform(uniform.getInfo());
@@ -331,6 +336,21 @@ public abstract class ShaderInstanceM implements ShaderMixed {
     }
 
     @Unique
+    private static Supplier<MappedBuffer> vulkanmod$legacyFragCoordSupplier() {
+        MappedBuffer buffer = MappedBuffer.createFromBuffer(org.lwjgl.BufferUtils.createByteBuffer(2 * Float.BYTES));
+        return () -> {
+            Renderer renderer = Renderer.getInstance();
+            var target = renderer == null ? null : renderer.getBoundFramebuffer();
+            if (target == null || target.getHeight() <= 0) {
+                throw new IllegalStateException("Legacy fragment coordinates require a bound framebuffer");
+            }
+            buffer.buffer.putFloat(0, target.glRowOrder ? 0.0F : target.getHeight());
+            buffer.buffer.putFloat(Float.BYTES, target.glRowOrder ? 1.0F : -1.0F);
+            return buffer;
+        };
+    }
+
+    @Unique
     private static Supplier<MappedBuffer> vulkanmod$missingStandardUniform(Info info) {
         if ("mat3".equals(info.type) && "IViewRotMat".equals(info.name)) {
             MappedBuffer buffer = MappedBuffer.createFromBuffer(org.lwjgl.BufferUtils.createByteBuffer(9 * Float.BYTES));
@@ -357,14 +377,6 @@ public abstract class ShaderInstanceM implements ShaderMixed {
         }
 
         ResourceLocation sourceLocation = ResourceLocation.tryBuild(shaderId.getNamespace(), "shaders/core/" + shaderId.getPath() + extension);
-        try (Reader reader = resourceProvider.openAsReader(sourceLocation)) {
-            StringBuilder builder = new StringBuilder();
-            char[] buffer = new char[4096];
-            int read;
-            while ((read = reader.read(buffer)) >= 0) {
-                builder.append(buffer, 0, read);
-            }
-            return builder.toString();
-        }
+        return net.vulkanmod.gpu.ShaderSources.loadSource(resourceProvider, sourceLocation);
     }
 }

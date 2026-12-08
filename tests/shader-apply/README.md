@@ -30,7 +30,7 @@ The fixture `net.minecraft.client.renderer.ShaderInstance` extends the real `Sha
 
 ## Coverage
 
-The suite prints 15 named regression groups covering:
+The suite prints named regression groups covering:
 
 - Stale `RenderSystem` shader A with explicit B `apply()` followed by plain `draw()`: B stays selected while RenderSystem still holds A; `apply()` emits no UBO upload.
 - Explicit model/projection/texture matrices, color, alpha, fog and a custom uniform survive `apply()` and `draw()` without additional writes.
@@ -45,6 +45,8 @@ The suite prints 15 named regression groups covering:
 - Ordinary `drawWithShader()` refreshes all standard RenderSystem uniforms and twelve numbered samplers, preserves custom uniforms and retains topology/bind/UBO/draw order. Its explicit high-slot named sampler remains bound, and GUI fog keeps the no-fog range after the standard-uniform migration.
 - `drawWithShader()` handles missing shader/pipeline, immediate and GL-program fallback pipelines, and injected failures with one release.
 - Legacy immediate dispatch releases once, and real shader close schedules pipeline cleanup once.
+- Reflection invokes the real private static `vulkanmod$legacyFragCoordSupplier`. The same supplier is checked against different bound framebuffers, resize and `glRowOrder` changes: normal targets produce `(height,-1)`, GL row-order targets produce `(0,1)`. Null targets and zero/negative heights reject, including on the GL row-order path; a later valid target recovers with fresh values.
+- Reflection invokes real `vulkanmod$setUniformSuppliers(UBO,String)` and checks exact generated-name matching, ordinary uniform separation, unknown uniform non-binding and null-name opt-out. The bound supplier remains dynamic after assignment.
 
 ## Boundaries
 

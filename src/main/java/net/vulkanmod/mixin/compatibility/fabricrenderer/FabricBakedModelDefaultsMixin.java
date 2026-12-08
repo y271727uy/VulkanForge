@@ -1,4 +1,4 @@
-package net.vulkanmod.mixin.compatibility.constancy;
+package net.vulkanmod.mixin.compatibility.fabricrenderer;
 
 import net.fabricmc.fabric.api.renderer.v1.model.FabricBakedModel;
 import net.fabricmc.fabric.api.renderer.v1.render.RenderContext;

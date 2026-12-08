@@ -85,8 +85,8 @@ public class BlockRenderer extends AbstractBlockRenderContext {
         this.prepareForBlock(blockState, blockPos, modelAo);
         // The shared context uses vanilla's static emission; Forge may override it per position.
         this.defaultAO = this.useAO && this.nonEmissive && modelAo;
-        if (net.vulkanmod.integration.constancy.ConstancyCompat.handles(bakedModel)
-                && net.vulkanmod.integration.constancy.ConstancyCompat.emitBlock(
+        if (net.vulkanmod.integration.fabricrenderer.FabricRendererCompat.handles(bakedModel)
+                && net.vulkanmod.integration.fabricrenderer.FabricRendererCompat.emitBlock(
                 bakedModel, renderRegion, blockState, blockPos, this.random, blockState.getSeed(blockPos),
                 bakedModel.getModelData(renderRegion, blockPos, blockState, ModelData.EMPTY),
                 this::isFaceCulled, this::endRenderQuad)) {

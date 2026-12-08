@@ -1,4 +1,4 @@
-package net.vulkanmod.integration.constancy;
+package net.vulkanmod.integration.fabricrenderer;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -17,13 +17,13 @@ import net.vulkanmod.render.chunk.build.frapi.render.AbstractRenderContext;
 import java.util.function.BiFunction;
 
 /** Immediate item sink; each render has its own state so nested item renders cannot overwrite it. */
-public final class ConstancyItemRenderContext extends AbstractRenderContext {
+public final class FabricItemRenderContext extends AbstractRenderContext {
     private final ItemStack stack;
     private final int light;
     private final RenderType defaultLayer;
     private final BiFunction<RenderType, Boolean, VertexConsumer> buffers;
 
-    private ConstancyItemRenderContext(ItemStack stack, PoseStack.Pose pose, int light, int overlay,
+    private FabricItemRenderContext(ItemStack stack, PoseStack.Pose pose, int light, int overlay,
                                        RenderType defaultLayer, BiFunction<RenderType, Boolean, VertexConsumer> buffers) {
         this.stack = stack;
         this.matrices = pose;
@@ -35,8 +35,8 @@ public final class ConstancyItemRenderContext extends AbstractRenderContext {
 
     public static void render(BakedModel model, ItemStack stack, PoseStack.Pose pose, int light, int overlay,
                               RenderType defaultLayer, BiFunction<RenderType, Boolean, VertexConsumer> buffers) {
-        ConstancyItemRenderContext context = new ConstancyItemRenderContext(stack, pose, light, overlay, defaultLayer, buffers);
-        ConstancyCompat.emitItem(model, stack, RandomSource.create(42L), context::bufferQuad);
+        FabricItemRenderContext context = new FabricItemRenderContext(stack, pose, light, overlay, defaultLayer, buffers);
+        FabricRendererCompat.emitItem(model, stack, RandomSource.create(42L), context::bufferQuad);
     }
 
     @Override

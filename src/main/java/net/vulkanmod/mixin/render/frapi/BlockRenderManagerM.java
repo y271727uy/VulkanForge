@@ -49,8 +49,8 @@ abstract class BlockRenderManagerM {
         }
 
         BakedModel bakedModel = this.blockModelShaper.getBlockModel(blockState);
-        if (net.vulkanmod.integration.constancy.ConstancyCompat.handles(bakedModel)
-                && net.vulkanmod.integration.constancy.ConstancyCompat.renderBlock(bakedModel, world, blockState,
+        if (net.vulkanmod.integration.fabricrenderer.FabricRendererCompat.handles(bakedModel)
+                && net.vulkanmod.integration.fabricrenderer.FabricRendererCompat.renderBlock(bakedModel, world, blockState,
                 blockPos, poseStack, layer -> vertexConsumer, true, RandomSource.create(),
                 blockState.getSeed(blockPos), OverlayTexture.NO_OVERLAY, modelData, null)) {
             ci.cancel();
@@ -95,9 +95,9 @@ abstract class BlockRenderManagerM {
             float red = (float) (tint >> 16 & 255) / 255.0F;
             float green = (float) (tint >> 8 & 255) / 255.0F;
             float blue = (float) (tint & 255) / 255.0F;
-            if (net.vulkanmod.integration.constancy.ConstancyCompat.handles(bakedModel)) {
+            if (net.vulkanmod.integration.fabricrenderer.FabricRendererCompat.handles(bakedModel)) {
                 BlockAndTintGetter blockView = Minecraft.getInstance().level != null ? Minecraft.getInstance().level : DummyBlockAndTintGetter.INSTANCE;
-                if (net.vulkanmod.integration.constancy.ConstancyCompat.renderSimple(bakedModel, poseStack.last(),
+                if (net.vulkanmod.integration.fabricrenderer.FabricRendererCompat.renderSimple(bakedModel, poseStack.last(),
                         layer -> buffers.getBuffer(renderType != null ? renderType
                                 : net.minecraftforge.client.RenderTypeHelper.getEntityRenderType(layer, false)),
                         blockView, blockState, BlockPos.ZERO, modelData, renderType,

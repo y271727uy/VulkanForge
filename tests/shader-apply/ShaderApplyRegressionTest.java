@@ -46,6 +46,8 @@ public final class ShaderApplyRegressionTest {
         run("legacy immediate paths release once", ShaderApplyRegressionTest::legacyReleasePaths);
         run("custom immediate draw and failure release exactly once", ShaderApplyRegressionTest::customReleasePaths);
         run("MC apply takes ownership from custom program", ShaderApplyRegressionTest::customToMinecraft);
+        run("real legacy gl_FragCoord supplier follows bound target height/row order and rejects invalid targets", ShaderApplyRegressionTest::legacyFragCoordSupplier);
+        run("generated legacy coordinate uniform is bound separately from caller uniforms", ShaderApplyRegressionTest::legacyFragCoordUniformBinding);
         run("real ShaderInstanceM.close schedules pipeline cleanup once", ShaderApplyRegressionTest::closeOnce);
         System.out.println("PASS: " + passed + " production shader apply/draw regression groups");
     }
@@ -60,6 +62,7 @@ public final class ShaderApplyRegressionTest {
     private static void reset() {
         Renderer r = Renderer.getInstance();
         r.bound = null;
+        r.framebuffer = null;
         r.uploaded = null;
         r.failBind = r.failUbo = r.failDraw = false;
         RenderSystem.shader = null;
@@ -360,6 +363,76 @@ public final class ShaderApplyRegressionTest {
         same(shader.getPipeline(), Renderer.getInstance().uploaded, "MC pipeline used after ownership transfer");
         equal(0, net.vulkanmod.integration.opengl.GlProgramRuntime.customDraws, "no custom submission after MC apply");
         equal(1, data.releases, "ownership change release once");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static java.util.function.Supplier<net.vulkanmod.vulkan.util.MappedBuffer> fragCoordSupplier() throws Exception {
+        var method=ShaderInstanceM.class.getDeclaredMethod("vulkanmod$legacyFragCoordSupplier");
+        method.setAccessible(true);
+        return (java.util.function.Supplier<net.vulkanmod.vulkan.util.MappedBuffer>)method.invoke(null);
+    }
+
+    private static void coordinateValues(java.util.function.Supplier<net.vulkanmod.vulkan.util.MappedBuffer> supplier,
+                                         float offset,float scale,String message) {
+        var buffer=supplier.get();
+        check(buffer.buffer.capacity()>=2*Float.BYTES,message+" has two packed floats");
+        equal(offset,buffer.getFloat(0),message+" Y offset");
+        equal(scale,buffer.getFloat(Float.BYTES),message+" Y scale");
+    }
+
+    private static void legacyFragCoordSupplier() throws Exception {
+        Renderer renderer=Renderer.getInstance();
+        renderer.framebuffer=null;
+        // Creation is lazy with respect to target state; the target is read at each get().
+        var supplier=fragCoordSupplier();
+        expectFailure(()->supplier.get());
+        var main=new net.vulkanmod.vulkan.framebuffer.Framebuffer(720,false);
+        renderer.framebuffer=main;
+        coordinateValues(supplier,720f,-1f,"main target");
+        var offscreen=new net.vulkanmod.vulkan.framebuffer.Framebuffer(193,false);
+        renderer.framebuffer=offscreen;
+        coordinateValues(supplier,193f,-1f,"different offscreen target height");
+        offscreen.height=317;
+        coordinateValues(supplier,317f,-1f,"same target resized between draws");
+        offscreen.glRowOrder=true;
+        coordinateValues(supplier,0f,1f,"raw GL row-order target");
+        offscreen.height=901;
+        coordinateValues(supplier,0f,1f,"raw GL row-order resize stays identity");
+        offscreen.glRowOrder=false;
+        coordinateValues(supplier,901f,-1f,"row-order flag switched back");
+        renderer.framebuffer=main;
+        coordinateValues(supplier,720f,-1f,"switch back to main target");
+        for(boolean rowOrder:List.of(false,true))for(int height:List.of(0,-1,-40)) {
+            renderer.framebuffer=new net.vulkanmod.vulkan.framebuffer.Framebuffer(height,rowOrder);
+            expectFailure(()->supplier.get());
+        }
+        renderer.framebuffer=null;
+        expectFailure(()->supplier.get());
+        renderer.framebuffer=new net.vulkanmod.vulkan.framebuffer.Framebuffer(111,false);
+        coordinateValues(supplier,111f,-1f,"valid target after rejection does not use stale values");
+    }
+
+    private static void legacyFragCoordUniformBinding() throws Exception {
+        ShaderInstance shader=new ShaderInstance("legacy-coordinates",pipeline("legacy-coordinates"));
+        String generated="generatedTransform";
+        // A source collision would give the internal field a distinct name; binding uses the exact generated name.
+        var internal=new net.vulkanmod.vulkan.shader.layout.Uniform(generated,"vec2");
+        var ordinary=new net.vulkanmod.vulkan.shader.layout.Uniform(generated+"_source","vec2");
+        var missing=new net.vulkanmod.vulkan.shader.layout.Uniform("UnknownUniform","vec2");
+        shader.uniforms.put(generated+"_source",new Uniform());
+        var ubo=new net.vulkanmod.vulkan.shader.descriptor.UBO(internal,ordinary,missing);
+        var method=ShaderInstanceM.class.getDeclaredMethod("vulkanmod$setUniformSuppliers",net.vulkanmod.vulkan.shader.descriptor.UBO.class,String.class);
+        method.setAccessible(true);method.invoke(shader,ubo,generated);
+        check(internal.supplier!=null,"generated coordinate field receives real private supplier");
+        check(ordinary.supplier!=null,"ordinary source uniform keeps standard binding");
+        equal(null,missing.supplier,"unrecognized non-generated field is not assigned coordinate transform");
+        Renderer.getInstance().framebuffer=new net.vulkanmod.vulkan.framebuffer.Framebuffer(479,false);
+        coordinateValues(internal.supplier,479f,-1f,"bound generated field");
+        Renderer.getInstance().framebuffer=new net.vulkanmod.vulkan.framebuffer.Framebuffer(64,true);
+        coordinateValues(internal.supplier,0f,1f,"bound generated field follows current raw target");
+        var disabled=new net.vulkanmod.vulkan.shader.layout.Uniform("UnusedTransform","vec2");
+        method.invoke(shader,new net.vulkanmod.vulkan.shader.descriptor.UBO(disabled),null);
+        equal(null,disabled.supplier,"null generated-name opt-out does not bind coordinate supplier");
     }
 
     private static void closeOnce() {

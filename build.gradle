@@ -325,6 +325,9 @@ dependencies {
     minecraft "net.minecraftforge:forge:${project.minecraft_version}-${project.forge_version}"
 
     annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+    // MixinExtras injectors (@WrapMethod, @WrapOperation) only get refmap entries from its own processor;
+    // without it they target dev names and fail in production (SRG) with 'could not find any targets'.
+    annotationProcessor 'io.github.llamalad7:mixinextras-common:0.4.1'
 
     compileOnly 'com.github.bawnorton.mixinsquared:mixinsquared-common:0.3.7'
     implementation(jarJar('com.github.bawnorton.mixinsquared:mixinsquared-forge:0.3.7')) {
@@ -346,6 +349,10 @@ dependencies {
     // Compile-time reference only; do not load ImmediatelyFast in the dev client or bundle it.
     compileOnly fg.deobf('blank:ImmediatelyFast-Forge:1.5.5+1.20.4')
 
+    // FancyMenu editor and its required libraries: development runtime only, never bundled.
+    developmentMods fg.deobf('blank:fancymenu_forge_3.9.12_MC_1.20.1:3.9.12')
+    developmentMods fg.deobf('blank:konkrete:1.8.0')
+    developmentMods fg.deobf('blank:melody:1.0.3')
     developmentMods fg.deobf('blank:embeddium:0.3.31+mc1.20.1')
     developmentMods fg.deobf('blank:chloride-FORGE-mc1.20.1:v1.8.1')
     developmentMods fg.deobf('blank:flerovium-forge-1.20.1:1.2.19:all')
@@ -523,8 +530,70 @@ tasks.matching { it.name == 'reobfJar' }.configureEach {
     dependsOn(tasks.named('publishReobfuscatedForgeArtifact'))
 }
 
+// The single jar users install. FML discovers transformation services only as top-level mods/ jars and then
+// excludes them from mod loading, so the release jar IS the GL redirect service, carrying the mod jar inside.
+// Its EmbeddedModLocator hands the embedded mod to FML; Vulkan is enabled together with automatic GL redirection.
+evaluationDependsOn(':GLRedirectService')
+def releaseJar = tasks.register('releaseJar', Jar) {
+    group = 'build'
+    description = 'Builds the single installable jar: GL redirect service with the VulkanMod mod embedded.'
+    dependsOn(tasks.named('publishReobfuscatedForgeArtifact'))
+    def serviceJar = project(':GLRedirectService').tasks.named('jar')
+    dependsOn(serviceJar)
+    from({ zipTree(serviceJar.get().archiveFile) }) {
+        exclude 'META-INF/MANIFEST.MF'
+    }
+    from(layout.buildDirectory.file("libs/${project.archives_base_name}-${project.mod_version}-all.jar")) {
+        into 'META-INF/vulkanmod'
+        rename { 'vulkanmod-mod.jar' }
+    }
+    destinationDirectory = layout.buildDirectory.dir('release')
+    archiveFileName = "${project.archives_base_name}-${project.mod_version}.jar"
+    manifest {
+        attributes(
+                'Automatic-Module-Name': 'vulkanmod.glredirect',
+                'Implementation-Title': 'VulkanMod',
+                'Implementation-Version': project.mod_version
+        )
+    }
+}
+
+tasks.register('verifyReleaseJar') {
+    group = 'verification'
+    description = 'Checks the release jar declares both services and embeds a loadable VulkanMod mod jar.'
+    dependsOn(releaseJar)
+    doLast {
+        def jar = releaseJar.get().archiveFile.get().asFile
+        new java.util.zip.ZipFile(jar).withCloseable { zip ->
+            def services = { String name ->
+                def entry = zip.getEntry("META-INF/services/${name}")
+                entry == null ? [] : zip.getInputStream(entry).getText('UTF-8').readLines()*.trim().findAll { it }
+            }
+            if (!services('cpw.mods.modlauncher.api.ITransformationService').contains('net.vulkanmod.glredirect.GlRedirectTransformationService'))
+                throw new GradleException("${jar.name}: GL redirect transformation service not declared")
+            if (!services('net.minecraftforge.forgespi.locating.IModLocator').contains('net.vulkanmod.glredirect.EmbeddedModLocator'))
+                throw new GradleException("${jar.name}: embedded mod locator not declared")
+            def embedded = zip.getEntry('META-INF/vulkanmod/vulkanmod-mod.jar')
+            if (embedded == null) throw new GradleException("${jar.name}: embedded mod jar missing")
+            def inner = File.createTempFile('vulkanmod-embedded', '.jar')
+            try {
+                zip.getInputStream(embedded).withCloseable { input -> inner.withOutputStream { it << input } }
+                new java.util.zip.ZipFile(inner).withCloseable { mod ->
+                    if (mod.getEntry('META-INF/mods.toml') == null) throw new GradleException('embedded jar has no mods.toml')
+                    if (mod.getEntry('META-INF/services/cpw.mods.modlauncher.api.ITransformationService') != null)
+                        throw new GradleException('embedded mod must not declare a transformation service (FML would skip it)')
+                }
+            } finally {
+                inner.delete()
+            }
+        }
+        println "VERIFIED release jar ${jar.name}"
+    }
+}
+
 tasks.named('assemble').configure {
     dependsOn(tasks.named('publishReobfuscatedForgeArtifact'))
+    dependsOn(releaseJar)
 }
 
 tasks.register('verifyExternalArtifactPackaging') {

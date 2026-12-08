@@ -21,6 +21,20 @@ public class GlslConverter {
 
     private String vshConverted;
     private String fshConverted;
+    private String fragCoordTransformName;
+    private static final Pattern FRAGMENT_COORDINATE = Pattern.compile(
+            "(?m)^[\\t ]*#\\s*(?:if|ifdef|ifndef|elif)\\b(?:\\\\\\r?\\n|[^\\r\\n])*|\"(?:\\\\.|[^\"\\\\])*\"|\\bgl_FragCoord\\b");
+    private static final Pattern FRAGMENT_COORDINATE_DECLARATION = Pattern.compile(
+            "\\bin\\s+(?:(?:highp|mediump|lowp)\\s+)?vec4\\s+gl_FragCoord\\s*;");
+
+    /** Preserves the lower-left fragment-coordinate contract of legacy OpenGL ShaderInstance sources. */
+    public void processLegacy(String vertShader, String fragShader) {
+        this.process(vertShader, fragShader, null, true);
+    }
+
+    public String getFragCoordTransformName() {
+        return this.fragCoordTransformName;
+    }
 
     public void process(String vertShader, String fragShader) {
         this.process(vertShader, fragShader, null);
@@ -28,6 +42,34 @@ public class GlslConverter {
 
     /** A custom pipeline supplies its own sampler slots and may omit the uniform block. */
     public void process(String vertShader, String fragShader, ToIntFunction<String> samplerSlots) {
+        this.process(vertShader, fragShader, samplerSlots, false);
+    }
+
+    private void process(String vertShader, String fragShader, ToIntFunction<String> samplerSlots, boolean legacyCoordinates) {
+        vertShader = GlslComments.strip(vertShader);
+        fragShader = GlslComments.strip(fragShader);
+        this.fragCoordTransformName = null;
+        // Explicit builtin redeclarations own their origin/pixel-center convention.
+        if (legacyCoordinates && !FRAGMENT_COORDINATE_DECLARATION.matcher(fragShader).find()) {
+            Matcher coordinate = FRAGMENT_COORDINATE.matcher(fragShader);
+            StringBuilder replaced = new StringBuilder();
+            while (coordinate.find()) {
+                if (!coordinate.group().equals("gl_FragCoord")) continue;
+                if (this.fragCoordTransformName == null) {
+                    String name = "vulkanmod_LegacyFragCoordTransform";
+                    while (vertShader.contains(name) || fragShader.contains(name)) name += "_";
+                    this.fragCoordTransformName = name;
+                }
+                String name = this.fragCoordTransformName;
+                String expression = "(vec4(gl_FragCoord.x, " + name + ".x + " + name
+                        + ".y * gl_FragCoord.y, gl_FragCoord.zw))";
+                coordinate.appendReplacement(replaced, Matcher.quoteReplacement(expression));
+            }
+            if (this.fragCoordTransformName != null) {
+                coordinate.appendTail(replaced);
+                fragShader = "uniform vec2 " + this.fragCoordTransformName + ";\n" + replaced;
+            }
+        }
         Map<String, Integer> constants = new HashMap<>();
         collectIntegerConstants(vertShader, constants);
         collectIntegerConstants(fragShader, constants);

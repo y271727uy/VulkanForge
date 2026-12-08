@@ -1,4 +1,4 @@
-package net.vulkanmod.integration.constancy;
+package net.vulkanmod.integration.fabricrenderer;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -28,7 +28,7 @@ import net.vulkanmod.render.chunk.build.light.smooth.SmoothLightPipeline;
 import java.util.function.Function;
 
 /** Per-call dynamic block context. Only internal quads cross the optional API boundary. */
-public final class ConstancyBlockRenderContext extends AbstractBlockRenderContext {
+public final class FabricBlockRenderContext extends AbstractBlockRenderContext {
     private final ArrayLightDataCache lightCache = new ArrayLightDataCache();
     private Function<RenderType, VertexConsumer> buffers;
     private RenderType forcedRenderType;
@@ -56,7 +56,7 @@ public final class ConstancyBlockRenderContext extends AbstractBlockRenderContex
             this.light = light;
             prepareForWorld(world, false);
             prepareForBlock(state, pos, false);
-            ConstancyCompat.emitBlock(model, world, state, pos, RandomSource.create(42L), 42L,
+            FabricRendererCompat.emitBlock(model, world, state, pos, RandomSource.create(42L), 42L,
                     modelData, this::isFaceCulled, this::bufferQuad);
         } finally {
             clearState();
@@ -83,7 +83,7 @@ public final class ConstancyBlockRenderContext extends AbstractBlockRenderContex
             prepareForBlock(state, pos, model.useAmbientOcclusion(state, renderType));
             this.nonEmissive = state.getLightEmission(world, pos) == 0;
             ModelData resolvedData = model.getModelData(world, pos, state, modelData);
-            ConstancyCompat.emitBlock(model, world, state, pos, random, seed,
+            FabricRendererCompat.emitBlock(model, world, state, pos, random, seed,
                     resolvedData, this::isFaceCulled, this::bufferQuad);
         } finally {
             clearState();

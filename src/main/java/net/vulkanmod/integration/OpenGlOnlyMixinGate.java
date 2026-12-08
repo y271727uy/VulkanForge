@@ -6,7 +6,7 @@ public final class OpenGlOnlyMixinGate {
     private OpenGlOnlyMixinGate() {
     }
 
-    public static void registerConstancyRendererBridge() {
+    public static void registerFabricRendererBridge() {
         // Keep the API's BakedModel interface and Indigo's renderer/material registration.
         // These four hooks own Indigo-specific contexts or vanilla chunk building; Vulkan supplies them instead.
         MixinCancellerRegistrar.register((targets, mixin) ->

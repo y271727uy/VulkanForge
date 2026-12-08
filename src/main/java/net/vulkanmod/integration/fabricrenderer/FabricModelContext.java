@@ -1,4 +1,4 @@
-package net.vulkanmod.integration.constancy;
+package net.vulkanmod.integration.fabricrenderer;
 
 import net.fabricmc.fabric.api.renderer.v1.material.BlendMode;
 import net.fabricmc.fabric.api.renderer.v1.material.RenderMaterial;

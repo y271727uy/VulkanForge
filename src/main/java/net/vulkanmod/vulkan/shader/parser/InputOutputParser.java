@@ -10,6 +10,8 @@ import static net.vulkanmod.vulkan.shader.parser.UniformParser.removeSemicolon;
 public class InputOutputParser {
     private final AttributeSet vertInAttributes = new AttributeSet();
     private final AttributeSet vertOutAttributes = new AttributeSet();
+    /** Fragment outputs keep their declared names; arrays (fragData[2]) take consecutive locations. */
+    private final AttributeSet fragOutAttributes = new AttributeSet();
 
     private GlslConverter.ShaderStage shaderStage;
 
@@ -40,8 +42,7 @@ public class InputOutputParser {
                             throw new RuntimeException("fragment in attribute does not match vertex output");
                         }
                     }
-                    case "out" -> {
-                    }
+                    case "out" -> this.fragOutAttributes.add(this.type, this.name, arrayLength(this.name));
                 }
             }
 
@@ -76,7 +77,13 @@ public class InputOutputParser {
                 builder.append(String.format("layout(location = %d) in %s %s;\n", attribute.location, attribute.type, attribute.name));
             }
             builder.append("\n");
-            builder.append("layout(location = 0) out vec4 fragColor;\n\n");
+            if (this.fragOutAttributes.attributes.isEmpty()) {
+                builder.append("layout(location = 0) out vec4 fragColor;\n");
+            }
+            for (Attribute attribute : this.fragOutAttributes.attributes) {
+                builder.append(String.format("layout(location = %d) out %s %s;\n", attribute.location, attribute.type, attribute.name));
+            }
+            builder.append("\n");
         }
 
         return builder.toString();
@@ -86,6 +93,18 @@ public class InputOutputParser {
         this.shaderStage = shaderStage;
     }
 
+    /** Locations used by a declarator such as {@code fragData[2]}; a non-literal size counts as one. */
+    static int arrayLength(String name) {
+        int open = name.indexOf('[');
+        int close = name.indexOf(']', open + 1);
+        if (open < 0 || close < 0) return 1;
+        try {
+            return Math.max(1, Integer.parseInt(name.substring(open + 1, close).trim()));
+        } catch (NumberFormatException e) {
+            return 1;
+        }
+    }
+
     public record Attribute(int location, String type, String name) {}
 
     static class AttributeSet {
@@ -93,8 +112,12 @@ public class InputOutputParser {
         int currentLocation = 0;
 
         void add(String type, String name) {
+            this.add(type, name, 1);
+        }
+
+        void add(String type, String name, int locations) {
             this.attributes.add(new Attribute(this.currentLocation, type, name));
-            this.currentLocation++;
+            this.currentLocation += locations;
         }
 
         boolean contains(String type, String name) {

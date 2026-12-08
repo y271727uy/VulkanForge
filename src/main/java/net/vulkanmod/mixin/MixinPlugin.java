@@ -49,8 +49,8 @@ public class MixinPlugin implements IMixinConfigPlugin {
         boolean client = FMLLoader.getDist() == Dist.CLIENT;
         if (!this.openGlBackend && client) {
             OpenGlOnlyMixinGate.register();
-            if (isModLoaded("constancy")) {
-                OpenGlOnlyMixinGate.registerConstancyRendererBridge();
+            if (fabricRendererBridge()) {
+                OpenGlOnlyMixinGate.registerFabricRendererBridge();
             }
             if (!ModernUiCompatibility.isOptedOut() && isModLoaded("modernui")) {
                 ModernUiCompatibility.enable();
@@ -78,6 +78,14 @@ public class MixinPlugin implements IMixinConfigPlugin {
                 && classNeedsMethodAlias(RESOURCE_KEY_CLASS, "m_135782_", RESOURCE_LOCATION_DESCRIPTOR);
     }
 
+    /**
+     * Fabric renderer API models (any mod: Constancy, Connector/FFAPI ports) are served by our
+     * chunk/block/item renderers in place of Indigo's vanilla hooks. Must match FabricRendererCompat.
+     */
+    private static boolean fabricRendererBridge() {
+        return isModLoaded("fabric_renderer_api_v1") && isModLoaded(INDIGO_MOD_ID);
+    }
+
     @Override
     public String getRefMapperConfig() {
         return null;
@@ -88,9 +96,8 @@ public class MixinPlugin implements IMixinConfigPlugin {
         if (this.openGlBackend) {
             return false;
         }
-        if (mixinClassName.startsWith("net.vulkanmod.mixin.compatibility.constancy.")) {
-            return isModLoaded("constancy") && isModLoaded("fabric_renderer_api_v1")
-                    && isModLoaded("fabric_renderer_indigo");
+        if (mixinClassName.startsWith("net.vulkanmod.mixin.compatibility.fabricrenderer.")) {
+            return fabricRendererBridge();
         }
         if ("net.vulkanmod.mixin.compatibility.oculus.OculusMixin".equals(mixinClassName)) {
             return isModLoaded("oculus");
@@ -124,7 +131,7 @@ public class MixinPlugin implements IMixinConfigPlugin {
             return Boolean.getBoolean("vulkanmod.devMode")
                     && "gui_final".equals(System.getProperty("vulkanmod.devCameraSequenceKind"));
         }
-        if (this.indigoLoaded && !isModLoaded("constancy") && FRAPI_ITEM_RENDERER_MIXIN.equals(mixinClassName)) {
+        if (this.indigoLoaded && !fabricRendererBridge() && FRAPI_ITEM_RENDERER_MIXIN.equals(mixinClassName)) {
             return false;
         }
 

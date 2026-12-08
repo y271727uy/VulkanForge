@@ -1,4 +1,4 @@
-package net.vulkanmod.integration.constancy;
+package net.vulkanmod.integration.fabricrenderer;
 
 import net.fabricmc.fabric.api.renderer.v1.material.BlendMode;
 import net.fabricmc.fabric.api.renderer.v1.material.RenderMaterial;
@@ -49,7 +49,7 @@ public final class FabricModelContextRegression {
         exceptionCleanup();
         threadIsolation();
         forwardingToMixedVanilla();
-        System.out.println("CONSTANCY_FRAPI_REGRESSION PASS cases=" + passed);
+        System.out.println("FABRIC_RENDERER_FRAPI_REGRESSION PASS cases=" + passed);
     }
 
     private static void transformsLifoAndReject() {
@@ -237,7 +237,7 @@ public final class FabricModelContextRegression {
 
     private static Object objectOrDefault(Object proxy, String name, Class<?> type) {
         if (name.equals("hashCode")) return System.identityHashCode(proxy);
-        if (name.equals("toString")) return "ConstancyRegressionModel";
+        if (name.equals("toString")) return "FabricRendererRegressionModel";
         if (type == boolean.class) return false;
         if (type == int.class) return 0;
         return null;

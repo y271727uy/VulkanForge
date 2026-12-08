@@ -1,4 +1,4 @@
-package net.vulkanmod.integration.constancy;
+package net.vulkanmod.integration.fabricrenderer;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -19,14 +19,18 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
-/** Optional boundary: no Fabric classes appear in descriptors loaded by the core renderer. */
-public final class ConstancyCompat {
-    private ConstancyCompat() {}
+/**
+ * Generic Fabric renderer API (FRAPI) bridge. Our renderers replace the vanilla paths Indigo hooks,
+ * so any FabricBakedModel that is not a plain vanilla adapter is emitted here instead (Constancy,
+ * Connector/FFAPI ports, ...). Optional boundary: no Fabric classes appear in descriptors loaded
+ * by the core renderer. Enabled under the same condition as MixinPlugin.fabricRendererBridge().
+ */
+public final class FabricRendererCompat {
+    private FabricRendererCompat() {}
 
     private static final class Availability {
         static final boolean ENABLED = !BackendSelection.isOpenGl()
                 && ModList.get() != null
-                && ModList.get().isLoaded("constancy")
                 && ModList.get().isLoaded("fabric_renderer_api_v1")
                 && ModList.get().isLoaded("fabric_renderer_indigo");
     }
@@ -48,7 +52,7 @@ public final class ConstancyCompat {
                                        BlockState state, BlockPos pos, ModelData modelData, RenderType renderType,
                                        float red, float green, float blue, int light, int overlay) {
         if (!handles(model)) return false;
-        new ConstancyBlockRenderContext().renderSimple(model, pose, buffers, world, state, pos, modelData,
+        new FabricBlockRenderContext().renderSimple(model, pose, buffers, world, state, pos, modelData,
                 renderType, red, green, blue, light, overlay);
         return true;
     }
@@ -57,7 +61,7 @@ public final class ConstancyCompat {
                                       PoseStack poses, Function<RenderType, VertexConsumer> buffers, boolean cull,
                                       RandomSource random, long seed, int overlay, ModelData modelData, RenderType renderType) {
         if (!handles(model)) return false;
-        new ConstancyBlockRenderContext().renderBlock(model, world, state, pos, poses, buffers, cull,
+        new FabricBlockRenderContext().renderBlock(model, world, state, pos, poses, buffers, cull,
                 random, seed, overlay, modelData, renderType);
         return true;
     }

@@ -26,7 +26,7 @@ public final class FancyDiagnostic {
     private static int wait,frames,stage;
     private static boolean done;
     private static ProbeScreen screen;
-    private static final String[] NAMES={"screen","blur","smooth-text","png","gif","glsl-image","glsl-buffer"};
+    private static final String[] NAMES={"screen","blur","smooth-text","png","gif","glsl-image","glsl-buffer","context-menu","context-menu-scroll"};
     private static final String SHADER="void mainImage(out vec4 fragColor, in vec2 fragCoord) { fragColor=vec4(0.15,0.75,0.35,1.0); }";
     @SubscribeEvent public static void tick(TickEvent.RenderTickEvent event) {
         if(event.phase!=TickEvent.Phase.END||done||!Boolean.getBoolean("vulkanmod.fancyDiagnostic"))return;
@@ -39,6 +39,7 @@ public final class FancyDiagnostic {
                 results.put("initialScreen",mc.screen.getClass().getName());
                 for(String mod:List.of("fancymenu","konkrete","melody"))results.put(mod,ModList.get().getModContainerById(mod).orElseThrow().getModInfo().getVersion().toString());
                 capture(mc,"initial");
+                if(Boolean.getBoolean("vulkanmod.fancyMenusOnly"))stage=7;
                 screen=new ProbeScreen();mc.setScreen(screen);save(mc);return;
             }
             if(++frames<120)return;
@@ -77,6 +78,25 @@ public final class FancyDiagnostic {
             try {
                 g.flush();
                 if(stage==0){results.put(name,"screen rendered with FancyMenu mixins active; no custom layout imported");}
+                else if(stage>=7){
+                    Class<?> menuType=cls("ui.contextmenu.v2.ContextMenu");
+                    if(!cache.containsKey(name)){
+                        Object menu=menuType.getConstructor().newInstance();
+                        Class<?> action=cls("ui.contextmenu.v2.ContextMenu$ClickableContextMenuEntry$ClickAction");
+                        Object click=Proxy.newProxyInstance(action.getClassLoader(),new Class<?>[]{action},(proxy,method,args)->null);
+                        Method add=menuType.getMethod("addClickableEntry",String.class,Component.class,action);
+                        for(int i=0;i<(stage==7?5:40);i++)add.invoke(menu,"entry_"+i,Component.literal("Menu item "+(i+1)+" / test"),click);
+                        menuType.getMethod("setOpenAnimationEnabled",boolean.class).invoke(menu,false);
+                        menuType.getMethod("openMenuAt",float.class,float.class).invoke(menu,35f,45f);
+                        cache.put(name,menu);
+                    }
+                    menuType.getMethod("render",GuiGraphics.class,int.class,int.class,float.class).invoke(cache.get(name),g,x,y,dt);
+                    var shaderField=cls("SmoothRectangleRenderer").getDeclaredField("smoothRectLocalShader_FancyMenu");
+                    shaderField.setAccessible(true);
+                    Object shader=shaderField.get(null);
+                    boolean pipeline=shader instanceof net.vulkanmod.interfaces.ShaderMixed mixed && mixed.getPipeline()!=null;
+                    results.put(name,"original ContextMenu rendered; smoothRectPipeline="+pipeline);
+                }
                 else if(stage==1){
                     Class<?> color=cls("DrawableColor");
                     cls("GuiBlurRenderer").getMethod("renderBlurArea",GuiGraphics.class,float.class,float.class,float.class,float.class,float.class,float.class,color,float.class)

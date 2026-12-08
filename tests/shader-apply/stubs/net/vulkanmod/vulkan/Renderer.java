@@ -5,6 +5,8 @@ public class Renderer {
  private static final Renderer INSTANCE=new Renderer(); private static final Drawer DRAWER=new Drawer(); public Pipeline bound; public boolean failBind,failUbo,failDraw; public GraphicsPipeline uploaded;
  public static Renderer getInstance(){return INSTANCE;}
  public static Drawer getDrawer(){return DRAWER;}
+ public net.vulkanmod.vulkan.framebuffer.Framebuffer framebuffer;
+ public net.vulkanmod.vulkan.framebuffer.Framebuffer getBoundFramebuffer(){return framebuffer;}
  public Pipeline getBoundPipeline(){return bound;}
  public void bindGraphicsPipeline(GraphicsPipeline p){Trace.events.add("bind:"+p.name);if(failBind)throw new IllegalStateException("bind failure");bound=p;}
  public void restoreGraphicsPipeline(GraphicsPipeline p){bound=p;Trace.events.add("restore:"+(p==null?"null":p.name));}

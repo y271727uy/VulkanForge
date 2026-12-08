@@ -16,8 +16,7 @@ import java.util.regex.Pattern;
  * of the form {@code in vec3 Position;} so VulkanMod can assign their locations. Includes are once per stage.
  */
 public record ShaderSources(String vertex, String fragment) {
-    private static final Pattern COMMENTS = Pattern.compile("/\\*[\\s\\S]*?\\*/|//[^\\r\\n]*");
-    private static final Pattern IMPORT = Pattern.compile("#\\s*moj_import\\s+<([^>]+)>\\s*");
+    private static final Pattern IMPORT = Pattern.compile("#\\s*moj_import\\s+(?:<([^>]+)>|\"([^\"]+)\")\\s*");
     private static final Pattern DECLARATION = Pattern.compile("(in|out|uniform)\\s+(\\w+)\\s+(\\w+)\\s*;");
     private static final Pattern INTERFACE = Pattern.compile(
             "(?:(?:layout\\s*\\([^)]*\\)|flat|smooth|noperspective|centroid|invariant)\\s*)*(?:in|out|uniform)\\b.*");
@@ -78,6 +77,11 @@ public record ShaderSources(String vertex, String fragment) {
         return normalized.toString();
     }
 
+    /** Loads a legacy or GPU API shader from the active resource packs, expanding imports once per stage. */
+    public static String loadSource(ResourceProvider resources, ResourceLocation file) throws IOException {
+        return expand(resources, file, new HashSet<>());
+    }
+
     private static String expand(ResourceProvider resources, ResourceLocation file, Set<ResourceLocation> included) throws IOException {
         if (!included.add(file)) {
             return "";
@@ -88,14 +92,21 @@ public record ShaderSources(String vertex, String fragment) {
         } catch (IOException | java.io.UncheckedIOException exception) {
             throw new IOException("Cannot read " + file, exception);
         }
-        source = COMMENTS.matcher(source).replaceAll(match -> match.group().replaceAll("[^\\r\\n]+", " "));
+        source = net.vulkanmod.vulkan.shader.parser.GlslComments.strip(source);
         StringBuilder output = new StringBuilder();
         for (String line : source.split("\\R")) {
             var directive = IMPORT.matcher(line.strip());
             if (directive.matches()) {
-                ResourceLocation include = new ResourceLocation(directive.group(1));
-                output.append(expand(resources,
-                        new ResourceLocation(include.getNamespace(), "shaders/include/" + include.getPath()), included));
+                String parent = file.getPath().substring(0, file.getPath().lastIndexOf('/') + 1);
+                boolean relative = directive.group(2) != null;
+                String name = relative ? directive.group(2) : directive.group(1);
+                ResourceLocation include;
+                try {
+                    include = net.minecraftforge.client.ForgeHooksClient.getShaderImportLocation(parent, relative, name);
+                } catch (RuntimeException exception) {
+                    throw new IOException("Invalid shader import in " + file + ": " + line, exception);
+                }
+                output.append(expand(resources, include, included));
             } else {
                 output.append(line).append('\n');
             }
