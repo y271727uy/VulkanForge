@@ -60,7 +60,7 @@ final class GlUniformBlocks {
             else if(qualifier.matches("binding\\s*=\\s*\\d+")&&binding==null) {
                 try {binding=Integer.parseInt(qualifier.substring(qualifier.indexOf('=')+1).trim());}
                 catch(NumberFormatException e){throw failure("uniform block binding out of range");}
-                if(binding>=net.vulkanmod.gl.GlBufferLimits.UNIFORM_BUFFER_BINDINGS)throw failure("uniform block binding exceeds 32 binding points");
+                if(binding>=net.vulkanmod.gl.GlBufferLimits.UNIFORM_BUFFER_BINDINGS)throw failure("uniform block binding exceeds "+net.vulkanmod.gl.GlBufferLimits.UNIFORM_BUFFER_BINDINGS+" binding points");
             } else throw failure("unsupported uniform block layout qualifier: "+qualifier+" (only std140 and binding are supported)");
         }
         if(!std140)throw failure("uniform block requires explicit std140 layout");
@@ -73,11 +73,12 @@ final class GlUniformBlocks {
             String type=member.group(1),name=member.group(2);boolean array=member.group(3)!=null;
             if(type.matches("mat([234])x\\1"))type=type.substring(0,4); // GLSL square-matrix aliases have identical types.
             if(!names.add(name))throw failure("duplicate uniform block member: "+name);
-            int dimension=type.matches("mat([234])(?:x\\1)?")?type.charAt(3)-'0':0;
-            int components=dimension>0?dimension*dimension:type.matches("[biu]?vec[234]")?type.charAt(type.length()-1)-'0':Set.of("float","int","uint","bool").contains(type)?1:0;
+            int columns=type.matches("mat[234](?:x[234])?")?type.charAt(3)-'0':0;
+            int rows=columns>0?(type.length()>4?type.charAt(5)-'0':columns):0;
+            int components=columns>0?columns*rows:type.matches("[biu]?vec[234]")?type.charAt(type.length()-1)-'0':Set.of("float","int","uint","bool").contains(type)?1:0;
             if(components==0)throw failure("unsupported std140 member type (no struct/opaque/double types): "+type);
-            int alignment=dimension>0||components>=3?16:components==2?8:4;
-            int stride=dimension>0?dimension*16:components*4;
+            int alignment=columns>0||components>=3?16:components==2?8:4;
+            int stride=columns>0?columns*16:components*4;
             int count=1;
             if(array) {
                 try {count=Integer.parseInt(member.group(3));}catch(NumberFormatException e){throw failure("std140 member array bound too large");}

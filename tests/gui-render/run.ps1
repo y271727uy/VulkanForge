@@ -18,7 +18,7 @@ $production = @(
     'GuiEntityRenderState.java',
     'RenderStateSnapshot.java'
 ) | ForEach-Object { Join-Path $repo "src/main/java/net/vulkanmod/integration/render/$_" }
-$inputs = @($fixtures) + @($production) + @(Join-Path $PSScriptRoot 'GuiRenderRegressionTest.java')
+$inputs = @($fixtures) + @($production) + @(Join-Path $repo 'src/main/java/net/vulkanmod/integration/opengl/GlSmallState.java') + @(Join-Path $PSScriptRoot 'GuiRenderRegressionTest.java')
 $compilerArgs = @('--release', '17', '-encoding', 'UTF-8', '-d', $classes) + $inputs
 Write-Host 'Compiling six real production GUI state classes and minimal test fixtures...'
 & $Javac @compilerArgs

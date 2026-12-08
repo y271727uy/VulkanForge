@@ -18,6 +18,13 @@
         "guideme.internal.GuideMEClient",
         "guideme.internal.screen.DocumentScreen"
       ]
+    },
+    {
+      "id": "fancymenu",
+      "classes": [
+        "de.keksuccino.fancymenu.util.rendering.glsl.GlslShaderRuntime",
+        "de.keksuccino.fancymenu.util.rendering.RenderingUtils$RenderStateSnapshot"
+      ]
     }
   ]
 }

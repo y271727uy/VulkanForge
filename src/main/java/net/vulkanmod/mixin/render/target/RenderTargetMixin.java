@@ -1,7 +1,6 @@
 package net.vulkanmod.mixin.render.target;
 
 import com.mojang.blaze3d.platform.GlStateManager;
-import com.mojang.blaze3d.pipeline.MainTarget;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.vulkanmod.gl.VkGlFramebuffer;
@@ -28,7 +27,8 @@ import static org.lwjgl.vulkan.VK10.VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 import static org.lwjgl.vulkan.VK10.VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 
 @Mixin(RenderTarget.class)
-public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.RenderTargetClearAccess {
+public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.RenderTargetClearAccess,
+        net.vulkanmod.interfaces.PrimaryMainTarget {
     @Shadow public int width;
     @Shadow public int height;
     @Shadow public int viewWidth;
@@ -41,6 +41,18 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
     @Shadow @Final private float[] clearChannels;
     @Shadow public abstract void setFilterMode(int mode);
     @Unique private TargetGpuRouting.Storage vulkanmod$storage;
+    /** Set only on the MainTarget Minecraft owns (see MainTargetMixin); mod-made MainTargets stay offscreen. */
+    @Unique private boolean vulkanmod$primaryMain;
+
+    @Override
+    public boolean vulkanmod$isPrimaryMain() {
+        return this.vulkanmod$primaryMain;
+    }
+
+    @Override
+    public void vulkanmod$markPrimaryMain() {
+        this.vulkanmod$primaryMain = true;
+    }
 
     @Override
     public int vulkanmod$getClearArgb() {
@@ -50,7 +62,7 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
     @com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod(method = "createBuffers(IIZ)V")
     private void vulkanmod$scopeTargetAllocation(int width, int height, boolean onMac,
             com.llamalad7.mixinextras.injector.wrapoperation.Operation<Void> original) {
-        if ((Object) this instanceof MainTarget) {
+        if (this.vulkanmod$primaryMain) {
             original.call(width, height, onMac);
             return;
         }
@@ -64,7 +76,7 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
 
     @Inject(method = "createBuffers", at = @At("HEAD"), cancellable = true)
     private void vulkanmod$createBuffers(int width, int height, boolean onMac, CallbackInfo ci) {
-        if (!((Object) this instanceof MainTarget)) {
+        if (!this.vulkanmod$primaryMain) {
             if (this.vulkanmod$storage != null) this.vulkanmod$destroyStorage();
             if (TargetGpuRouting.ENABLED && !((RenderTarget) (Object) this).isStencilEnabled()) {
                 TargetGpuRouting.Storage storage = TargetGpuRouting.createStorage(width, height, this.useDepth);
@@ -109,7 +121,7 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
             ci.cancel();
             return;
         }
-        if (!((Object) this instanceof MainTarget)) {
+        if (!this.vulkanmod$primaryMain) {
             return;
         }
 
@@ -136,7 +148,7 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
     public void bindRead() {
         RenderSystem.assertOnRenderThread();
 
-        if ((Object) this instanceof MainTarget) {
+        if (this.vulkanmod$primaryMain) {
             Renderer.getInstance().getMainPass().bindAsTexture();
             return;
         }
@@ -168,7 +180,7 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
         RenderSystem.assertOnRenderThreadOrInit();
 
         if (net.vulkanmod.render.TargetGpuRouting.copyDepth(renderTarget.getDepthTextureId(), this.depthBufferId,
-                renderTarget.width, renderTarget.height, renderTarget instanceof MainTarget)) {
+                renderTarget.width, renderTarget.height, net.vulkanmod.interfaces.PrimaryMainTarget.isPrimary(renderTarget))) {
             return;
         }
 
@@ -204,7 +216,7 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
     public void bindWrite(boolean setViewport) {
         RenderSystem.assertOnRenderThreadOrInit();
 
-        if ((Object) this instanceof MainTarget) {
+        if (this.vulkanmod$primaryMain) {
             if (Renderer.getInstance().isRecreatingSwapChain()) {
                 if (setViewport) {
                     GlStateManager._viewport(0, 0, this.viewWidth, this.viewHeight);
@@ -240,7 +252,7 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
     public void unbindWrite() {
         RenderSystem.assertOnRenderThreadOrInit();
 
-        if ((Object) this instanceof MainTarget) {
+        if (this.vulkanmod$primaryMain) {
             return;
         }
 
@@ -256,7 +268,7 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
     public void clear(boolean getError) {
         RenderSystem.assertOnRenderThreadOrInit();
 
-        if ((Object) this instanceof MainTarget) {
+        if (this.vulkanmod$primaryMain) {
             // The swapchain main pass already starts with clear load ops. Letting vanilla's
             // MainTarget.clear() run through bindWrite() rebinds the auxiliary LOAD render pass
             // too early, which leaves startup GUI rendering on the wrong path.
@@ -302,7 +314,7 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
     public void blitToScreen(int width, int height, boolean disableBlend) {
         RenderSystem.assertOnRenderThread();
 
-        if ((Object) this instanceof MainTarget || this.colorTextureId == 0) {
+        if (this.vulkanmod$primaryMain || this.colorTextureId == 0) {
             return;
         }
 
@@ -342,7 +354,7 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
      */
     @Overwrite
     public int getColorTextureId() {
-        if ((Object) this instanceof MainTarget) {
+        if (this.vulkanmod$primaryMain) {
             MainPass mainPass = Renderer.getInstance().getMainPass();
             var attachment = mainPass.getColorAttachment();
             if (attachment instanceof VkGpuTexture vkGpuTexture) {
@@ -359,7 +371,7 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
      */
     @Overwrite
     public int getDepthTextureId() {
-        if ((Object) this instanceof MainTarget) {
+        if (this.vulkanmod$primaryMain) {
             MainPass mainPass = Renderer.getInstance().getMainPass();
             var attachment = mainPass.getDepthAttachment();
             if (attachment instanceof VkGpuTexture vkGpuTexture) {

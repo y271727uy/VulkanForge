@@ -12,6 +12,8 @@ public final class VRenderSystem {
     public static int topology;
     private static boolean gui;
     public static GlCompatState getCompatState(){return COMPAT;}
+    public static net.vulkanmod.integration.opengl.GlSmallState.Snapshot captureSmallState(){return COMPAT.value.smallState();}
+    public static void restoreSmallState(net.vulkanmod.integration.opengl.GlSmallState.Snapshot saved){update(b->b.smallState(saved));}
     private static void update(UnaryOperator<State.Builder> change){COMPAT.value=change.apply(COMPAT.value.toBuilder()).build();}
     public static boolean isGuiRenderPass(){return gui;} public static void setGuiRenderPass(boolean b){gui=b;}
     public static void setShaderColor(float r,float g,float b,float a){shaderColor.set(r,g,b,a);}
@@ -34,6 +36,7 @@ public final class VRenderSystem {
     public static void polygonOffset(float f,float u){update(b->b.polygonOffset(f,u));}
     public static void enablePolygonOffset(){update(b->b.polygonOffsetEnabled(true));} public static void disablePolygonOffset(){update(b->b.polygonOffsetEnabled(false));}
     public static void colorMask(boolean r,boolean g,boolean blue,boolean a){update(b->b.colorMask(r,g,blue,a));}
+    public static void restoreIndexedColorState(GlCompatState.IndexedColorState saved){update(b->b.indexedColorState(saved));}
     public static void logicOp(int v){update(b->b.logicOpFunction(v));} public static void enableColorLogicOp(){update(b->b.logicOpEnabled(true));} public static void disableColorLogicOp(){update(b->b.logicOpEnabled(false));}
     public static void restorePrimitiveTopology(int v){topology=v;}
     public static void setViewport(int x,int y,int w,int h){update(b->b.viewport(x,y,w,h));}

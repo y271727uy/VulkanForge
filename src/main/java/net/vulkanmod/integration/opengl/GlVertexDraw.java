@@ -61,7 +61,7 @@ public final class GlVertexDraw {
             if(indexed) require(VkGlVertexArray.elementBuffer()!=null && !VkGlVertexArray.elementBuffer().isMapped(),0x502);
             if(count==0 || instanceCount==0) return result=new Packet(null,null,null,new VertexInputLayout(List.of(),List.of()),0,0,0,VK_INDEX_TYPE_UINT16,0,topology);
             bytes((long)count*4);
-            long max=indexed?0:(long)first+count-1;
+            long max=indexed?-1:(long)first+count-1;
             require(max<Integer.MAX_VALUE,0x502);
             int[] source=null;
             if(indexed) {
@@ -69,14 +69,21 @@ public final class GlVertexDraw {
                 long length=(long)count*indexBytes;
                 require(offset<=element.byteSize() && length<=element.byteSize()-offset,0x502);
                 ByteBuffer data=element.vertexView(offset,length); require(data!=null,0x502);
+                var state=VRenderSystem.getCompatState();
+                boolean restart=state.primitiveRestartEnabled();int restartIndex=state.primitiveRestartIndex();
                 source=new int[count];
                 for(int i=0;i<count;i++) {
                     long value=switch(indexBytes) {case 1->Byte.toUnsignedInt(data.get(i));case 2->Short.toUnsignedInt(data.getShort(i*2));default->Integer.toUnsignedLong(data.getInt(i*4));};
+                    if(GlPrimitiveRestart.isRestart(value,restart,restartIndex)) {
+                        source[i]=GlPrimitiveRestart.MARKER;continue;
+                    }
                     value+=baseVertex;
                     require(value>=0 && value<Integer.MAX_VALUE,0x502);
                     source[i]=(int)value; max=Math.max(max,value);
                 }
             }
+            int outputCount=bytes(GlPrimitiveRestart.outputCount(source,count,mode)*4L)/4;
+            if(outputCount==0)return result=new Packet(null,null,null,new VertexInputLayout(List.of(),List.of()),0,0,0,VK_INDEX_TYPE_UINT16,instanceCount,topology);
             int vertexTotal=(int)max+1;
             // Check every enabled array, including arrays not consumed by this shader, before allocating anything.
             for(int i=0;i<VkGlVertexArray.MAX_ATTRIBUTES;i++) {
@@ -114,7 +121,11 @@ public final class GlVertexDraw {
                     long address=a.offset+record*(a.stride==0?(long)VkGlVertexArray.componentBytes(a.type)*a.size:a.stride);
                     for(int c=0;c<4;c++) {
                         int position=i*stride+attrOffset+c*4;
-                        if(!a.enabled || c>=a.size) {
+                        if(!a.enabled) {
+                            var constants=VRenderSystem.getCompatState().vertexAttributes();
+                            if(category(input.type)==0)out.putFloat(position,constants.floatValue(input.location,c));
+                            else out.putInt(position,constants.integerValue(input.location,c,category(input.type)==2));
+                        } else if(c>=a.size) {
                             if(category(input.type)==0)out.putFloat(position,c==3?1:0);else out.putInt(position,c==3?1:0);
                         } else if(a.integer)out.putInt(position,(int)integer(data,(int)address+c*VkGlVertexArray.componentBytes(a.type),a.type));
                         else out.putFloat(position,(float)number(data,(int)address+c*VkGlVertexArray.componentBytes(a.type),a.type,a.normalized));
@@ -122,29 +133,19 @@ public final class GlVertexDraw {
                 }
                 if(perInstance)iOffset+=16;else vOffset+=16;
             }
-            // GL's default provoking vertex is LAST, Vulkan's is FIRST. Rotate each triangle
-            // cyclically (preserving winding), or reverse line endpoints, so flat outputs agree.
+            // Vulkan uses FIRST. GL3.3 table 2.14 selects the source vertex, including fan/strip exceptions.
+            boolean lastProvoking=VRenderSystem.getCompatState().provokingVertex()==0x8E4E;
             boolean converted=mode!=0;
-            int outputCount=mode==1?count/2*2:mode==4?count/3*3:count;
-            if(mode==3)outputCount=bytes(Math.max(0L,count-1L)*2*4)/4;
-            if(mode==5 || mode==6)outputCount=bytes(Math.max(0L,count-2L)*3*4)/4;
             int outputIndexType=max<=65535?VK_INDEX_TYPE_UINT16:VK_INDEX_TYPE_UINT32;
             if(indexed && indexType==0x1405)outputIndexType=VK_INDEX_TYPE_UINT32;
             if(indexed || converted) {
                 int width=outputIndexType==VK_INDEX_TYPE_UINT16?2:4;
                 bytes((long)vertices.remaining()+instances.remaining()+(long)outputCount*width);
                 indices=allocate((long)outputCount*width);
-                for(int i=0;i<outputCount;i++) {
-                    int sourceIndex;
-                    if(mode==1)sourceIndex=i/2*2+1-i%2;
-                    else if(mode==3)sourceIndex=i/2+1-i%2;
-                    else if(mode==4)sourceIndex=i/3*3+(i%3+2)%3;
-                    else if(mode==6)sourceIndex=i%3==0?i/3+2:i%3==1?0:i/3+1;
-                    else if(mode==5) {int tri=i/3,corner=(i%3+2)%3;sourceIndex=tri+(corner==2?2:((tri&1)==0?corner:1-corner));}
-                    else sourceIndex=i;
-                    int value=source==null?first+sourceIndex:source[sourceIndex];
-                    if(width==2)indices.putShort((short)value);else indices.putInt(value);
-                }
+                ByteBuffer output=indices;
+                GlPrimitiveRestart.emit(source,count,first,mode,lastProvoking,value->{
+                    if(width==2)output.putShort((short)value);else output.putInt(value);
+                });
                 indices.flip();
             }
             List<VertexInputLayout.Binding> bindings=new ArrayList<>();
@@ -185,7 +186,7 @@ public final class GlVertexDraw {
         long value=integer(data,offset,type);
         if(!normalized)return value;
         int bits=VkGlVertexArray.componentBytes(type)*8;
-        return unsigned(type)?value/(double)((1L<<bits)-1):Math.max(-1.0,value/(double)((1L<<(bits-1))-1));
+        return GlVertexAttributeConstants.normalized(value,bits,unsigned(type));
     }
     private static float half(short raw) {
         int bits=Short.toUnsignedInt(raw),sign=(bits&0x8000)<<16,exp=(bits>>>10)&31,mantissa=bits&1023;

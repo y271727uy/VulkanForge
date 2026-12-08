@@ -11,9 +11,22 @@ public final class GlCompatErrors {
 
     private int pendingError = GL_NO_ERROR;
 
+    /** Each distinct (error, caller) pair is logged once with its stack: the culprit behind a mod's glGetError check. */
+    private static final java.util.Set<String> REPORTED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** Installed by the client initializer; null in isolated tests. */
+    public static volatile java.util.function.Consumer<Throwable> reporter;
+
     public void record(int error) {
         if (pendingError == GL_NO_ERROR) {
             pendingError = error;
+        }
+        java.util.function.Consumer<Throwable> sink = reporter;
+        if (sink != null && REPORTED.size() < 64) {
+            Throwable where = new Throwable("GL error 0x" + Integer.toHexString(error));
+            StackTraceElement[] stack = where.getStackTrace();
+            StringBuilder key = new StringBuilder().append(error);
+            for (int i = 1; i < Math.min(stack.length, 5); i++) key.append('<').append(stack[i]);
+            if (REPORTED.add(key.toString())) sink.accept(where);
         }
     }
 

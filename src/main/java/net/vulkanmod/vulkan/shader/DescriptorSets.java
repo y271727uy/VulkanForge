@@ -419,6 +419,12 @@ public class DescriptorSets {
         ImageDescriptor.AttachmentBindingDecision decision = ImageDescriptor.attachmentBindingDecision(
                 attachmentLayout, descriptorUsed);
         if (decision == ImageDescriptor.AttachmentBindingDecision.REJECT_FEEDBACK_LOOP) {
+            // GL feedback loop: sample the pre-draw snapshot taken by Renderer.uploadAndBindUBOs instead.
+            VulkanImage snapshot = AttachmentFeedbackSnapshots.substitute(image);
+            if (snapshot != null) {
+                return new DescriptorImageBinding(snapshot, imageDescriptor.getImageView(snapshot), sampler,
+                        imageDescriptor.getLayout(snapshot), true);
+            }
             throw new IllegalStateException(
                     ("Unsupported shader descriptor attachment feedback loop: pipeline=%s name=%s image=%d "
                             + "activeAttachmentLayout=%d descriptorLayout=%d; a sampled/storage copy or alias is required")

@@ -14,6 +14,8 @@ import org.lwjgl.vulkan.*;
 import java.nio.ByteBuffer;
 import java.nio.LongBuffer;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Map;
 
 import static org.lwjgl.system.MemoryStack.stackPush;
 import static org.lwjgl.vulkan.KHRSwapchain.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
@@ -35,7 +37,12 @@ public class VulkanImage {
     public final int formatSize;
     public final int usage;
     public final int viewType;
+    /** Actual Vulkan sample-count bit; single-sample is 1, never GL query zero. */
+    public final int samples;
     public final long size;
+    /** Null for uncompressed formats; formatSize is zero for block-compressed images. */
+    public final GlCompressedFormats.BlockInfo blockInfo;
+    private final Map<ImageSubresourcePlan.View, Long> subresourceViews = new HashMap<>();
 
     private long id;
     private long allocation;
@@ -71,13 +78,15 @@ public class VulkanImage {
         this.width = width;
         this.height = height;
         this.depth = 1;
-        this.formatSize = formatSize;
+        this.formatSize = GlCompressedFormats.forVk(format) == null ? formatSize : 0;
         this.format = format;
         this.usage = usage;
         this.aspect = getAspect(this.format);
         this.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        this.samples = VK_SAMPLE_COUNT_1_BIT;
 
-        this.size = (long) width * height * formatSize;
+        this.blockInfo = GlCompressedFormats.forVk(format);
+        this.size = byteSize(width, height, 1, 1, formatSize, blockInfo);
         this.levelImageViews = new long[mipLevels];
         this.mipLayouts = new int[mipLevels]; // VK_IMAGE_LAYOUT_UNDEFINED
 
@@ -97,8 +106,10 @@ public class VulkanImage {
         this.usage = builder.usage;
         this.aspect = getAspect(this.format);
         this.viewType = builder.viewType;
+        this.samples = builder.samples;
 
-        this.size = (long) width * height * depth * Math.max(1, this.arrayLayers) * formatSize;
+        this.blockInfo = GlCompressedFormats.forVk(format);
+        this.size = Math.multiplyExact(byteSize(width, height, depth, arrayLayers, formatSize, blockInfo), samples);
         this.levelImageViews = new long[builder.mipLevels];
         this.mipLayouts = new int[builder.mipLevels];
     }
@@ -106,19 +117,23 @@ public class VulkanImage {
     public static VulkanImage createTextureImage(Builder builder) {
         VulkanImage image = new VulkanImage(builder);
 
-        image.createImage();
-        image.mainImageView = createImageView(image.id, image.viewType, image.format, image.aspect, image.arrayLayers, 0, image.mipLevels);
+        try {
+            image.createImage();
+            image.mainImageView = createImageView(image.id, image.viewType, image.format, image.aspect, image.arrayLayers, 0, image.mipLevels);
 
-        image.samplerClamp = builder.clamp;
-        // Vulkan does not support linear filtering for integer sampled images.
-        // Keep the pack's requested filtering for normalized/float formats, but
-        // normalize the sampler contract at the physical image boundary.
-        boolean linearFiltering = usesLinearFiltering(builder.format, builder.linearFiltering);
-        image.samplerLinearFiltering = linearFiltering;
-        image.depthCompareLinearFiltering = builder.depthCompareLinearFiltering;
-        image.sampler = SamplerManager.getSampler(builder.clamp, linearFiltering, builder.mipLevels - 1);
-
-        return image;
+            image.samplerClamp = builder.clamp;
+            // Keep legacy MC sampler defaults; GL sampler overrides are resolved by the descriptor path.
+            boolean linearFiltering = usesLinearFiltering(builder.format, builder.linearFiltering);
+            image.samplerLinearFiltering = linearFiltering;
+            image.depthCompareLinearFiltering = builder.depthCompareLinearFiltering;
+            image.sampler = SamplerManager.getSampler(builder.clamp, linearFiltering, builder.mipLevels - 1);
+            return image;
+        } catch (RuntimeException | Error failure) {
+            if (image.id != 0L) {
+                try { image.doFree(); } catch (RuntimeException | Error cleanup) { failure.addSuppressed(cleanup); }
+            }
+            throw failure;
+        }
     }
 
     public static VulkanImage createDepthImage(int format, int width, int height, int usage, boolean blur, boolean clamp) {
@@ -160,17 +175,14 @@ public class VulkanImage {
             LongBuffer pTextureImage = stack.mallocLong(1);
             PointerBuffer pAllocation = stack.pointers(0L);
 
-            int flags = viewType == VK_IMAGE_VIEW_TYPE_CUBE ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0;
-            int imageType = switch (viewType) {
-                case VK_IMAGE_VIEW_TYPE_1D, VK_IMAGE_VIEW_TYPE_1D_ARRAY -> VK_IMAGE_TYPE_1D;
-                case VK_IMAGE_VIEW_TYPE_3D -> VK_IMAGE_TYPE_3D;
-                default -> VK_IMAGE_TYPE_2D;
-            };
+            ImageSubresourcePlan.Image description = description();
+            int flags = description.flags();
+            int imageType = description.type();
 
             MemoryManager.getInstance()
                          .createImage(width, height, depth, imageType, arrayLayers, mipLevels,
                                       format, VK_IMAGE_TILING_OPTIMAL,
-                                      usage, flags,
+                                      usage, flags, samples,
                                       VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
                                       pTextureImage,
                                       pAllocation);
@@ -294,6 +306,7 @@ public class VulkanImage {
                                       int unpackSkipRows, int unpackSkipPixels, int unpackRowLength,
                                       ByteBuffer buffer)
     {
+        requireLegacy2DTransfer();
         UploadSourceRange.requireAvailable(buffer, width, height,
                 unpackSkipRows, unpackSkipPixels, unpackRowLength, this.formatSize);
         if (!buffer.isDirect()) {
@@ -319,6 +332,7 @@ public class VulkanImage {
                                       int unpackSkipRows, int unpackSkipPixels, int unpackRowLength,
                                       ByteBuffer buffer)
     {
+        requireLegacy2DTransfer();
         UploadSourceRange.requireAvailable(buffer, width, height,
                 unpackSkipRows, unpackSkipPixels, unpackRowLength, this.formatSize);
         if (!buffer.isDirect()) {
@@ -344,6 +358,7 @@ public class VulkanImage {
                                       int unpackSkipRows, int unpackSkipPixels, int unpackRowLength,
                                       long srcPtr)
     {
+        requireLegacy2DTransfer();
         int rowLength = unpackRowLength != 0 ? unpackRowLength : width;
         long uploadSize = ((long) rowLength * Math.max(height - 1, 0) + width) * this.formatSize;
 
@@ -376,40 +391,133 @@ public class VulkanImage {
         }
     }
 
-    /** Uploads a tightly packed base level, including every depth slice of a 3D texture. */
+    /** Uploads tightly packed base-level bytes; existing single-layer semantics are retained. */
     public void uploadTextureAsync(ByteBuffer buffer) {
-        if (this.arrayLayers != 1 || this.size > buffer.remaining()) {
-            throw new IllegalArgumentException("Whole texture upload requires one layer and sufficient data");
-        }
+        if (arrayLayers != 1) throw new IllegalArgumentException("Whole legacy upload requires one layer");
+        uploadSubresourceTightlyPacked(0, 0, 1, 0, 0, 0, width, height, depth, buffer);
+    }
 
-        if (!buffer.isDirect()) {
-            ByteBuffer nativeBuffer = copyToNativeBuffer(buffer);
-            try {
-                this.uploadTextureAsync(nativeBuffer);
-            } finally {
-                MemoryUtil.memFree(nativeBuffer);
+    /** Host descriptor, without a device call. Layouts are intentionally tracked per whole mip. */
+    public ImageSubresourcePlan.Image description() {
+        return new ImageSubresourcePlan.Image(width, height, depth, arrayLayers, mipLevels, viewType, samples);
+    }
+
+    private static long byteSize(int w, int h, int d, int layers, int texelBytes, GlCompressedFormats.BlockInfo block) {
+        return block != null ? block.byteSize(w,h,d,layers) :
+            Math.multiplyExact(Math.multiplyExact(Math.multiplyExact(Math.multiplyExact((long)w,h),d),layers),texelBytes);
+    }
+
+    private void requireLegacy2DTransfer() {
+        if (blockInfo != null || depth != 1 || samples != VK_SAMPLE_COUNT_1_BIT)
+            throw new IllegalArgumentException("Legacy host upload requires single-sample uncompressed 2D image");
+    }
+
+    /**
+     * Copies caller bytes into staging before returning, records an async upload on ImageUploadHelper.
+     * Caller must submit/complete prior frame writes before calling, and retain the image until queued work retires.
+     * Source position/limit are never changed. Arrays use baseLayer/layerCount; 3D uses z/depth with layer 0/count 1.
+     * Packed compressed bytes are transferred verbatim; unsupported device formats fail at image allocation.
+     */
+    public void uploadSubresourceTightlyPacked(int mip, int baseLayer, int layerCount, int x, int y, int z,
+                                              int width, int height, int depth, ByteBuffer bytes) {
+        description().requireHostTransfer();
+        if ((usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0 || Integer.bitCount(aspect) != 1)
+            throw new IllegalArgumentException("Transfer destination requires one supported image aspect");
+        ImageTransferPlan region = new ImageTransferPlan(mip,baseLayer,layerCount,x,y,z,width,height,depth);
+        region.validate(description(), blockInfo);
+        int length = Math.toIntExact(region.byteSize(formatSize, blockInfo));
+        if (bytes == null || bytes.remaining() < length) throw new IllegalArgumentException("Insufficient tightly packed source bytes");
+        ByteBuffer source = bytes.duplicate();
+        source.limit(source.position()+length);
+        ByteBuffer owned = source.isDirect() ? null : copyToNativeBuffer(source);
+        try {
+            if (owned != null) source = owned;
+            StagingBuffer staging = Vulkan.getStagingBuffer();
+            if (length > staging.getBufferSize()) { staging = new StagingBuffer(length); staging.scheduleFree(); }
+            staging.align(ImageTransferPlan.stagingAlignment(formatSize,blockInfo));
+            staging.copyBuffer(length, MemoryUtil.memAddress(source));
+            VkCommandBuffer commands = ImageUploadHelper.INSTANCE.getOrStartCommandBuffer().getHandle();
+            try (MemoryStack stack = stackPush()) {
+                transitionImageLayout(stack,commands,mip,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+                VkBufferImageCopy.Buffer copy = VkBufferImageCopy.calloc(1,stack);
+                region.describe(copy.get(0),aspect,staging.getOffset());
+                // Consecutive subimage uploads may overlap while remaining in TRANSFER_DST layout.
+                VkMemoryBarrier.Buffer visibility = VkMemoryBarrier.calloc(1,stack);
+                ImageTransferPlan.visibility(visibility.get(0),true);
+                vkCmdPipelineBarrier(commands,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,visibility,null,null);
+                vkCmdCopyBufferToImage(commands,staging.getId(),id,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,copy);
+                ImageUploadHelper.INSTANCE.recordUpload(this);
             }
-            return;
-        }
+        } finally { if (owned != null) MemoryUtil.memFree(owned); }
+    }
 
-        int uploadSize = Math.toIntExact(this.size);
-        StagingBuffer stagingBuffer = Vulkan.getStagingBuffer();
-        if (uploadSize > stagingBuffer.getBufferSize()) {
-            stagingBuffer = new StagingBuffer(uploadSize);
-            stagingBuffer.scheduleFree();
-        }
-        stagingBuffer.align(Math.max(4, this.formatSize));
-        stagingBuffer.copyBuffer(uploadSize, MemoryUtil.memAddress(buffer));
-        VkCommandBuffer commandBuffer = ImageUploadHelper.INSTANCE.getOrStartCommandBuffer().getHandle();
+    /** Immutable cached view. Owned by this image and destroyed only with its deferred image retirement. */
+    public long getSubresourceView(int requestedViewType, int requestedAspect, int baseMip, int levelCount,
+                                   int baseLayer, int layerCount, int r, int g, int b, int a) {
+        if (id == 0) throw new IllegalStateException("Image is released");
+        if ((requestedAspect & aspect) != requestedAspect) throw new IllegalArgumentException("Image lacks requested aspect");
+        ImageSubresourcePlan.View key = new ImageSubresourcePlan.View(requestedViewType,requestedAspect,baseMip,levelCount,baseLayer,layerCount,r,g,b,a);
+        key.validate(description());
+        return subresourceViews.computeIfAbsent(key, view -> {
+            try (MemoryStack stack = stackPush()) {
+                VkImageViewCreateInfo info = view.describe(VkImageViewCreateInfo.calloc(stack),description(),id,format);
+                LongBuffer result = stack.mallocLong(1);
+                PerformanceProbe.count(PerformanceProbe.Count.IMAGE_VIEW_CREATE);
+                int status = vkCreateImageView(DEVICE,info,null,result);
+                if (status != VK_SUCCESS) throw new IllegalStateException("Subresource view creation failed: " + status);
+                return result.get(0);
+            }
+        });
+    }
+
+    /** Real device query; false is not a fallback allocation or an advertised GL capability. */
+    public static boolean isFormatSupported(int format, int viewType, int usage, int width, int height, int depth,
+                                             int layers, int mips) {
+        ImageSubresourcePlan.Image image;
+        try { image = new ImageSubresourcePlan.Image(width,height,depth,layers,mips,viewType); }
+        catch (IllegalArgumentException exception) { return false; }
+        if (net.vulkanmod.vulkan.device.DeviceManager.physicalDevice == null ||
+                !GlCompressedFormats.compressionEnabled(format,
+                    net.vulkanmod.vulkan.device.DeviceManager.textureCompressionBCEnabled(),
+                    net.vulkanmod.vulkan.device.DeviceManager.textureCompressionETC2Enabled())) return false;
         try (MemoryStack stack = stackPush()) {
-            transferDstLayout(stack, commandBuffer);
-            VkBufferImageCopy.Buffer region = VkBufferImageCopy.calloc(1, stack);
-            region.bufferOffset(stagingBuffer.getOffset());
-            region.imageSubresource().aspectMask(this.aspect).mipLevel(0).baseArrayLayer(0).layerCount(1);
-            region.imageExtent().set(this.width, this.height, this.depth);
-            vkCmdCopyBufferToImage(commandBuffer, stagingBuffer.getId(), this.id,
-                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region);
-            ImageUploadHelper.INSTANCE.recordUpload(this);
+            VkImageFormatProperties props = VkImageFormatProperties.calloc(stack);
+            int status = vkGetPhysicalDeviceImageFormatProperties(net.vulkanmod.vulkan.device.DeviceManager.physicalDevice,
+                format,image.type(),VK_IMAGE_TILING_OPTIMAL,usage,image.flags(),props);
+            return status == VK_SUCCESS && width <= props.maxExtent().width() && height <= props.maxExtent().height()
+                && depth <= props.maxExtent().depth() && layers <= props.maxArrayLayers() && mips <= props.maxMipLevels()
+                && (props.sampleCounts() & VK_SAMPLE_COUNT_1_BIT) != 0;
+        }
+    }
+
+    public static int chooseSupportedSampleCount(int requested, int supportedMask) {
+        return ImageSubresourcePlan.chooseSampleCount(requested,supportedMask);
+    }
+
+    /** Actual optimal-tiling support for 2D images with precisely the supplied usage. */
+    public static int supportedSampleCounts(int format, int usage) {
+        return supportedSampleCounts(format,VK_IMAGE_VIEW_TYPE_2D,usage,1,1,1,1,1);
+    }
+
+    public static int supportedSampleCounts(int format, int viewType, int usage, int width, int height, int depth, int layers, int mips) {
+        ImageSubresourcePlan.Image image;
+        try { image=new ImageSubresourcePlan.Image(width,height,depth,layers,mips,viewType); }
+        catch (IllegalArgumentException failure) { return 0; }
+        if (net.vulkanmod.vulkan.device.DeviceManager.physicalDevice == null ||
+                !GlCompressedFormats.compressionEnabled(format,
+                    net.vulkanmod.vulkan.device.DeviceManager.textureCompressionBCEnabled(),
+                    net.vulkanmod.vulkan.device.DeviceManager.textureCompressionETC2Enabled())) return 0;
+        try (MemoryStack stack=stackPush()) {
+            VkImageFormatProperties properties=VkImageFormatProperties.calloc(stack);
+            if (vkGetPhysicalDeviceImageFormatProperties(net.vulkanmod.vulkan.device.DeviceManager.physicalDevice,
+                    format,image.type(),VK_IMAGE_TILING_OPTIMAL,usage,image.flags(),properties)!=VK_SUCCESS ||
+                    width>properties.maxExtent().width() || height>properties.maxExtent().height() || depth>properties.maxExtent().depth() ||
+                    layers>properties.maxArrayLayers() || mips>properties.maxMipLevels()) return 0;
+            int supported=properties.sampleCounts();
+            if (image.type()!=VK_IMAGE_TYPE_2D || mips!=1 ||
+                    viewType==VK_IMAGE_VIEW_TYPE_CUBE || viewType==VK_IMAGE_VIEW_TYPE_CUBE_ARRAY || GlCompressedFormats.forVk(format)!=null)
+                supported &= VK_SAMPLE_COUNT_1_BIT;
+            return supported;
         }
     }
 
@@ -431,7 +539,7 @@ public class VulkanImage {
 
     /** Clears every color subresource to zero outside a render pass, then makes it shader-accessible. */
     public void clearToZero(MemoryStack stack, VkCommandBuffer commandBuffer) {
-        if (this.aspect != VK_IMAGE_ASPECT_COLOR_BIT || (this.usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0) {
+        if (this.samples != VK_SAMPLE_COUNT_1_BIT || this.blockInfo != null || this.aspect != VK_IMAGE_ASPECT_COLOR_BIT || (this.usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0) {
             throw new IllegalStateException("Color clear requires a transfer-destination color image");
         }
         transferDstLayout(stack, commandBuffer);
@@ -542,10 +650,10 @@ public class VulkanImage {
             }
             case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL -> {
                 srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
-                sourceStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+                sourceStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
             }
             case VK_IMAGE_LAYOUT_GENERAL -> {
-                srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+                srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
                 sourceStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
             }
             case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL -> {
@@ -558,7 +666,7 @@ public class VulkanImage {
             }
             case VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL -> {
                 srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
-                sourceStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+                sourceStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
             }
             default -> throw new RuntimeException("Unexpected value:" + oldLayout);
         }
@@ -574,10 +682,10 @@ public class VulkanImage {
             }
             case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL -> {
                 dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-                destinationStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+                destinationStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
             }
             case VK_IMAGE_LAYOUT_GENERAL -> {
-                dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+                dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
                 destinationStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
             }
             case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL -> {
@@ -590,7 +698,7 @@ public class VulkanImage {
             }
             case VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL -> {
                 dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-                destinationStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+                destinationStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
             }
             case VK_IMAGE_LAYOUT_PRESENT_SRC_KHR -> {
                 destinationStage = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
@@ -710,6 +818,8 @@ public class VulkanImage {
             vkDestroyImageView(Vulkan.getVkDevice(), this.depthSampleImageView, null);
             this.depthSampleImageView = 0L;
         }
+        for (long view : this.subresourceViews.values()) vkDestroyImageView(Vulkan.getVkDevice(), view, null);
+        this.subresourceViews.clear();
 
         MemoryManager.freeImage(this.id, this.allocation);
 
@@ -872,6 +982,7 @@ public class VulkanImage {
         int mipLevels = 1;
         int usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
         int viewType = VK_IMAGE_VIEW_TYPE_2D;
+        int samples = VK_SAMPLE_COUNT_1_BIT;
 
         // Sampler settings
         boolean linearFiltering = false;
@@ -924,6 +1035,12 @@ public class VulkanImage {
             return this;
         }
 
+        public Builder setSamples(int samples) {
+            if (!ImageSubresourcePlan.validSamples(samples)) throw new IllegalArgumentException("Invalid Vulkan sample count");
+            this.samples = samples;
+            return this;
+        }
+
         public Builder setLinearFiltering(boolean b) {
             this.linearFiltering = b;
             return this;
@@ -945,13 +1062,14 @@ public class VulkanImage {
         }
 
         public VulkanImage createVulkanImage() {
-            if (this.depth < 1 || (this.viewType != VK_IMAGE_VIEW_TYPE_3D && this.depth != 1)
-                    || (this.viewType == VK_IMAGE_VIEW_TYPE_3D && this.arrayLayers != 1)
-                    || ((this.viewType == VK_IMAGE_VIEW_TYPE_1D || this.viewType == VK_IMAGE_VIEW_TYPE_1D_ARRAY)
-                        && this.height != 1)) {
-                throw new IllegalArgumentException("Image dimensions do not match the image view type");
-            }
-            this.formatSize = formatSize(this.format);
+            new ImageSubresourcePlan.Image(width, height, depth, arrayLayers, mipLevels, viewType, samples);
+            if (samples != VK_SAMPLE_COUNT_1_BIT && GlCompressedFormats.forVk(format) != null)
+                throw new IllegalArgumentException("Compressed formats cannot be multisampled");
+            this.formatSize = GlCompressedFormats.forVk(format) == null ? formatSize(this.format) : 0;
+            if (!GlCompressedFormats.compressionEnabled(format,
+                    net.vulkanmod.vulkan.device.DeviceManager.textureCompressionBCEnabled(),
+                    net.vulkanmod.vulkan.device.DeviceManager.textureCompressionETC2Enabled()))
+                throw new IllegalArgumentException("Compressed format requires an enabled logical-device feature");
 
             return VulkanImage.createTextureImage(this);
         }
@@ -966,6 +1084,10 @@ public class VulkanImage {
                      VK_FORMAT_R16_UNORM, VK_FORMAT_R16_SNORM,
                      VK_FORMAT_R16_UINT, VK_FORMAT_R16_SINT,
                      VK_FORMAT_R16_SFLOAT, VK_FORMAT_D16_UNORM -> 2;
+                case VK_FORMAT_R8G8B8_UNORM, VK_FORMAT_R8G8B8_SNORM, VK_FORMAT_R8G8B8_UINT,
+                      VK_FORMAT_R8G8B8_SINT, VK_FORMAT_R8G8B8_SRGB,
+                      VK_FORMAT_B8G8R8_UNORM, VK_FORMAT_B8G8R8_SNORM, VK_FORMAT_B8G8R8_UINT,
+                      VK_FORMAT_B8G8R8_SINT, VK_FORMAT_B8G8R8_SRGB -> 3;
                 case VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SNORM, VK_FORMAT_R8G8B8A8_SRGB,
                      VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UINT,
                      VK_FORMAT_R8G8B8A8_SINT, VK_FORMAT_R16G16_UNORM,
@@ -977,7 +1099,8 @@ public class VulkanImage {
                       VK_FORMAT_B10G11R11_UFLOAT_PACK32,
                      VK_FORMAT_A2B10G10R10_UNORM_PACK32,
                      VK_FORMAT_A2B10G10R10_UINT_PACK32 -> 4;
-                case VK_FORMAT_R16G16B16_SFLOAT -> 6;
+                case VK_FORMAT_R16G16B16_UNORM, VK_FORMAT_R16G16B16_SNORM, VK_FORMAT_R16G16B16_UINT,
+                     VK_FORMAT_R16G16B16_SINT, VK_FORMAT_R16G16B16_SFLOAT -> 6;
                 case VK_FORMAT_R16G16B16A16_UNORM, VK_FORMAT_R16G16B16A16_SNORM,
                      VK_FORMAT_R16G16B16A16_UINT, VK_FORMAT_R16G16B16A16_SINT,
                      VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R32G32_UINT,

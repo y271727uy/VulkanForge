@@ -4,9 +4,13 @@ import net.vulkanmod.vulkan.shader.descriptor.ImageDescriptor;
 import net.vulkanmod.vulkan.shader.descriptor.UBO;
 
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.StringTokenizer;
 import java.util.function.ToIntFunction;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class GlslConverter {
     ShaderStage shaderStage;
@@ -24,7 +28,10 @@ public class GlslConverter {
 
     /** A custom pipeline supplies its own sampler slots and may omit the uniform block. */
     public void process(String vertShader, String fragShader, ToIntFunction<String> samplerSlots) {
-        this.uniformParser = new UniformParser(samplerSlots);
+        Map<String, Integer> constants = new HashMap<>();
+        collectIntegerConstants(vertShader, constants);
+        collectIntegerConstants(fragShader, constants);
+        this.uniformParser = new UniformParser(samplerSlots, constants);
         this.inOutParser = new InputOutputParser(this);
 
         StringBuilder vshOut = new StringBuilder();
@@ -101,8 +108,30 @@ public class GlslConverter {
         while (tokenizer.hasMoreTokens()) {
             feedToken(tokenizer.nextToken());
         }
+        if (this.state == State.MATCHING_UNIFORM) {
+            this.uniformParser.endLine();
+        }
 
         return null;
+    }
+
+    private static final Pattern CONST_INT = Pattern.compile("^\\s*const\\s+u?int\\s+(\\w+)\\s*=\\s*(\\d+)[uU]?\\s*;");
+    private static final Pattern DEFINE_INT = Pattern.compile("^\\s*#\\s*define\\s+(\\w+)\\s+(\\d+)[uU]?\\s*(?://.*)?$");
+
+    /** Global integer literals usable as uniform array sizes. Non-literal initialisers are left unresolved. */
+    private static void collectIntegerConstants(String source, Map<String, Integer> constants) {
+        for (String line : source.split("\n")) {
+            Matcher matcher = CONST_INT.matcher(line);
+            if (!matcher.find()) {
+                matcher = DEFINE_INT.matcher(line);
+                if (!matcher.find()) continue;
+            }
+            try {
+                constants.putIfAbsent(matcher.group(1), Integer.parseInt(matcher.group(2)));
+            } catch (NumberFormatException ignored) {
+                // Out of int range: not a usable array size.
+            }
+        }
     }
 
     private void feedToken(String token) {

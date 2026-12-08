@@ -34,6 +34,13 @@ public abstract class DeviceManager {
 
     public static VkPhysicalDevice physicalDevice;
     public static VkDevice vkDevice;
+    private static boolean compressionBCEnabled, compressionETC2Enabled;
+    private static boolean fillModeNonSolidEnabled;
+
+    /** Actual successfully-created logical-device features, not physical support guesses. */
+    public static boolean fillModeNonSolidEnabled() { return vkDevice != null && fillModeNonSolidEnabled; }
+    public static boolean textureCompressionBCEnabled() { return vkDevice != null && compressionBCEnabled; }
+    public static boolean textureCompressionETC2Enabled() { return vkDevice != null && compressionETC2Enabled; }
 
     public static Device device;
 
@@ -182,6 +189,7 @@ public abstract class DeviceManager {
     }
 
     public static void createLogicalDevice() {
+        compressionBCEnabled = compressionETC2Enabled = fillModeNonSolidEnabled = false;
         try (MemoryStack stack = stackPush()) {
 
             DeviceRequirementPlan requirementPlan = DeviceRequirementRegistry.INSTANCE.plan();
@@ -257,7 +265,12 @@ public abstract class DeviceManager {
             VkPhysicalDeviceFeatures2 deviceFeatures = VkPhysicalDeviceFeatures2.calloc(stack);
             deviceFeatures.sType$Default();
             deviceFeatures.features().samplerAnisotropy(device.availableFeatures.features().samplerAnisotropy());
+            // Format-property support is insufficient unless compression was
+            // actually enabled on the logical device. Never request absent features.
+            deviceFeatures.features().textureCompressionBC(device.availableFeatures.features().textureCompressionBC());
+            deviceFeatures.features().textureCompressionETC2(device.availableFeatures.features().textureCompressionETC2());
             deviceFeatures.features().logicOp(device.availableFeatures.features().logicOp());
+            deviceFeatures.features().fillModeNonSolid(device.availableFeatures.features().fillModeNonSolid());
             deviceFeatures.features().geometryShader(device.availableFeatures.features().geometryShader());
             deviceFeatures.features().tessellationShader(device.availableFeatures.features().tessellationShader());
             // Preserve independent per-attachment blend state whenever the
@@ -318,6 +331,7 @@ public abstract class DeviceManager {
 
                 org.lwjgl.vulkan.VkPhysicalDeviceVulkan12Features.npNext(
                         featureChainTail, dynamicRenderingFeaturesKHR.address());
+                featureChainTail = dynamicRenderingFeaturesKHR.address();
 
 //                //Vulkan 1.3 dynamic rendering
 //                VkPhysicalDeviceVulkan13Features deviceVulkan13Features = VkPhysicalDeviceVulkan13Features.calloc(stack);
@@ -330,9 +344,23 @@ public abstract class DeviceManager {
 //                deviceVulkan13Features.pNext(deviceVulkan11Features.address());
             }
 
+            // GL clip space keeps z in [-w, w]; Vulkan keeps [0, w]. Matrices built by
+            // GL callers (vanilla, mods, raw GL) therefore lose everything nearer than
+            // the GL midpoint. Depth clip control makes the pipelines use GL's range.
+            boolean depthClipControl = supportsDepthClipControl(physicalDevice, stack);
+            if (depthClipControl) {
+                VkPhysicalDeviceDepthClipControlFeaturesEXT clipControlFeatures =
+                        VkPhysicalDeviceDepthClipControlFeaturesEXT.calloc(stack).sType$Default().depthClipControl(true);
+                org.lwjgl.vulkan.VkPhysicalDeviceVulkan12Features.npNext(featureChainTail, clipControlFeatures.address());
+                featureChainTail = clipControlFeatures.address();
+            }
+
             Set<String> enabledExtensions = new LinkedHashSet<>(
                     requirementPlan.mergeExtensions(Vulkan.REQUIRED_EXTENSION));
             enabledExtensions.addAll(diagnosticExtensions);
+            if (depthClipControl) {
+                enabledExtensions.add(EXTDepthClipControl.VK_EXT_DEPTH_CLIP_CONTROL_EXTENSION_NAME);
+            }
             createInfo.ppEnabledExtensionNames(asPointerBuffer(enabledExtensions));
 
 //            Configuration.DEBUG_FUNCTIONS.set(true);
@@ -353,7 +381,42 @@ public abstract class DeviceManager {
             transferQueue = new TransferQueue(stack, indices.transferFamily);
             presentQueue = new PresentQueue(stack, indices.presentFamily);
             computeQueue = new ComputeQueue(stack, indices.computeFamily);
+            compressionBCEnabled = deviceFeatures.features().textureCompressionBC();
+            compressionETC2Enabled = deviceFeatures.features().textureCompressionETC2();
+            fillModeNonSolidEnabled = deviceFeatures.features().fillModeNonSolid();
+            VRenderSystem.getCompatState().configureDrawBufferLimit(Math.min(
+                    net.vulkanmod.integration.opengl.GlCompatState.MAX_DRAW_BUFFERS,
+                    deviceProperties.limits().maxColorAttachments()));
         }
+    }
+
+    /** True after device creation when pipelines may request GL's [-1, 1] clip-space depth. */
+    public static boolean depthClipControlEnabled;
+
+    private static boolean supportsDepthClipControl(VkPhysicalDevice physicalDevice, MemoryStack stack) {
+        depthClipControlEnabled = false;
+        if (Vulkan.isCompatibilityInstanceMode()) return false;
+        IntBuffer count = stack.ints(0);
+        vkEnumerateDeviceExtensionProperties(physicalDevice, (String) null, count, null);
+        VkExtensionProperties.Buffer extensions = VkExtensionProperties.malloc(count.get(0), stack);
+        vkEnumerateDeviceExtensionProperties(physicalDevice, (String) null, count, extensions);
+        boolean listed = false;
+        for (VkExtensionProperties extension : extensions) {
+            if (EXTDepthClipControl.VK_EXT_DEPTH_CLIP_CONTROL_EXTENSION_NAME.equals(extension.extensionNameString())) {
+                listed = true;
+                break;
+            }
+        }
+        if (!listed) {
+            Initializer.LOGGER.warn("VK_EXT_depth_clip_control unavailable: GL clip-space depth below 0 will be clipped.");
+            return false;
+        }
+        VkPhysicalDeviceDepthClipControlFeaturesEXT query = VkPhysicalDeviceDepthClipControlFeaturesEXT.calloc(stack).sType$Default();
+        VkPhysicalDeviceFeatures2 features = VkPhysicalDeviceFeatures2.calloc(stack).sType$Default();
+        features.pNext(query.address());
+        VK11.vkGetPhysicalDeviceFeatures2(physicalDevice, features);
+        depthClipControlEnabled = query.depthClipControl();
+        return depthClipControlEnabled;
     }
 
     private static boolean isDeviceSuitable(VkPhysicalDevice device) {
@@ -517,6 +580,7 @@ public abstract class DeviceManager {
     }
 
     public static void destroy() {
+        compressionBCEnabled = compressionETC2Enabled = fillModeNonSolidEnabled = false;
         graphicsQueue.cleanUp();
         transferQueue.cleanUp();
         computeQueue.cleanUp();

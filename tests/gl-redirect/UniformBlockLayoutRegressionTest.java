@@ -48,8 +48,9 @@ public final class UniformBlockLayoutRegressionTest {
         var inline = GlUniformBlocks.segments("#version 450\nvoid helper(){float x=1; if(x>0){x=2;}} layout(std140) uniform A {float a;}; layout(std140) uniform B {int b;};");
         check(inline.size() == 2, "top-level scanner skips function body and finds inline blocks");
         check(GlUniformBlocks.parse(inline.get(0)).name().equals("A") && GlUniformBlocks.parse(inline.get(1)).name().equals("B"), "inline blocks preserve identity");
-        for (String layout : new String[]{"shared", "packed", "std430", "binding=1", "std140,row_major", "std140,column_major", "std140,set=1", "std140,binding=32"}) {
-            rejects("layout(" + layout + ") uniform Bad { float value; };", layout.equals("binding=1") ? "explicit std140" : layout.endsWith("32") ? "binding" : "layout");
+        String outOfRangeBinding="std140,binding="+net.vulkanmod.gl.GlBufferLimits.UNIFORM_BUFFER_BINDINGS;
+        for (String layout : new String[]{"shared", "packed", "std430", "binding=1", "std140,row_major", "std140,column_major", "std140,set=1", outOfRangeBinding}) {
+            rejects("layout(" + layout + ") uniform Bad { float value; };", layout.equals("binding=1") ? "explicit std140" : layout.equals(outOfRangeBinding) ? "binding" : "layout");
         }
         rejects("uniform Bad {float value;};", "explicit layout(std140)");
         rejects("layout(std140) buffer Bad {float value;};", "SSBO");
@@ -57,7 +58,11 @@ public final class UniformBlockLayoutRegressionTest {
         rejects("layout(std140) uniform Bad {float values[];};", "member shape");
         rejects("layout(std140) uniform Bad {layout(offset=16) float value;};", "member shape");
         rejects("layout(std140) uniform Bad {double value;};", "member type");
-        rejects("layout(std140) uniform Bad {mat2x3 value;};", "member type");
+        var rectangular=block("layout(std140) uniform Rectangular {mat2x3 a; mat3x2 b; float tail;};");
+        check(rectangular.members().get(0).stride()==32&&rectangular.members().get(1).offset()==32,
+                "mat2x3 occupies two sixteen-byte columns");
+        check(rectangular.members().get(1).stride()==48&&rectangular.members().get(2).offset()==80&&rectangular.size()==96,
+                "mat3x2 occupies three sixteen-byte columns before aligned block tail");
         rejects("layout(std140) uniform Bad {float a; float a;};", "duplicate");
         rejects("layout(std140) uniform Bad {vec4 values[4097];};", "64KiB");
         rejects("layout(std140) uniform Bad {float values[9999999999999999999];};", "array bound");

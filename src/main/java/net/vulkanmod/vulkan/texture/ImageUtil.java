@@ -18,6 +18,222 @@ import static org.lwjgl.vulkan.VK10.*;
 
 public abstract class ImageUtil {
 
+    /**
+     * Synchronous packed read of one aspect. Caller must complete frame writes and submit pending uploads first.
+     * Result is a native direct buffer: caller MUST MemoryUtil.memFree(result), including error exits after return.
+     * The image must stay alive for the entire operation.
+     * Combined depth/stencil needs separate aspect conversion and is deliberately rejected, never copied as color.
+     */
+    public static java.nio.ByteBuffer downloadSubresourceTightlyPacked(VulkanImage image, int mip, int baseLayer,
+            int layerCount, int x, int y, int z, int width, int height, int depth) {
+        image.description().requireHostTransfer();
+        if ((image.usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) == 0 || Integer.bitCount(image.aspect) != 1)
+            throw new IllegalArgumentException("Packed read requires transfer source usage and a single image aspect");
+        ImageTransferPlan plan = new ImageTransferPlan(mip,baseLayer,layerCount,x,y,z,width,height,depth);
+        plan.validate(image.description(),image.blockInfo);
+        int bytes = Math.toIntExact(plan.byteSize(image.formatSize,image.blockInfo));
+        int previous = image.getCurrentLayout(mip);
+        if (previous == VK_IMAGE_LAYOUT_UNDEFINED) throw new IllegalStateException("Cannot read undefined image contents");
+        long buffer = 0, allocation = 0;
+        CommandPool.CommandBuffer commands = null;
+        boolean submitted = false, completed = false;
+        try (MemoryStack stack = stackPush()) {
+            LongBuffer pBuffer = stack.mallocLong(1);
+            PointerBuffer pAllocation = stack.mallocPointer(1);
+            MemoryManager.getInstance().createBuffer(bytes,VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,pBuffer,pAllocation);
+            buffer = pBuffer.get(0); allocation = pAllocation.get(0);
+            commands = DeviceManager.getGraphicsQueue().beginCommands();
+            VkCommandBuffer handle = commands.getHandle();
+            image.transitionImageLayout(stack,handle,mip,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            VkBufferImageCopy.Buffer copy = VkBufferImageCopy.calloc(1,stack);
+            plan.describe(copy.get(0),image.aspect,0);
+            vkCmdCopyImageToBuffer(handle,image.getId(),VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,buffer,copy);
+            VkBufferMemoryBarrier.Buffer host = VkBufferMemoryBarrier.calloc(1,stack);
+            host.sType$Default().srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT).dstAccessMask(VK_ACCESS_HOST_READ_BIT)
+                .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                .buffer(buffer).offset(0).size(bytes);
+            vkCmdPipelineBarrier(handle,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,null,host,null);
+            image.transitionImageLayout(stack,handle,mip,previous);
+            submitChecked(stack,commands);
+            submitted = true;
+            checkDepthResult(vkWaitForFences(DeviceManager.vkDevice,commands.getFence(),true,VUtil.UINT64_MAX),"wait packed image download");
+            completed = true;
+            PointerBuffer mapped = stack.mallocPointer(1);
+            checkDepthResult(org.lwjgl.util.vma.Vma.vmaMapMemory(net.vulkanmod.vulkan.Vulkan.getAllocator(),allocation,mapped),"map packed image download");
+            try {
+                return ImageTransferPlan.copyDownloadedBytes(org.lwjgl.system.MemoryUtil.memByteBuffer(mapped.get(0),bytes));
+            } finally { org.lwjgl.util.vma.Vma.vmaUnmapMemory(net.vulkanmod.vulkan.Vulkan.getAllocator(),allocation); }
+        } finally {
+            if (!submitted) image.setCurrentLayout(mip,previous);
+            // A failed wait does not prove that the GPU stopped accessing either resource.
+            if (!submitted || completed) {
+                if (buffer != 0) MemoryManager.freeBuffer(buffer,allocation);
+                recycle(commands);
+            }
+        }
+    }
+
+    /**
+     * Bit-preserving synchronous subresource copy. Complete frame writes/pending uploads before entry.
+     * Source/destination must have the same Vulkan format; GL format conversion belongs to the caller.
+     * Array layers and 3D depth are validated independently, including 2D-to-one-3D-slice copies.
+     */
+    public static void copySubresource(VulkanImage source, int sourceMip, int sourceLayer, int sourceX, int sourceY, int sourceZ,
+            VulkanImage destination, int destinationMip, int destinationLayer, int destinationX, int destinationY, int destinationZ,
+            int width, int height, int depth, int layerCount) {
+        if (source.samples != destination.samples || source.format != destination.format || source.aspect != destination.aspect || Integer.bitCount(source.aspect) != 1 ||
+                (source.usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) == 0 || (destination.usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0)
+            throw new IllegalArgumentException("Image copy requires matching single-aspect formats and transfer usage");
+        ImageTransferPlan from = new ImageTransferPlan(sourceMip,sourceLayer,layerCount,sourceX,sourceY,sourceZ,width,height,depth);
+        ImageTransferPlan to = new ImageTransferPlan(destinationMip,destinationLayer,layerCount,destinationX,destinationY,destinationZ,width,height,depth);
+        from.validate(source.description(),source.blockInfo);
+        to.validate(destination.description(),destination.blockInfo);
+        if (source == destination && from.overlaps(to)) throw new IllegalArgumentException("Image copy regions overlap");
+        int previousSource = source.getCurrentLayout(sourceMip), previousDestination = destination.getCurrentLayout(destinationMip);
+        if (previousSource == VK_IMAGE_LAYOUT_UNDEFINED) throw new IllegalStateException("Cannot copy undefined source contents");
+        int restoreDestination = previousDestination == VK_IMAGE_LAYOUT_UNDEFINED ?
+            sampledLayout(destination) : previousDestination;
+        boolean sameSubresource = source == destination && sourceMip == destinationMip;
+        int sourceLayout = sameSubresource ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        int destinationLayout = sameSubresource ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        CommandPool.CommandBuffer commands = null;
+        boolean submitted = false, completed = false;
+        try (MemoryStack stack = stackPush()) {
+            commands = DeviceManager.getGraphicsQueue().beginCommands();
+            VkCommandBuffer handle = commands.getHandle();
+            source.transitionImageLayout(stack,handle,sourceMip,sourceLayout);
+            if (!sameSubresource) destination.transitionImageLayout(stack,handle,destinationMip,destinationLayout);
+            VkImageCopy.Buffer copy = VkImageCopy.calloc(1,stack);
+            ImageTransferPlan.describeCopy(copy.get(0),from,to,source.aspect,destination.aspect);
+            VkMemoryBarrier.Buffer before = VkMemoryBarrier.calloc(1,stack);
+            ImageTransferPlan.visibility(before.get(0),true);
+            vkCmdPipelineBarrier(handle,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,before,null,null);
+            vkCmdCopyImage(handle,source.getId(),sourceLayout,destination.getId(),destinationLayout,copy);
+            VkMemoryBarrier.Buffer after = VkMemoryBarrier.calloc(1,stack);
+            ImageTransferPlan.visibility(after.get(0),false);
+            vkCmdPipelineBarrier(handle,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,after,null,null);
+            source.transitionImageLayout(stack,handle,sourceMip,previousSource);
+            if (!sameSubresource) destination.transitionImageLayout(stack,handle,destinationMip,restoreDestination);
+            submitChecked(stack,commands);
+            submitted = true;
+            checkDepthResult(vkWaitForFences(DeviceManager.vkDevice,commands.getFence(),true,VUtil.UINT64_MAX),"wait image subresource copy");
+            completed = true;
+        } finally {
+            if (!submitted) {
+                source.setCurrentLayout(sourceMip,previousSource);
+                destination.setCurrentLayout(destinationMip,previousDestination);
+            }
+            if (!submitted || completed) recycle(commands);
+        }
+    }
+
+    /** Physical preflight; call for every destination before executing any member of an MRT blit plan. */
+    public static boolean canExecuteFramebufferBlit(net.vulkanmod.integration.opengl.GlBlitPlan.Transfer transfer,
+                                                    VulkanImage source, VulkanImage destination) {
+        return framebufferBlitLimitation(transfer,source,destination)==null;
+    }
+
+    public static String framebufferBlitLimitation(net.vulkanmod.integration.opengl.GlBlitPlan.Transfer transfer,
+                                                   VulkanImage source, VulkanImage destination) {
+        if (transfer==null || source==null || destination==null || source.getId()==0 || destination.getId()==0 ||
+                transfer.source()==null || transfer.destination()==null ||
+                transfer.source().image()!=source.getId() || transfer.destination().image()!=destination.getId())
+            return "Transfer has stale or absent physical images";
+        if (DeviceManager.physicalDevice==null || DeviceManager.vkDevice==null) return "Vulkan device is unavailable";
+        int sourceFeatures=0,destinationFeatures=0;
+        if (transfer.mode()==net.vulkanmod.integration.opengl.GlBlitPlan.Mode.BLIT) {
+            try(MemoryStack stack=stackPush()) {
+                VkFormatProperties properties=VkFormatProperties.calloc(stack);
+                vkGetPhysicalDeviceFormatProperties(DeviceManager.physicalDevice,source.format,properties);
+                sourceFeatures=properties.optimalTilingFeatures();
+                vkGetPhysicalDeviceFormatProperties(DeviceManager.physicalDevice,destination.format,properties);
+                destinationFeatures=properties.optimalTilingFeatures();
+            }
+        }
+        return ImageBlitPlan.limitation(transfer,source.description(),source.format,source.aspect,source.usage,
+            destination.description(),destination.format,destination.aspect,destination.usage,sourceFeatures,destinationFeatures);
+    }
+
+    /**
+     * Executes exactly one prepared GL transfer with a real copy, blit, or color resolve command and waits.
+     * Caller must first complete all frame writes and pending uploads. This method never switches MC frames.
+     * Source/destination and attachment views must remain alive until return; failed fence waits retain the command buffer.
+     */
+    public static void executeFramebufferBlit(net.vulkanmod.integration.opengl.GlBlitPlan.Transfer transfer,
+                                               VulkanImage source, VulkanImage destination) {
+        String limitation=framebufferBlitLimitation(transfer,source,destination);
+        if (limitation!=null) throw new IllegalArgumentException(limitation);
+        int sourceMip=transfer.source().mip(),destinationMip=transfer.destination().mip();
+        int oldSource=source.getCurrentLayout(sourceMip),oldDestination=destination.getCurrentLayout(destinationMip);
+        int restoreSource=oldSource==VK_IMAGE_LAYOUT_UNDEFINED?sampledLayout(source):oldSource;
+        int restoreDestination=oldDestination==VK_IMAGE_LAYOUT_UNDEFINED?sampledLayout(destination):oldDestination;
+        boolean sharedMip=source==destination && sourceMip==destinationMip;
+        int sourceLayout=sharedMip?VK_IMAGE_LAYOUT_GENERAL:VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        int destinationLayout=sharedMip?VK_IMAGE_LAYOUT_GENERAL:VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        CommandPool.CommandBuffer commands=null;
+        boolean submitted=false,completed=false;
+        try(MemoryStack stack=stackPush()) {
+            commands=DeviceManager.getGraphicsQueue().beginCommands();
+            VkCommandBuffer handle=commands.getHandle();
+            source.transitionImageLayout(stack,handle,sourceMip,sourceLayout);
+            if (!sharedMip) destination.transitionImageLayout(stack,handle,destinationMip,destinationLayout);
+            VkMemoryBarrier.Buffer before=VkMemoryBarrier.calloc(1,stack);
+            ImageTransferPlan.visibility(before.get(0),true);
+            vkCmdPipelineBarrier(handle,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,before,null,null);
+            switch(transfer.mode()) {
+                case COPY -> {
+                    VkImageCopy.Buffer region=VkImageCopy.calloc(1,stack);
+                    if (!transfer.describeCopy(region.get(0))) throw new IllegalStateException("Copy plan changed");
+                    vkCmdCopyImage(handle,source.getId(),sourceLayout,destination.getId(),destinationLayout,region);
+                }
+                case BLIT -> {
+                    VkImageBlit.Buffer region=VkImageBlit.calloc(1,stack);
+                    if (!transfer.describeBlit(region.get(0))) throw new IllegalStateException("Blit plan changed");
+                    int filter=ImageBlitPlan.vkFilter(transfer.filter());
+                    vkCmdBlitImage(handle,source.getId(),sourceLayout,destination.getId(),destinationLayout,region,filter);
+                }
+                case RESOLVE -> {
+                    VkImageResolve.Buffer region=VkImageResolve.calloc(1,stack);
+                    if (!transfer.describeResolve(region.get(0))) throw new IllegalStateException("Resolve plan changed");
+                    vkCmdResolveImage(handle,source.getId(),sourceLayout,destination.getId(),destinationLayout,region);
+                }
+            }
+            VkMemoryBarrier.Buffer after=VkMemoryBarrier.calloc(1,stack);
+            ImageTransferPlan.visibility(after.get(0),false);
+            vkCmdPipelineBarrier(handle,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,after,null,null);
+            source.transitionImageLayout(stack,handle,sourceMip,restoreSource);
+            if (!sharedMip) destination.transitionImageLayout(stack,handle,destinationMip,restoreDestination);
+            submitChecked(stack,commands);
+            submitted=true;
+            checkDepthResult(vkWaitForFences(DeviceManager.vkDevice,commands.getFence(),true,VUtil.UINT64_MAX),"wait framebuffer transfer");
+            completed=true;
+        } finally {
+            if (!submitted) {
+                source.setCurrentLayout(sourceMip,oldSource);
+                destination.setCurrentLayout(destinationMip,oldDestination);
+            }
+            if (!submitted || completed) recycle(commands);
+        }
+    }
+
+    private static int sampledLayout(VulkanImage image) {
+        return ImageSubresourcePlan.restingLayout(image.aspect,image.usage);
+    }
+
+    private static void submitChecked(MemoryStack stack, CommandPool.CommandBuffer commands) {
+        checkDepthResult(vkEndCommandBuffer(commands.getHandle()),"end image transfer");
+        checkDepthResult(vkResetFences(DeviceManager.vkDevice,commands.getFence()),"reset image transfer fence");
+        VkSubmitInfo submit = VkSubmitInfo.calloc(stack).sType$Default().pCommandBuffers(stack.pointers(commands.getHandle()));
+        checkDepthResult(vkQueueSubmit(DeviceManager.getGraphicsQueue().vkQueue(),submit,commands.getFence()),"submit image transfer");
+    }
+
+    private static void recycle(CommandPool.CommandBuffer commands) {
+        if (commands == null) return;
+        checkDepthResult(vkResetCommandBuffer(commands.getHandle(),0),"reset image transfer command buffer");
+        commands.reset();
+    }
+
     public static void copyBufferToImageCmd(MemoryStack stack, VkCommandBuffer commandBuffer, long buffer,
                                             long image, int arrayLayer,
                                             int mipLevel, int width, int height, int xOffset, int yOffset,
@@ -42,6 +258,8 @@ public abstract class ImageUtil {
 
     /** Copies a region of one mip level to {@code ptr} as tightly packed rows, waiting for the copy. */
     public static void downloadRegion(VulkanImage image, int mipLevel, int x, int y, int width, int height, long ptr) {
+        if (image.samples != VK_SAMPLE_COUNT_1_BIT || image.blockInfo != null || image.depth != 1 || image.arrayLayers != 1)
+            throw new IllegalArgumentException("Use explicit subresource transfer for compressed, array or 3D images");
         try (MemoryStack stack = stackPush()) {
             int prevLayout = image.getCurrentLayout(mipLevel);
             if (prevLayout == VK_IMAGE_LAYOUT_UNDEFINED) {
@@ -78,7 +296,7 @@ public abstract class ImageUtil {
      * Coordinates are Vulkan image coordinates, not GL coordinates. No renderer/pass is started here.
      */
     public static java.nio.ByteBuffer downloadDepthPixel(VulkanImage image, int x, int y) {
-        if (image == null || (image.aspect & VK_IMAGE_ASPECT_DEPTH_BIT) == 0)
+        if (image == null || image.samples != VK_SAMPLE_COUNT_1_BIT || (image.aspect & VK_IMAGE_ASPECT_DEPTH_BIT) == 0)
             throw new IllegalArgumentException("A real depth image is required");
         if ((image.usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) == 0)
             throw new IllegalStateException("Depth image lacks TRANSFER_SRC usage: " + image.name);
@@ -160,6 +378,8 @@ public abstract class ImageUtil {
     public static void copyImageToBuffer(VulkanImage image, Buffer buffer, int mipLevel,
                                          int width, int height, int xOffset, int yOffset,
                                          int bufferOffset, int bufferRowLength, int bufferImageHeight) {
+        if (image.samples != VK_SAMPLE_COUNT_1_BIT || image.blockInfo != null || image.depth != 1 || image.arrayLayers != 1)
+            throw new IllegalArgumentException("Use explicit subresource transfer for compressed, array or 3D images");
         try (MemoryStack stack = stackPush()) {
             int prevLayout = image.getCurrentLayout(mipLevel);
             CommandPool.CommandBuffer commandBuffer = DeviceManager.getGraphicsQueue().beginCommands();
@@ -198,6 +418,8 @@ public abstract class ImageUtil {
 
     public static void copyImage(VulkanImage srcImage, VulkanImage dstImage, int srcMipLevel, int dstMipLevel,
                                  int dstX, int dstY, int srcX, int srcY, int width, int height) {
+        if (srcImage.samples != VK_SAMPLE_COUNT_1_BIT || dstImage.samples != VK_SAMPLE_COUNT_1_BIT)
+            throw new IllegalArgumentException("Legacy copy interface requires single-sample images; use explicit MSAA transfer plan");
         try (MemoryStack stack = stackPush()) {
             int srcPrevLayout = srcImage.getCurrentLayout(srcMipLevel);
             int dstPrevLayout = dstImage.getCurrentLayout(dstMipLevel);
@@ -241,6 +463,8 @@ public abstract class ImageUtil {
     }
 
     public static void blitFramebuffer(VulkanImage dstImage, int srcX0, int srcY0, int srcX1, int srcY1, int dstX0, int dstY0, int dstX1, int dstY1) {
+        if (dstImage.samples != VK_SAMPLE_COUNT_1_BIT)
+            throw new IllegalArgumentException("Legacy blit does not resolve multisample images");
         try (MemoryStack stack = stackPush()) {
 
             VkCommandBuffer commandBuffer = Renderer.getCommandBuffer();
@@ -251,6 +475,7 @@ public abstract class ImageUtil {
 
             // NOTE: source image selection is still hardcoded here
             VulkanImage srcImage = Renderer.getInstance().getSwapChain().getColorAttachment();
+            if (srcImage.samples != VK_SAMPLE_COUNT_1_BIT) throw new IllegalArgumentException("Legacy framebuffer blit source must be single-sample");
 
             srcImage.transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
 
@@ -279,7 +504,24 @@ public abstract class ImageUtil {
         }
     }
 
+    /** Device blit/filter check, not a promise that every compressed format can generate mips. */
+    public static boolean canGenerateMipmaps(VulkanImage image) {
+        if (image.samples != VK_SAMPLE_COUNT_1_BIT || image.blockInfo != null || (image.usage & (VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)) !=
+                (VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)) return false;
+        if (image.mipLevels <= 1) return true;
+        if (DeviceManager.physicalDevice == null || Integer.bitCount(image.aspect) != 1) return false;
+        try (MemoryStack stack = stackPush()) {
+            VkFormatProperties properties = VkFormatProperties.calloc(stack);
+            vkGetPhysicalDeviceFormatProperties(DeviceManager.physicalDevice,image.format,properties);
+            int needed = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT;
+            if (image.aspect == VK_IMAGE_ASPECT_COLOR_BIT && !VulkanImage.isIntegerFormat(image.format))
+                needed |= VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+            return (properties.optimalTilingFeatures() & needed) == needed;
+        }
+    }
+
     public static void generateMipmaps(VulkanImage image) {
+        if (!canGenerateMipmaps(image)) throw new IllegalArgumentException("Device/image format cannot generate mipmaps by blit");
         try (MemoryStack stack = stackPush()) {
             CommandPool.CommandBuffer commandBuffer = DeviceManager.getGraphicsQueue().beginCommands();
             generateMipmapsCmd(stack, commandBuffer.getHandle(), image);
@@ -293,11 +535,12 @@ public abstract class ImageUtil {
         int perfGpu = PerformanceProbe.gpuStart(PerformanceProbe.ENABLED && PerformanceProbe.DETAIL ? "mipmaps_" + image.name : "");
         try {
 
+        if (!canGenerateMipmaps(image)) throw new IllegalArgumentException("Device/image format cannot generate mipmaps by blit");
         boolean depthStencil = (image.aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) != 0;
         int sampledLayout = depthStencil ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
                 : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         // Vulkan depth/stencil blits require nearest filtering, independently of the sampling filter.
-        int blitFilter = depthStencil ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+        int blitFilter = depthStencil || VulkanImage.isIntegerFormat(image.format) ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
         if (image.mipLevels <= 1) {
             image.transitionImageLayout(stack, commandBuffer, sampledLayout);
             return;
@@ -313,22 +556,22 @@ public abstract class ImageUtil {
             blit.srcOffsets(0, VkOffset3D.calloc(stack).set(0, 0, 0));
             blit.srcOffsets(1, VkOffset3D.calloc(stack).set(
                     Math.max(1, image.width >> previousLevel),
-                    Math.max(1, image.height >> previousLevel), 1));
+                    Math.max(1, image.height >> previousLevel), Math.max(1, image.depth >> previousLevel)));
             blit.srcSubresource()
                     .aspectMask(image.aspect)
                     .mipLevel(previousLevel)
                     .baseArrayLayer(0)
-                    .layerCount(1);
+                    .layerCount(image.arrayLayers);
 
             blit.dstOffsets(0, VkOffset3D.calloc(stack).set(0, 0, 0));
             blit.dstOffsets(1, VkOffset3D.calloc(stack).set(
                     Math.max(1, image.width >> level),
-                    Math.max(1, image.height >> level), 1));
+                    Math.max(1, image.height >> level), Math.max(1, image.depth >> level)));
             blit.dstSubresource()
                     .aspectMask(image.aspect)
                     .mipLevel(level)
                     .baseArrayLayer(0)
-                    .layerCount(1);
+                    .layerCount(image.arrayLayers);
 
             net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.BLITS);
             vkCmdBlitImage(commandBuffer, image.getId(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,

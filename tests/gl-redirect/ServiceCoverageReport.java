@@ -17,7 +17,7 @@ import java.util.stream.Stream;
  * signatures block the rest, i.e. what to implement next. Not part of any distributable.
  */
 public final class ServiceCoverageReport {
-    /** -Dglredirect.detail=prefix1,prefix2 prints per-class outcomes for matching classes. */
+    /** -Dglredirect.detail=prefix1,prefix2 selects classes; '*' includes every candidate. */
     private static final List<String> DETAIL = Arrays.stream(System.getProperty("glredirect.detail", "").split(","))
             .filter(p -> !p.isBlank()).toList();
 
@@ -109,7 +109,7 @@ public final class ServiceCoverageReport {
                 ClassNode node = new ClassNode();
                 new ClassReader(Files.readAllBytes(root.resolve(candidate.replace('.', '/') + ".class"))).accept(node, 0);
                 GlCallRewriter.Result rewrite = rewriter.rewrite(node);
-                if (DETAIL.stream().anyMatch(candidate::startsWith)) {
+                if (DETAIL.contains("*") || DETAIL.stream().anyMatch(candidate::startsWith)) {
                     System.out.println("  [" + rewrite.outcome() + "] " + candidate + (rewrite.missing().isEmpty() ? "" : " missing=" + rewrite.missing()));
                 }
                 switch (rewrite.outcome()) {

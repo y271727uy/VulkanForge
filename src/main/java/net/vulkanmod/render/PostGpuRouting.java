@@ -148,7 +148,7 @@ public final class PostGpuRouting {
                                   float time, List<IntSupplier> auxAssets, List<String> auxNames,
                                   List<Integer> auxWidths, List<Integer> auxHeights) {
         // The main target uses a different viewport orientation and has no ordinary GL framebuffer.
-        if (!ENABLED || output instanceof MainTarget || !Renderer.isRecording() || projection == null) {
+        if (!ENABLED || net.vulkanmod.interfaces.PrimaryMainTarget.isPrimary(output) || !Renderer.isRecording() || projection == null) {
             return false;
         }
         EffectMixed access = EffectMixed.of(effect);

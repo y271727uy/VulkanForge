@@ -81,11 +81,40 @@ New-Item -ItemType Directory -Path $bufferClasses -Force | Out-Null
 $bufferSources = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'buffer-stubs') -Recurse -File -Filter '*.java' | ForEach-Object FullName)
 $bufferSources += @('src/main/java/net/vulkanmod/gl/VkGlBuffer.java',
     'src/main/java/net/vulkanmod/gl/GlBufferLimits.java',
+    'src/main/java/net/vulkanmod/gl/GlSamplerObjects.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlSamplerParameters.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlCompatState.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlVertexAttributeConstants.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlSmallState.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlVertexAttributeFunctions.java',
+    'tests/gl-redirect/VertexAttributeHelperRegressionTest.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlSmallStateDescription.java',
+    'tests/gl-redirect/SmallStateRegressionTest.java',
+    'tests/gl-redirect/TextureStateRegressionTest.java',
+    'tests/gl-redirect/IndexedColorStateRegressionTest.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlFramebufferPlan.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlClearPlan.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlBlitPlan.java',
+    'src/main/java/net/vulkanmod/vulkan/texture/ImageBlitPlan.java',
+    'tests/gl-redirect/FramebufferPlanRegressionTest.java',
+    'tests/gl-redirect/ImageBlitRegressionTest.java',
+    'src/main/java/net/vulkanmod/gl/GlTextureObjectState.java',
+    'tests/gl-redirect/TextureObjectSemanticRegressionTest.java',
+    'src/main/java/net/vulkanmod/vulkan/texture/ImageSubresourcePlan.java',
+    'src/main/java/net/vulkanmod/vulkan/texture/ImageTransferPlan.java',
+    'src/main/java/net/vulkanmod/vulkan/texture/GlCompressedFormats.java',
+    'tests/gl-redirect/ImageTransferRegressionTest.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlSamplerDescription.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlSamplerFunctions.java',
+    'tests/gl-redirect/SamplerPointerRegressionTest.java',
+    'tests/gl-redirect/SamplerDescriptorRegressionTest.java',
+    'tests/gl-redirect/SamplerSemanticRegressionTest.java',
     'src/main/java/net/vulkanmod/gl/VkGlVertexArray.java',
     'src/main/java/net/vulkanmod/integration/opengl/GlVertexDraw.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlPrimitiveRestart.java',
     'src/main/java/net/vulkanmod/vulkan/shader/VertexInputLayout.java',
     'tests/gl-redirect/VertexSemanticRegressionTest.java',
-    'src/main/java/net/vulkanmod/integration/opengl/GlCompatErrors.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlCompatErrors.java','src/main/java/net/vulkanmod/integration/opengl/GlDrawStateVersion.java',
     'src/main/java/net/vulkanmod/integration/opengl/GlCompatStrings.java',
     'src/main/java/net/vulkanmod/integration/opengl/GlBufferUniformBlock.java',
     'src/main/java/net/vulkanmod/integration/opengl/shader/GlUniformBlocks.java',
@@ -98,10 +127,128 @@ if ($LASTEXITCODE -ne 0) { throw "Buffer semantic regression compilation failed 
 & $Java '-ea' '-Xverify:all' '-cp' ($bufferClasses + [IO.Path]::PathSeparator + $bufferClasspath) 'test.glredirect.BufferSemanticRegressionTest'
 if ($LASTEXITCODE -ne 0) { throw "Buffer semantic regression execution failed ($LASTEXITCODE)" }
 Write-Host "Real buffer classes retained at $bufferClasses"
+& $Java '-ea' '-Xverify:all' '-cp' ($bufferClasses + [IO.Path]::PathSeparator + $bufferClasspath) 'test.glredirect.TextureStateRegressionTest'
+if ($LASTEXITCODE -ne 0) { throw "Texture context state regression failed ($LASTEXITCODE)" }
+& $Java '-ea' '-Xverify:all' '-cp' ($bufferClasses + [IO.Path]::PathSeparator + $bufferClasspath) 'test.glredirect.TextureObjectSemanticRegressionTest'
+if ($LASTEXITCODE -ne 0) { throw "Texture object state regression failed ($LASTEXITCODE)" }
+& $Java '-ea' '-Xverify:all' '-cp' ($bufferClasses + [IO.Path]::PathSeparator + $bufferClasspath) 'test.glredirect.IndexedColorStateRegressionTest'
+if ($LASTEXITCODE -ne 0) { throw "Indexed blend/color state regression failed ($LASTEXITCODE)" }
+& $Java '-ea' '-Xverify:all' '-cp' ($bufferClasses + [IO.Path]::PathSeparator + $bufferClasspath) 'test.glredirect.FramebufferPlanRegressionTest'
+if ($LASTEXITCODE -ne 0) { throw "Framebuffer plan regression failed ($LASTEXITCODE)" }
+& $Java '-ea' '-Xverify:all' '-cp' ($bufferClasses + [IO.Path]::PathSeparator + $bufferClasspath) 'test.glredirect.ImageBlitRegressionTest'
+if ($LASTEXITCODE -ne 0) { throw "Image blit/resolve regression failed ($LASTEXITCODE)" }
+& $Java '-ea' '-Xverify:all' '-cp' ($bufferClasses + [IO.Path]::PathSeparator + $bufferClasspath) 'test.glredirect.ImageTransferRegressionTest'
+if ($LASTEXITCODE -ne 0) { throw "Image subresource transfer regression failed ($LASTEXITCODE)" }
+& $Java '-ea' '-Xverify:all' '-cp' ($bufferClasses + [IO.Path]::PathSeparator + $bufferClasspath) 'test.glredirect.SamplerSemanticRegressionTest'
+if ($LASTEXITCODE -ne 0) { throw "Sampler semantic regression failed ($LASTEXITCODE)" }
+& $Java '-ea' '-Xverify:all' '-cp' ($bufferClasses + [IO.Path]::PathSeparator + $bufferClasspath) 'test.glredirect.SamplerPointerRegressionTest'
+if ($LASTEXITCODE -ne 0) { throw "Sampler pointer regression failed ($LASTEXITCODE)" }
+& $Java '-ea' '-Xverify:all' '-cp' ($bufferClasses + [IO.Path]::PathSeparator + $bufferClasspath) 'test.glredirect.SamplerDescriptorRegressionTest'
+if ($LASTEXITCODE -ne 0) { throw "Sampler descriptor regression failed ($LASTEXITCODE)" }
 & $Java '-ea' '-Xverify:all' '-cp' $bufferClasses 'net.vulkanmod.integration.opengl.shader.UniformBlockLayoutRegressionTest'
 if ($LASTEXITCODE -ne 0) { throw "Uniform block layout regression failed ($LASTEXITCODE)" }
 & $Java '-ea' '-Xverify:all' '-cp' ($bufferClasses + [IO.Path]::PathSeparator + $bufferClasspath) 'test.glredirect.VertexSemanticRegressionTest'
 if ($LASTEXITCODE -ne 0) { throw "Vertex semantic regression failed ($LASTEXITCODE)" }
+& $Java '-ea' '-Xverify:all' '-cp' ($bufferClasses + [IO.Path]::PathSeparator + $bufferClasspath) 'test.glredirect.VertexAttributeHelperRegressionTest'
+if ($LASTEXITCODE -ne 0) { throw "Vertex attribute helper regression failed ($LASTEXITCODE)" }
+& $Java '-ea' '-Xverify:all' '-cp' ($bufferClasses + [IO.Path]::PathSeparator + $bufferClasspath) 'test.glredirect.SmallStateRegressionTest'
+if ($LASTEXITCODE -ne 0) { throw "Small state description regression failed ($LASTEXITCODE)" }
+# Separate environment stubs: compile REAL selector/descriptor/bridge, not a copied binding model.
+$samplerBindingClasses = Join-Path $output ('sampler-binding-classes-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $samplerBindingClasses -Force | Out-Null
+$samplerBindingSources = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'sampler-binding-stubs') -Recurse -File -Filter '*.java' | ForEach-Object FullName)
+$samplerBindingSources += @('src/main/java/net/vulkanmod/integration/opengl/GlCompatErrors.java','src/main/java/net/vulkanmod/integration/opengl/GlDrawStateVersion.java',
+    'src/main/java/net/vulkanmod/integration/opengl/shader/GlSamplerType.java',
+    'src/main/java/net/vulkanmod/integration/opengl/shader/GlSamplerReflection.java',
+    'tests/gl-redirect/SamplerTargetRegressionTest.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlSamplerParameters.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlSamplerDescription.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlSamplerBindings.java',
+    'src/main/java/net/vulkanmod/gl/GlSamplerObjects.java',
+    'src/main/java/net/vulkanmod/vulkan/texture/VTextureSelector.java',
+    'src/main/java/net/vulkanmod/vulkan/shader/descriptor/Descriptor.java',
+    'src/main/java/net/vulkanmod/vulkan/shader/descriptor/ImageDescriptor.java',
+    'src/main/java/net/vulkanmod/vulkan/DescriptorDrawGate.java',
+    'tests/gl-redirect/SamplerBindingRegressionTest.java',
+    'tests/gl-redirect/DescriptorDrawGateRegressionTest.java') | ForEach-Object { Join-Path $repo $_ }
+& $Javac '--release' '17' '-encoding' 'UTF-8' '-cp' $bufferClasspath '-d' $samplerBindingClasses @samplerBindingSources
+if ($LASTEXITCODE -ne 0) { throw "Sampler binding regression compilation failed ($LASTEXITCODE)" }
+$samplerBindingClasspath = $samplerBindingClasses + [IO.Path]::PathSeparator + $bufferClasspath
+& $Java '-ea' '-Xverify:all' '-cp' $samplerBindingClasspath 'test.glredirect.SamplerBindingRegressionTest'
+if ($LASTEXITCODE -ne 0) { throw "Sampler binding regression failed ($LASTEXITCODE)" }
+& $Java '-ea' '-Xverify:all' '-cp' $samplerBindingClasspath 'test.glredirect.SamplerTargetRegressionTest'
+if ($LASTEXITCODE -ne 0) { throw "Sampler target compatibility regression failed ($LASTEXITCODE)" }
+& $Java '-ea' '-Xverify:all' '-cp' $samplerBindingClasspath 'test.glredirect.DescriptorDrawGateRegressionTest' $repo
+if ($LASTEXITCODE -ne 0) { throw "Descriptor draw gate regression failed ($LASTEXITCODE)" }
+# Real texture object/runtime, with GPU/MC transfer boundaries recorded by separate spies.
+$fastutilMatches = @(Get-ChildItem -LiteralPath (Join-Path $cache 'it.unimi.dsi/fastutil/8.5.9') -Recurse -File -Filter 'fastutil-8.5.9.jar')
+if ($fastutilMatches.Count -ne 1) { throw 'Expected exactly one cached fastutil 8.5.9 runtime jar; no download attempted.' }
+$textureClasspath = $bufferClasspath + [IO.Path]::PathSeparator + $fastutilMatches[0].FullName
+$textureClasses = Join-Path $output ('texture-classes-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $textureClasses -Force | Out-Null
+$textureSources = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'texture-stubs') -Recurse -File -Filter '*.java' | ForEach-Object FullName)
+$textureSources += @('src/main/java/net/vulkanmod/gl/VkGlTexture.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlFramebufferPlan.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlClearPlan.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlBlitPlan.java',
+    'src/main/java/net/vulkanmod/gl/GlTextureObjectState.java',
+    'src/main/java/net/vulkanmod/gl/GlSamplerObjects.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlSamplerParameters.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlCompatState.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlVertexAttributeConstants.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlSmallState.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlCompatErrors.java','src/main/java/net/vulkanmod/integration/opengl/GlDrawStateVersion.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlTextureFunctions.java',
+    'src/main/java/net/vulkanmod/vulkan/texture/GlCompressedFormats.java',
+    'tests/gl-redirect/TextureRuntimeSemanticRegressionTest.java',
+    'tests/gl-redirect/TextureWrapperRegressionTest.java') | ForEach-Object { Join-Path $repo $_ }
+& $Javac '--release' '17' '-encoding' 'UTF-8' '-cp' $textureClasspath '-d' $textureClasses @textureSources
+if ($LASTEXITCODE -ne 0) { throw "Texture runtime regression compilation failed ($LASTEXITCODE)" }
+& $Java '-ea' '-Xverify:all' '-cp' ($textureClasses + [IO.Path]::PathSeparator + $textureClasspath) 'test.glredirect.TextureRuntimeSemanticRegressionTest'
+if ($LASTEXITCODE -ne 0) { throw "Texture runtime regression failed ($LASTEXITCODE)" }
+& $Java '-ea' '-Xverify:all' '-cp' ($textureClasses + [IO.Path]::PathSeparator + $textureClasspath) 'test.glredirect.TextureWrapperRegressionTest'
+if ($LASTEXITCODE -ne 0) { throw "Texture wrapper regression failed ($LASTEXITCODE)" }
+# Real FBO/RBO stores and shared plans; no copied object semantics in GPU boundary stubs.
+$fboClasses = Join-Path $output ('fbo-classes-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $fboClasses -Force | Out-Null
+$fboSources = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'fbo-stubs') -Recurse -File -Filter '*.java' | ForEach-Object FullName)
+$fboSources += @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'framebuffer-helper-stubs') -Recurse -File -Filter '*.java' | ForEach-Object FullName)
+$fboSources += @('src/main/java/net/vulkanmod/gl/VkGlFramebuffer.java',
+    'src/main/java/net/vulkanmod/gl/VkGlRenderbuffer.java',
+    'src/main/java/net/vulkanmod/gl/GlTextureObjectState.java',
+    'src/main/java/net/vulkanmod/gl/GlSamplerObjects.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlSamplerParameters.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlCompatState.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlVertexAttributeConstants.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlSmallState.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlCompatErrors.java','src/main/java/net/vulkanmod/integration/opengl/GlDrawStateVersion.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlAttachmentLifetime.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlFramebufferPlan.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlClearPlan.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlBlitPlan.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlFramebufferFunctions.java',
+    'tests/gl-redirect/FramebufferObjectRuntimeRegressionTest.java',
+    'tests/gl-redirect/FramebufferHelperRegressionTest.java') | ForEach-Object { Join-Path $repo $_ }
+& $Javac '--release' '17' '-encoding' 'UTF-8' '-cp' $textureClasspath '-d' $fboClasses @fboSources
+if ($LASTEXITCODE -ne 0) { throw "Framebuffer runtime regression compilation failed ($LASTEXITCODE)" }
+$fboClasspath = $fboClasses + [IO.Path]::PathSeparator + $textureClasspath
+& $Java '-ea' '-Xverify:all' '-cp' $fboClasspath 'test.glredirect.FramebufferObjectRuntimeRegressionTest'
+if ($LASTEXITCODE -ne 0) { throw "Framebuffer object regression failed ($LASTEXITCODE)" }
+& $Java '-ea' '-Xverify:all' '-cp' $fboClasspath 'test.glredirect.FramebufferHelperRegressionTest'
+if ($LASTEXITCODE -ne 0) { throw "Framebuffer helper regression failed ($LASTEXITCODE)" }
+# Real completion protocol; no native/device dependency on this separate classpath.
+$frameSyncClasses = Join-Path $output ('frame-sync-classes-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $frameSyncClasses -Force | Out-Null
+$frameSyncSources = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'frame-sync-stubs') -Recurse -File -Filter '*.java' | ForEach-Object FullName)
+$frameSyncSources += @('src/main/java/net/vulkanmod/integration/opengl/GlFrameSync.java',
+    'tests/gl-redirect/FrameSyncRegressionTest.java') | ForEach-Object { Join-Path $repo $_ }
+& $Javac '--release' '17' '-encoding' 'UTF-8' '-d' $frameSyncClasses @frameSyncSources
+if ($LASTEXITCODE -ne 0) { throw "Frame completion regression compilation failed ($LASTEXITCODE)" }
+& $Java '-ea' '-Xverify:all' '-cp' $frameSyncClasses 'test.glredirect.FrameSyncRegressionTest'
+if ($LASTEXITCODE -ne 0) { throw "Frame completion regression failed ($LASTEXITCODE)" }
+& (Join-Path $repo 'tests/gl-redirect/run-small-pipeline-state.ps1') -Javac $Javac -Java $Java -GradleUserHome $GradleUserHome
+& (Join-Path $repo 'tests/gl-redirect/run-state-queries.ps1') -Javac $Javac -Java $Java -GradleUserHome $GradleUserHome
+& (Join-Path $repo 'tests/indexed-scope/run.ps1') -Javac $Javac -Java $Java -GradleUserHome $GradleUserHome
 & (Join-Path $repo 'tests/gl-sync/run.ps1') -Javac $Javac -Java $Java -GradleUserHome $GradleUserHome
 & (Join-Path $repo 'tests/gl-native-draw/run.ps1') -Javac $Javac -Java $Java -GradleUserHome $GradleUserHome
 Write-Host 'PASS all GL redirect, buffer/UBO, vertex and sync semantic regressions'

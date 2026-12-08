@@ -75,6 +75,20 @@ public class GraphicsPipeline extends Pipeline {
         long perfStart = PerformanceProbe.start(PerformanceProbe.Cpu.PIPELINE);
         try {
 
+        // Validate cache hits too; Renderer treats zero as a rejected draw.
+        boolean independentBlend = DeviceManager.device != null
+                && DeviceManager.device.availableFeatures.features().independentBlend();
+        if (DeviceManager.deviceProperties != null && state.colorFormats.length > DeviceManager.deviceProperties.limits().maxColorAttachments()
+                || !ColorBlendAttachmentState.supported(state.colorFormats, state.attachmentBlendStates,
+                state.attachmentColorMasks, independentBlend)) {
+            net.vulkanmod.vulkan.VRenderSystem.getCompatState().errors().record(
+                    net.vulkanmod.integration.opengl.GlCompatErrors.GL_INVALID_OPERATION);
+            return 0L;
+        }
+        if (PipelineState.AssemblyRasterState.decodePolygonMode(state.assemblyRasterState) != VK_POLYGON_MODE_FILL
+                && !DeviceManager.fillModeNonSolidEnabled()) {
+            net.vulkanmod.vulkan.VRenderSystem.getCompatState().errors().record(0x502); return 0L;
+        }
         long existingHandle = graphicsPipelines.getLong(state);
         if (existingHandle != 0L || graphicsPipelines.containsKey(state)) {
             return existingHandle;
@@ -170,6 +184,11 @@ public class GraphicsPipeline extends Pipeline {
 
             viewportState.viewportCount(1);
             viewportState.scissorCount(1);
+            if (net.vulkanmod.vulkan.device.DeviceManager.depthClipControlEnabled) {
+                // Matrices come from GL callers: keep GL's [-w, w] clip-space depth.
+                viewportState.pNext(org.lwjgl.vulkan.VkPipelineViewportDepthClipControlCreateInfoEXT.calloc(stack)
+                        .sType$Default().negativeOneToOne(true).address());
+            }
 
             // ===> RASTERIZATION STAGE <===
 
@@ -180,18 +199,18 @@ public class GraphicsPipeline extends Pipeline {
             rasterizer.sType(VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO);
             rasterizer.depthClampEnable(false);
             rasterizer.rasterizerDiscardEnable(false);
-            rasterizer.polygonMode(polygonMode);
+            net.vulkanmod.integration.opengl.GlSmallStateDescription.rasterization(rasterizer,polygonMode);
             rasterizer.lineWidth(1.0f);
             rasterizer.cullMode(cullMode);
-            rasterizer.frontFace(this.frontFace);
+            rasterizer.frontFace(PipelineState.AssemblyRasterState.decodeGlRowOrder(state.assemblyRasterState)
+                    ? (this.frontFace == VK_FRONT_FACE_COUNTER_CLOCKWISE ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE)
+                    : this.frontFace);
             rasterizer.depthBiasEnable(true);
 
             // ===> MULTISAMPLING <===
 
             VkPipelineMultisampleStateCreateInfo multisampling = VkPipelineMultisampleStateCreateInfo.calloc(stack);
-            multisampling.sType(VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO);
-            multisampling.sampleShadingEnable(false);
-            multisampling.rasterizationSamples(VK_SAMPLE_COUNT_1_BIT);
+            net.vulkanmod.integration.opengl.GlSmallStateDescription.multisampling(multisampling,state.smallSampleState,stack);
 
             // ===> DEPTH TEST <===
 
@@ -211,16 +230,14 @@ public class GraphicsPipeline extends Pipeline {
 
             // ===> COLOR BLENDING <===
 
-            int colorAttachmentCount = state.renderPass.getFramebuffer().getColorAttachmentCount();
+            int colorAttachmentCount = state.colorFormats.length;
             VkPipelineColorBlendAttachmentState.Buffer colorBlendAttachment = VkPipelineColorBlendAttachmentState.calloc(colorAttachmentCount, stack);
             for (int i = 0; i < colorAttachmentCount; i++) {
                 VkPipelineColorBlendAttachmentState attachmentState = colorBlendAttachment.get(i);
-                int blendState = state.attachmentBlendStates != null && i < state.attachmentBlendStates.length
-                        ? state.attachmentBlendStates[i]
-                        : state.blendState_i;
+                int blendState = state.attachmentBlendStates[i];
 
                 ColorBlendAttachmentState.configure(attachmentState,
-                        state.renderPass.getFramebuffer().getColorAttachment(i).format, blendState, state.colorMask_i);
+                        state.colorFormats[i], blendState, state.attachmentColorMasks[i]);
             }
 
             VkPipelineColorBlendStateCreateInfo colorBlending = VkPipelineColorBlendStateCreateInfo.calloc(stack);
@@ -235,15 +252,8 @@ public class GraphicsPipeline extends Pipeline {
             VkPipelineDynamicStateCreateInfo dynamicStates = VkPipelineDynamicStateCreateInfo.calloc(stack);
             dynamicStates.sType(VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO);
 
-            if (topology == VK_PRIMITIVE_TOPOLOGY_LINE_LIST || polygonMode == VK_POLYGON_MODE_LINE) {
-                dynamicStates.pDynamicStates(
-                        stack.ints(VK_DYNAMIC_STATE_DEPTH_BIAS, VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
-                                   VK_DYNAMIC_STATE_LINE_WIDTH));
-            }
-            else {
-                dynamicStates.pDynamicStates(
-                        stack.ints(VK_DYNAMIC_STATE_DEPTH_BIAS, VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR));
-            }
+            dynamicStates.pDynamicStates(stack.ints(net.vulkanmod.integration.opengl.GlSmallStateDescription.dynamicStates(
+                    topology == VK_PRIMITIVE_TOPOLOGY_LINE_LIST || polygonMode == VK_POLYGON_MODE_LINE)));
 
             VkGraphicsPipelineCreateInfo.Buffer pipelineInfo = VkGraphicsPipelineCreateInfo.calloc(1, stack);
             pipelineInfo.sType(VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO);
@@ -271,7 +281,7 @@ public class GraphicsPipeline extends Pipeline {
                 renderingInfo.sType(KHRDynamicRendering.VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO_KHR);
                 int[] colorFormats = new int[colorAttachmentCount];
                 for (int i = 0; i < colorAttachmentCount; i++) {
-                    colorFormats[i] = state.renderPass.getFramebuffer().getColorAttachment(i).format;
+                    colorFormats[i] = state.colorFormats[i];
                 }
                 renderingInfo.pColorAttachmentFormats(stack.ints(colorFormats));
                 renderingInfo.depthAttachmentFormat(state.renderPass.getFramebuffer().hasDepthAttachment()
@@ -440,8 +450,16 @@ public class GraphicsPipeline extends Pipeline {
             switch (usage) {
                 case POSITION -> {
                     switch (type) {
+                        // Mod formats reuse POSITION for generic float data (e.g. a vec4 per-star size/distance);
+                        // a fixed vec3 format would drop the 4th component and the shader would read 1.0.
                         case FLOAT -> {
-                            posDescription.format(VK_FORMAT_R32G32B32_SFLOAT);
+                            posDescription.format(switch (elementCount) {
+                                case 1 -> VK_FORMAT_R32_SFLOAT;
+                                case 2 -> VK_FORMAT_R32G32_SFLOAT;
+                                case 3 -> VK_FORMAT_R32G32B32_SFLOAT;
+                                case 4 -> VK_FORMAT_R32G32B32A32_SFLOAT;
+                                default -> throw new IllegalArgumentException("Invalid FLOAT position component count " + elementCount);
+                            });
                         }
                         case SHORT -> {
                             posDescription.format(VK_FORMAT_R16G16B16A16_SINT);

@@ -15,12 +15,35 @@ import java.util.Arrays;
  * Backend fields may cache translated values, but compatibility reads come from this object.
  */
 public final class GlCompatState {
-    private static final int MAX_TEXTURE_UNITS = 32;
+    public static final int MAX_TEXTURE_UNITS = 48;
+    private long drawStateVersion;
+    /** O(1) prepared-draw invalidation. Versions are never captured/restored by scopes. */
+    public long drawStateVersion() { return Math.addExact(drawStateVersion,GlDrawStateVersion.resourcesVersion()); }
+    /** External object stores call this after actual mutations consumed by a draw. */
+    public void markDrawStateChanged() { drawStateVersion = Math.incrementExact(drawStateVersion); }
+    public void invalidateDrawState() { markDrawStateChanged(); }
 
     private final GlCompatErrors errors = new GlCompatErrors();
+    private net.vulkanmod.gl.GlSamplerObjects samplers;
+    private GlVertexAttributeConstants vertexAttributes;
+    private GlSmallState smallState;
     private final int[] textureBindings = new int[MAX_TEXTURE_UNITS];
+    private final int[] textureBindingsArray = new int[MAX_TEXTURE_UNITS];
+    private final int[] textureBindingsCube = new int[MAX_TEXTURE_UNITS];
+    private final int[] textureBindings3D = new int[MAX_TEXTURE_UNITS];
 
+    public static final int MAX_DRAW_BUFFERS = 8;
+    private int drawBufferLimit = MAX_DRAW_BUFFERS;
+    public int maxDrawBuffers() { return drawBufferLimit; }
+    /** Logical-device setup only; GL operations cannot manufacture a larger hardware capacity. */
+    public void configureDrawBufferLimit(int limit) {
+        if (limit < 1 || limit > MAX_DRAW_BUFFERS) throw new IllegalArgumentException("Invalid draw buffer implementation limit");
+        if (drawBufferLimit != limit) { drawBufferLimit = limit; markDrawStateChanged(); }
+    }
+    private final boolean[] indexedBlend = new boolean[MAX_DRAW_BUFFERS];
+    private final int[] indexedMasks = new int[MAX_DRAW_BUFFERS];
     private boolean blendEnabled;
+    private boolean cubeMapSeamless;
     private int blendSrcRgb;
     private int blendDstRgb;
     private int blendSrcAlpha;
@@ -81,6 +104,7 @@ public final class GlCompatState {
     private int unpackSkipPixels;
     private int packSkipRows;
     private int unpackSkipRows;
+    private int packImageHeight, unpackImageHeight, packSkipImages, unpackSkipImages;
 
     public GlCompatState() {
         reset();
@@ -89,9 +113,18 @@ public final class GlCompatState {
     /** Restores the renderer's verified initial state, including its pre-existing blend default. */
     public void reset() {
         errors.clear();
+        samplers = new net.vulkanmod.gl.GlSamplerObjects(MAX_TEXTURE_UNITS, errors::record, this::markDrawStateChanged);
+        vertexAttributes = new GlVertexAttributeConstants(16, errors::record, this::markDrawStateChanged);
+        smallState = new GlSmallState(errors::record, this::markDrawStateChanged);
         Arrays.fill(textureBindings, 0);
+        Arrays.fill(textureBindingsArray, 0);
+        Arrays.fill(textureBindingsCube, 0);
+        Arrays.fill(textureBindings3D, 0);
 
         blendEnabled = true;
+        Arrays.fill(indexedBlend, true);
+        Arrays.fill(indexedMasks, 15);
+        cubeMapSeamless = false;
         blendSrcRgb = GL11.GL_SRC_ALPHA;
         blendDstRgb = GL11.GL_ONE_MINUS_SRC_ALPHA;
         blendSrcAlpha = GL11.GL_ONE;
@@ -135,6 +168,30 @@ public final class GlCompatState {
         packRowLength = unpackRowLength = 0;
         packSkipPixels = unpackSkipPixels = 0;
         packSkipRows = unpackSkipRows = 0;
+        packImageHeight = unpackImageHeight = packSkipImages = unpackSkipImages = 0;
+        markDrawStateChanged();
+    }
+
+    public GlVertexAttributeConstants vertexAttributes() { return vertexAttributes; }
+    public GlSmallState smallState() { return smallState; }
+    public float[] blendColor() { return smallState.blendColor(); }
+    public double[] depthRange() { return smallState.depthRange(); }
+    public double depthRangeNear() { return smallState.depthRangeNear(); }
+    public double depthRangeFar() { return smallState.depthRangeFar(); }
+    public float pointSize() { return smallState.pointSize(); }
+    public float sampleCoverageValue() { return smallState.sampleCoverageValue(); }
+    public boolean sampleCoverageInvert() { return smallState.sampleCoverageInvert(); }
+    public int sampleMask(int word) { return smallState.sampleMask(word); }
+    public int maxSampleMaskWords() { return GlSmallState.SAMPLE_MASK_WORDS; }
+    public boolean sampleCoverageEnabled() { return smallState.sampleCoverageEnabled(); }
+    public boolean sampleMaskEnabled() { return smallState.sampleMaskEnabled(); }
+    public int provokingVertex() { return smallState.provokingVertex(); }
+    public int primitiveRestartIndex() { return smallState.primitiveRestartIndex(); }
+    public boolean primitiveRestartEnabled() { return smallState.primitiveRestartEnabled(); }
+    public int clampReadColor() { return smallState.clampReadColor(); }
+
+    public net.vulkanmod.gl.GlSamplerObjects samplers() {
+        return samplers;
     }
 
     public GlCompatErrors errors() {
@@ -151,7 +208,9 @@ public final class GlCompatState {
 
     public boolean isEnabled(int cap) {
         return switch (cap) {
+            case GlSmallState.SAMPLE_COVERAGE, GlSmallState.SAMPLE_MASK, GlSmallState.MULTISAMPLE, GlSmallState.PRIMITIVE_RESTART -> smallState.isEnabled(cap);
             case GL11.GL_BLEND -> blendEnabled;
+            case 0x884F -> cubeMapSeamless; // GL_TEXTURE_CUBE_MAP_SEAMLESS
             case GL11.GL_DEPTH_TEST -> depthTestEnabled;
             case GL11.GL_STENCIL_TEST -> stencilTestEnabled;
             case GL11.GL_CULL_FACE -> cullEnabled;
@@ -164,18 +223,26 @@ public final class GlCompatState {
 
     private boolean setCapability(int cap, boolean enabled) {
         switch (cap) {
-            case GL11.GL_BLEND -> blendEnabled = enabled;
-            case GL11.GL_DEPTH_TEST -> depthTestEnabled = enabled;
-            case GL11.GL_STENCIL_TEST -> stencilTestEnabled = enabled;
-            case GL11.GL_CULL_FACE -> cullEnabled = enabled;
-            case GL11.GL_SCISSOR_TEST -> scissorEnabled = enabled;
-            case GL11.GL_POLYGON_OFFSET_FILL -> polygonOffsetEnabled = enabled;
-            case GL11.GL_COLOR_LOGIC_OP -> logicOpEnabled = enabled;
+            case GlSmallState.SAMPLE_COVERAGE, GlSmallState.SAMPLE_MASK, GlSmallState.MULTISAMPLE, GlSmallState.PRIMITIVE_RESTART -> { return smallState.setCapability(cap,enabled); }
+            case GL11.GL_BLEND -> {
+                boolean same=blendEnabled==enabled;
+                for(boolean value:indexedBlend) same &= value==enabled;
+                if(same)return true;
+                blendEnabled = enabled; Arrays.fill(indexedBlend, enabled);
+            }
+            case 0x884F -> { if(cubeMapSeamless==enabled)return true; cubeMapSeamless=enabled; }
+            case GL11.GL_DEPTH_TEST -> { if(depthTestEnabled==enabled)return true; depthTestEnabled=enabled; }
+            case GL11.GL_STENCIL_TEST -> { if(stencilTestEnabled==enabled)return true; stencilTestEnabled=enabled; }
+            case GL11.GL_CULL_FACE -> { if(cullEnabled==enabled)return true; cullEnabled=enabled; }
+            case GL11.GL_SCISSOR_TEST -> { if(scissorEnabled==enabled)return true; scissorEnabled=enabled; }
+            case GL11.GL_POLYGON_OFFSET_FILL -> { if(polygonOffsetEnabled==enabled)return true; polygonOffsetEnabled=enabled; }
+            case GL11.GL_COLOR_LOGIC_OP -> { if(logicOpEnabled==enabled)return true; logicOpEnabled=enabled; }
             default -> {
                 errors.record(GlCompatErrors.GL_INVALID_ENUM);
                 return false;
             }
         }
+        markDrawStateChanged();
         return true;
     }
 
@@ -194,10 +261,12 @@ public final class GlCompatState {
             errors.record(GlCompatErrors.GL_INVALID_ENUM);
             return false;
         }
+        if(blendSrcRgb==srcRgb && blendDstRgb==dstRgb && blendSrcAlpha==srcAlpha && blendDstAlpha==dstAlpha)return true;
         blendSrcRgb = srcRgb;
         blendDstRgb = dstRgb;
         blendSrcAlpha = srcAlpha;
         blendDstAlpha = dstAlpha;
+        markDrawStateChanged();
         return true;
     }
 
@@ -206,8 +275,10 @@ public final class GlCompatState {
             errors.record(GlCompatErrors.GL_INVALID_ENUM);
             return false;
         }
+        if(blendEquationRgb==rgb && blendEquationAlpha==alpha)return true;
         blendEquationRgb = rgb;
         blendEquationAlpha = alpha;
+        markDrawStateChanged();
         return true;
     }
 
@@ -216,12 +287,12 @@ public final class GlCompatState {
             errors.record(GlCompatErrors.GL_INVALID_ENUM);
             return false;
         }
-        depthCompareFunction = function;
+        if(depthCompareFunction!=function){depthCompareFunction=function;markDrawStateChanged();}
         return true;
     }
 
     public void setDepthMask(boolean enabled) {
-        depthWriteMask = enabled;
+        if(depthWriteMask!=enabled){depthWriteMask=enabled;markDrawStateChanged();}
     }
 
     public boolean setClearDepth(double depth) {
@@ -229,7 +300,7 @@ public final class GlCompatState {
             errors.record(GlCompatErrors.GL_INVALID_VALUE);
             return false;
         }
-        clearDepth = (float) depth;
+        if(Float.floatToIntBits(clearDepth)!=Float.floatToIntBits((float)depth)){clearDepth=(float)depth;markDrawStateChanged();}
         return true;
     }
 
@@ -247,10 +318,12 @@ public final class GlCompatState {
             return;
         }
         if (face == GL11.GL_FRONT || face == GL11.GL_FRONT_AND_BACK) {
-            frontStencil = frontStencil.withFunction(function, reference, mask);
+            StencilFaceState replacement=frontStencil.withFunction(function, reference, mask);
+            if(!frontStencil.equals(replacement)){frontStencil=replacement;markDrawStateChanged();}
         }
         if (face == GL11.GL_BACK || face == GL11.GL_FRONT_AND_BACK) {
-            backStencil = backStencil.withFunction(function, reference, mask);
+            StencilFaceState replacement=backStencil.withFunction(function, reference, mask);
+            if(!backStencil.equals(replacement)){backStencil=replacement;markDrawStateChanged();}
         }
     }
 
@@ -264,10 +337,12 @@ public final class GlCompatState {
             return;
         }
         if (face == GL11.GL_FRONT || face == GL11.GL_FRONT_AND_BACK) {
-            frontStencil = frontStencil.withWriteMask(mask);
+            StencilFaceState replacement=frontStencil.withWriteMask(mask);
+            if(!frontStencil.equals(replacement)){frontStencil=replacement;markDrawStateChanged();}
         }
         if (face == GL11.GL_BACK || face == GL11.GL_FRONT_AND_BACK) {
-            backStencil = backStencil.withWriteMask(mask);
+            StencilFaceState replacement=backStencil.withWriteMask(mask);
+            if(!backStencil.equals(replacement)){backStencil=replacement;markDrawStateChanged();}
         }
     }
 
@@ -285,22 +360,27 @@ public final class GlCompatState {
             return;
         }
         if (face == GL11.GL_FRONT || face == GL11.GL_FRONT_AND_BACK) {
-            frontStencil = frontStencil.withOperations(fail, depthFail, pass);
+            StencilFaceState replacement=frontStencil.withOperations(fail, depthFail, pass);
+            if(!frontStencil.equals(replacement)){frontStencil=replacement;markDrawStateChanged();}
         }
         if (face == GL11.GL_BACK || face == GL11.GL_FRONT_AND_BACK) {
-            backStencil = backStencil.withOperations(fail, depthFail, pass);
+            StencilFaceState replacement=backStencil.withOperations(fail, depthFail, pass);
+            if(!backStencil.equals(replacement)){backStencil=replacement;markDrawStateChanged();}
         }
     }
 
     public void setClearStencil(int value) {
-        clearStencil = value;
+        if(clearStencil!=value){clearStencil=value;markDrawStateChanged();}
     }
 
     public void setClearColor(float red, float green, float blue, float alpha) {
+        if(Float.floatToIntBits(clearColorRed)==Float.floatToIntBits(red) && Float.floatToIntBits(clearColorGreen)==Float.floatToIntBits(green)
+                && Float.floatToIntBits(clearColorBlue)==Float.floatToIntBits(blue) && Float.floatToIntBits(clearColorAlpha)==Float.floatToIntBits(alpha))return;
         clearColorRed = red;
         clearColorGreen = green;
         clearColorBlue = blue;
         clearColorAlpha = alpha;
+        markDrawStateChanged();
     }
 
     public boolean setLogicOp(int operation) {
@@ -308,7 +388,7 @@ public final class GlCompatState {
             errors.record(GlCompatErrors.GL_INVALID_ENUM);
             return false;
         }
-        logicOpFunction = operation;
+        if(logicOpFunction!=operation){logicOpFunction=operation;markDrawStateChanged();}
         return true;
     }
 
@@ -317,7 +397,7 @@ public final class GlCompatState {
             errors.record(GlCompatErrors.GL_INVALID_ENUM);
             return;
         }
-        cullFace = face;
+        if(cullFace!=face){cullFace=face;markDrawStateChanged();}
     }
 
     public void setFrontFace(int face) {
@@ -325,7 +405,7 @@ public final class GlCompatState {
             errors.record(GlCompatErrors.GL_INVALID_ENUM);
             return;
         }
-        frontFace = face;
+        if(frontFace!=face){frontFace=face;markDrawStateChanged();}
     }
 
     public boolean setPolygonMode(int mode) {
@@ -333,15 +413,86 @@ public final class GlCompatState {
             errors.record(GlCompatErrors.GL_INVALID_ENUM);
             return false;
         }
-        polygonMode = mode;
+        if(polygonMode!=mode){polygonMode=mode;markDrawStateChanged();}
         return true;
     }
 
     public void setColorMask(boolean red, boolean green, boolean blue, boolean alpha) {
+        int bits=colorBits(red,green,blue,alpha);
+        boolean same=colorMaskRed==red && colorMaskGreen==green && colorMaskBlue==blue && colorMaskAlpha==alpha;
+        for(int mask:indexedMasks)same &= mask==bits;
+        if(same)return;
         colorMaskRed = red;
         colorMaskGreen = green;
         colorMaskBlue = blue;
         colorMaskAlpha = alpha;
+        Arrays.fill(indexedMasks,bits);
+        markDrawStateChanged();
+    }
+
+    private static int colorBits(boolean r, boolean g, boolean b, boolean a) {
+        return (r ? 1 : 0) | (g ? 2 : 0) | (b ? 4 : 0) | (a ? 8 : 0);
+    }
+    private boolean validDrawIndex(int index) {
+        if (index < 0 || index >= drawBufferLimit) {
+            errors.record(GlCompatErrors.GL_INVALID_VALUE); return false;
+        }
+        return true;
+    }
+    public boolean indexedBlendEnabled(int index) {
+        return validDrawIndex(index) && indexedBlend[index];
+    }
+    /** RGBA write bits, matching Vulkan VkColorComponentFlagBits. */
+    public int indexedColorMask(int index) {
+        return validDrawIndex(index) ? indexedMasks[index] : 0;
+    }
+    public boolean setIndexedBlendEnabled(int index, boolean enabled) {
+        if (!validDrawIndex(index)) return false;
+        if(indexedBlend[index]==enabled && (index!=0 || blendEnabled==enabled))return true;
+        indexedBlend[index] = enabled;
+        if (index == 0) blendEnabled = enabled;
+        markDrawStateChanged();
+        return true;
+    }
+    public boolean setIndexedColorMask(int index, boolean r, boolean g, boolean b, boolean a) {
+        if (!validDrawIndex(index)) return false;
+        int bits=colorBits(r,g,b,a);
+        if(indexedMasks[index]==bits)return true;
+        indexedMasks[index]=bits;
+        if (index == 0) { colorMaskRed=r; colorMaskGreen=g; colorMaskBlue=b; colorMaskAlpha=a; }
+        markDrawStateChanged();
+        return true;
+    }
+    public boolean setIndexedCapability(int cap, int index, boolean enabled) {
+        if (cap != GL11.GL_BLEND) { errors.record(GlCompatErrors.GL_INVALID_ENUM); return false; }
+        return setIndexedBlendEnabled(index, enabled);
+    }
+    public boolean isEnabledIndexed(int cap, int index) {
+        if (cap != GL11.GL_BLEND) { errors.record(GlCompatErrors.GL_INVALID_ENUM); return false; }
+        return indexedBlendEnabled(index);
+    }
+    public record IndexedColorState(java.util.List<Boolean> blends, java.util.List<Integer> masks) {
+        public IndexedColorState {
+            blends=java.util.List.copyOf(blends); masks=java.util.List.copyOf(masks);
+            if (blends.size()!=MAX_DRAW_BUFFERS || masks.size()!=MAX_DRAW_BUFFERS ||
+                    masks.stream().anyMatch(v -> v < 0 || v > 15))
+                throw new IllegalArgumentException("Eight valid indexed blend/mask states required");
+        }
+    }
+    public IndexedColorState indexedColorState() {
+        var blends=new java.util.ArrayList<Boolean>(MAX_DRAW_BUFFERS);
+        var masks=new java.util.ArrayList<Integer>(MAX_DRAW_BUFFERS);
+        for(int i=0;i<MAX_DRAW_BUFFERS;i++){blends.add(indexedBlend[i]);masks.add(indexedMasks[i]);}
+        return new IndexedColorState(blends,masks);
+    }
+    /** Trusted immutable scope restore; generic setters would overwrite all indices. */
+    public void restoreIndexedColorState(IndexedColorState saved) {
+        for(int i=0;i<MAX_DRAW_BUFFERS;i++){indexedBlend[i]=saved.blends().get(i);indexedMasks[i]=saved.masks().get(i);}
+        blendEnabled=indexedBlend[0];
+        int mask=indexedMasks[0];
+        colorMaskRed=(mask&1)!=0; colorMaskGreen=(mask&2)!=0;
+        colorMaskBlue=(mask&4)!=0; colorMaskAlpha=(mask&8)!=0;
+        markDrawStateChanged();
     }
 
     public void setViewport(int x, int y, int width, int height) {
@@ -349,10 +500,12 @@ public final class GlCompatState {
             errors.record(GlCompatErrors.GL_INVALID_VALUE);
             return;
         }
+        if(viewportX==x && viewportY==y && viewportWidth==width && viewportHeight==height)return;
         viewportX = x;
         viewportY = y;
         viewportWidth = width;
         viewportHeight = height;
+        markDrawStateChanged();
     }
 
     public void setScissorBox(int x, int y, int width, int height) {
@@ -360,10 +513,12 @@ public final class GlCompatState {
             errors.record(GlCompatErrors.GL_INVALID_VALUE);
             return;
         }
+        if(scissorX==x && scissorY==y && scissorWidth==width && scissorHeight==height)return;
         scissorX = x;
         scissorY = y;
         scissorWidth = width;
         scissorHeight = height;
+        markDrawStateChanged();
     }
 
     public void activeTexture(int texture) {
@@ -371,39 +526,81 @@ public final class GlCompatState {
             errors.record(GlCompatErrors.GL_INVALID_ENUM);
             return;
         }
-        activeTexture = texture;
+        if(activeTexture!=texture){activeTexture=texture;markDrawStateChanged();}
     }
 
     public void bindTexture2D(int texture) {
-        textureBindings[activeTexture - GL13.GL_TEXTURE0] = texture;
+        bindTexture(GL11.GL_TEXTURE_2D, texture);
+    }
+
+    private int[] textureBindingsForTarget(int target) {
+        return switch (target) {
+            case GL11.GL_TEXTURE_2D -> textureBindings;
+            case 0x8C1A -> textureBindingsArray; // GL_TEXTURE_2D_ARRAY
+            case GL13.GL_TEXTURE_CUBE_MAP -> textureBindingsCube;
+            case GL12.GL_TEXTURE_3D -> textureBindings3D;
+            default -> null;
+        };
+    }
+
+    /** Binding state only: name creation and immutable target validation belong to the object store. */
+    public boolean bindTexture(int target, int texture) {
+        int[] bindings = textureBindingsForTarget(target);
+        if (bindings == null) {
+            errors.record(GlCompatErrors.GL_INVALID_ENUM);
+            return false;
+        }
+        int unit=activeTexture-GL13.GL_TEXTURE0;
+        if(bindings[unit]!=texture){bindings[unit]=texture;markDrawStateChanged();}
+        return true;
+    }
+
+    public int textureBinding(int unit, int target) {
+        int[] bindings = textureBindingsForTarget(target);
+        if (bindings == null) {
+            errors.record(GlCompatErrors.GL_INVALID_ENUM);
+            return 0;
+        }
+        if (unit < 0 || unit >= MAX_TEXTURE_UNITS) {
+            errors.record(GlCompatErrors.GL_INVALID_VALUE);
+            return 0;
+        }
+        return bindings[unit];
+    }
+
+    public void deleteTextureBindings(int texture) {
+        for (int[] bindings : new int[][] { textureBindings, textureBindingsArray, textureBindingsCube, textureBindings3D }) {
+            for (int unit = 0; unit < bindings.length; unit++)
+                if (bindings[unit] == texture) { bindings[unit]=0;markDrawStateChanged(); }
+        }
     }
 
     public void bindArrayBuffer(int buffer) {
-        arrayBuffer = validBinding(buffer) ? buffer : arrayBuffer;
+        if(validBinding(buffer) && arrayBuffer!=buffer){arrayBuffer=buffer;markDrawStateChanged();}
     }
 
     public void bindElementArrayBuffer(int buffer) {
-        elementArrayBuffer = validBinding(buffer) ? buffer : elementArrayBuffer;
+        if(validBinding(buffer) && elementArrayBuffer!=buffer){elementArrayBuffer=buffer;markDrawStateChanged();}
     }
 
     public void bindVertexArray(int array) {
-        vertexArray = validBinding(array) ? array : vertexArray;
+        if(validBinding(array) && vertexArray!=array){vertexArray=array;markDrawStateChanged();}
     }
 
     public void bindDrawFramebuffer(int framebuffer) {
-        drawFramebuffer = validBinding(framebuffer) ? framebuffer : drawFramebuffer;
+        if(validBinding(framebuffer) && drawFramebuffer!=framebuffer){drawFramebuffer=framebuffer;markDrawStateChanged();}
     }
 
     public void bindReadFramebuffer(int framebuffer) {
-        readFramebuffer = validBinding(framebuffer) ? framebuffer : readFramebuffer;
+        if(validBinding(framebuffer) && readFramebuffer!=framebuffer){readFramebuffer=framebuffer;markDrawStateChanged();}
     }
 
     public void bindRenderbuffer(int buffer) {
-        renderbuffer = validBinding(buffer) ? buffer : renderbuffer;
+        if(validBinding(buffer) && renderbuffer!=buffer){renderbuffer=buffer;markDrawStateChanged();}
     }
 
     public void useProgram(int program) {
-        currentProgram = validBinding(program) ? program : currentProgram;
+        if(validBinding(program) && currentProgram!=program){currentProgram=program;markDrawStateChanged();}
     }
 
     private boolean validBinding(int id) {
@@ -422,18 +619,22 @@ public final class GlCompatState {
         switch (pname) {
             case GL11.GL_PACK_ALIGNMENT -> {
                 if (!validAlignment(value)) return;
-                packAlignment = value;
+                if(packAlignment!=value){packAlignment=value;markDrawStateChanged();}
             }
             case GL11.GL_UNPACK_ALIGNMENT -> {
                 if (!validAlignment(value)) return;
-                unpackAlignment = value;
+                if(unpackAlignment!=value){unpackAlignment=value;markDrawStateChanged();}
             }
-            case GL12.GL_PACK_ROW_LENGTH -> packRowLength = value;
-            case GL12.GL_UNPACK_ROW_LENGTH -> unpackRowLength = value;
-            case GL12.GL_PACK_SKIP_PIXELS -> packSkipPixels = value;
-            case GL12.GL_UNPACK_SKIP_PIXELS -> unpackSkipPixels = value;
-            case GL12.GL_PACK_SKIP_ROWS -> packSkipRows = value;
-            case GL12.GL_UNPACK_SKIP_ROWS -> unpackSkipRows = value;
+            case GL12.GL_PACK_ROW_LENGTH -> { if(packRowLength!=value){packRowLength=value;markDrawStateChanged();} }
+            case GL12.GL_UNPACK_ROW_LENGTH -> { if(unpackRowLength!=value){unpackRowLength=value;markDrawStateChanged();} }
+            case GL12.GL_PACK_SKIP_PIXELS -> { if(packSkipPixels!=value){packSkipPixels=value;markDrawStateChanged();} }
+            case GL12.GL_UNPACK_SKIP_PIXELS -> { if(unpackSkipPixels!=value){unpackSkipPixels=value;markDrawStateChanged();} }
+            case GL12.GL_PACK_SKIP_ROWS -> { if(packSkipRows!=value){packSkipRows=value;markDrawStateChanged();} }
+            case GL12.GL_UNPACK_SKIP_ROWS -> { if(unpackSkipRows!=value){unpackSkipRows=value;markDrawStateChanged();} }
+            case GL12.GL_PACK_IMAGE_HEIGHT -> { if(packImageHeight!=value){packImageHeight=value;markDrawStateChanged();} }
+            case GL12.GL_UNPACK_IMAGE_HEIGHT -> { if(unpackImageHeight!=value){unpackImageHeight=value;markDrawStateChanged();} }
+            case GL12.GL_PACK_SKIP_IMAGES -> { if(packSkipImages!=value){packSkipImages=value;markDrawStateChanged();} }
+            case GL12.GL_UNPACK_SKIP_IMAGES -> { if(unpackSkipImages!=value){unpackSkipImages=value;markDrawStateChanged();} }
             default -> errors.record(GlCompatErrors.GL_INVALID_ENUM);
         }
     }
@@ -449,7 +650,11 @@ public final class GlCompatState {
     public int getInteger(int pname) {
         return switch (pname) {
             case GL13.GL_ACTIVE_TEXTURE -> activeTexture;
+            case 0x884F -> cubeMapSeamless ? 1 : 0;
             case GL11.GL_TEXTURE_BINDING_2D -> textureBindings[activeTexture - GL13.GL_TEXTURE0];
+            case GL12.GL_TEXTURE_BINDING_3D -> textureBindings3D[activeTexture - GL13.GL_TEXTURE0];
+            case GL13.GL_TEXTURE_BINDING_CUBE_MAP -> textureBindingsCube[activeTexture - GL13.GL_TEXTURE0];
+            case 0x8C1D -> textureBindingsArray[activeTexture - GL13.GL_TEXTURE0]; // GL_TEXTURE_BINDING_2D_ARRAY
             case GL15.GL_ARRAY_BUFFER_BINDING -> arrayBuffer;
             case GL15.GL_ELEMENT_ARRAY_BUFFER_BINDING -> elementArrayBuffer;
             case GL30.GL_VERTEX_ARRAY_BINDING -> vertexArray;
@@ -484,6 +689,10 @@ public final class GlCompatState {
             case GL12.GL_UNPACK_SKIP_PIXELS -> unpackSkipPixels;
             case GL12.GL_PACK_SKIP_ROWS -> packSkipRows;
             case GL12.GL_UNPACK_SKIP_ROWS -> unpackSkipRows;
+            case GL12.GL_PACK_IMAGE_HEIGHT -> packImageHeight;
+            case GL12.GL_UNPACK_IMAGE_HEIGHT -> unpackImageHeight;
+            case GL12.GL_PACK_SKIP_IMAGES -> packSkipImages;
+            case GL12.GL_UNPACK_SKIP_IMAGES -> unpackSkipImages;
             default -> unsupportedInteger(pname);
         };
     }
@@ -532,6 +741,7 @@ public final class GlCompatState {
                 || value == GL11.GL_OR_REVERSE || value == GL11.GL_OR_INVERTED;
     }
 
+    public boolean cubeMapSeamless() { return cubeMapSeamless; }
     public boolean blendEnabled() { return blendEnabled; }
     public int blendSrcRgb() { return blendSrcRgb; }
     public int blendDstRgb() { return blendDstRgb; }
@@ -582,10 +792,17 @@ public final class GlCompatState {
     public int renderbuffer() { return renderbuffer; }
     public int currentProgram() { return currentProgram; }
     public int packAlignment() { return packAlignment; }
+    public int packRowLength() { return packRowLength; }
+    public int packSkipPixels() { return packSkipPixels; }
+    public int packSkipRows() { return packSkipRows; }
     public int unpackAlignment() { return unpackAlignment; }
     public int unpackRowLength() { return unpackRowLength; }
     public int unpackSkipPixels() { return unpackSkipPixels; }
     public int unpackSkipRows() { return unpackSkipRows; }
+    public int packImageHeight() { return packImageHeight; }
+    public int unpackImageHeight() { return unpackImageHeight; }
+    public int packSkipImages() { return packSkipImages; }
+    public int unpackSkipImages() { return unpackSkipImages; }
 
     public record StencilFaceState(int compareFunction, int reference, int compareMask, int writeMask,
                                    int failOperation, int depthFailOperation, int passOperation) {

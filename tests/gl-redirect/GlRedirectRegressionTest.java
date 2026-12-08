@@ -289,7 +289,7 @@ public final class GlRedirectRegressionTest implements Opcodes {
         Harness h = new Harness();
         ScriptObjectMirror data = (ScriptObjectMirror) h.engine.get("__mapping");
         ScriptObjectMirror mappings = (ScriptObjectMirror) data.get("mappings");
-        check(mappings.size() == 208, "full approved mapping count: " + mappings.size());
+        check(mappings.size() == 792, "full approved mapping count: " + mappings.size());
         ClassNode node = newClass(FIXTURE);
         List<String> names = new ArrayList<>();
         List<String> descriptors = new ArrayList<>();
@@ -353,14 +353,19 @@ public final class GlRedirectRegressionTest implements Opcodes {
                     "real dispatcher target exists: " + names.get(i));
             loaded.getMethod("call" + i, classes).invoke(null, arguments);
             ((MethodHandle) loaded.getMethod("handle" + i).invoke(null)).invokeWithArguments(arguments);
-            if (!Set.of("glBindFramebuffer", "glCheckFramebufferStatus", "glScissor", "glReadPixels", "glEnable", "glDisable", "glLogicOp").contains(names.get(i))) {
+            // Only the FloatBuffer overload is the hand-written depth readback; the ByteBuffer one is a Core adapter.
+            boolean depthRead = names.get(i).equals("glReadPixels") && arguments[arguments.length - 1] instanceof java.nio.FloatBuffer;
+            if (names.get(i).equals("getCapabilities")) {
+                // Answered by the dispatch's own empty capabilities object; the native GL.getCapabilities() is never reached.
+                check(!"getCapabilities".equals(GlProgramRuntime.lastFunction), "native capabilities never queried");
+            } else if (!Set.of("glBindFramebuffer", "glCheckFramebufferStatus", "glScissor", "glEnable", "glDisable", "glLogicOp").contains(names.get(i)) && !depthRead) {
                 check(GlProgramRuntime.lastFunction.equals(names.get(i)), "correct service function: " + names.get(i));
                 check(Arrays.equals(GlProgramRuntime.lastArgs, arguments), "typed arguments preserved: " + names.get(i));
             } else if (names.get(i).equals("glLogicOp")) {
                 check(net.vulkanmod.vulkan.VRenderSystem.lastLogicOp == (int) arguments[0], "logic operation argument preserved");
             } else if (Set.of("glEnable", "glDisable").contains(names.get(i))) {
                 check(GlCompatFunctions.lastCap == (int) arguments[0], "capability argument preserved");
-            } else if (names.get(i).equals("glReadPixels")) {
+            } else if (depthRead) {
                 check(Arrays.equals(GlDepthReadback.lastArgs, arguments), "depth service arguments/buffer preserved");
             }
         }
@@ -370,6 +375,8 @@ public final class GlRedirectRegressionTest implements Opcodes {
 
     private static Class<?> argumentClass(Type type) throws ClassNotFoundException {
         return switch (type.getSort()) {
+            case Type.BYTE -> byte.class;
+            case Type.SHORT -> short.class;
             case Type.INT -> int.class;
             case Type.FLOAT -> float.class;
             case Type.LONG -> long.class;
@@ -381,6 +388,8 @@ public final class GlRedirectRegressionTest implements Opcodes {
     }
 
     private static Object sampleArgument(Class<?> type, int index) {
+        if (type == byte.class) return (byte) (0x80 + index);
+        if (type == short.class) return (short) (-32768 + index);
         if (type == int.class) return 17 + index;
         if (type == float.class) return 1.25f + index;
         if (type == long.class) return 1234567890123L + index;
@@ -388,10 +397,17 @@ public final class GlRedirectRegressionTest implements Opcodes {
         if (type == double.class) return 0.75 + index;
         if (type == java.nio.ByteBuffer.class) return java.nio.ByteBuffer.allocate(16);
         if (type == org.lwjgl.opengl.GLDebugMessageCallbackI.class) return null;
+        if (type == CharSequence[].class) return new CharSequence[]{"uniform-a", "uniform-b"};
         if (type == CharSequence.class) return "uniform-name";
         if (type == java.nio.FloatBuffer.class) return java.nio.FloatBuffer.allocate(16);
         if (type == java.nio.ShortBuffer.class) return java.nio.ShortBuffer.allocate(4);
         if (type == java.nio.IntBuffer.class) return java.nio.IntBuffer.allocate(4);
+        if (type == java.nio.LongBuffer.class) return java.nio.LongBuffer.allocate(4);
+        if (type == java.nio.DoubleBuffer.class) return java.nio.DoubleBuffer.allocate(4);
+        if (type == org.lwjgl.PointerBuffer.class) return org.lwjgl.PointerBuffer.allocateDirect(4);
+        if (type == short[].class) return new short[]{17, -23};
+        if (type == long[].class) return new long[]{0x123456789abcdefL, -23};
+        if (type == double[].class) return new double[]{1.25, -2.5};
         if (type == float[].class) return new float[]{1.25f, -2.5f};
         if (type == int[].class) return new int[]{17, -23};
         throw new AssertionError("unhandled fixture argument: " + type);
@@ -546,8 +562,8 @@ public final class GlRedirectRegressionTest implements Opcodes {
         addDirect(mixed, "bind", "GL30", true);
         addLdc(mixed, "handle", "GL30", false);
         MethodNode gap = method(mixed, "gap", "()V");
-        // Sampler objects are not implemented: glGenSamplers stays unmapped.
-        gap.instructions.add(new MethodInsnNode(INVOKESTATIC, "org/lwjgl/opengl/GL33", "glGenSamplers", "()I", false));
+        // Query objects are phase two: glGenQueries remains unmapped.
+        gap.instructions.add(new MethodInsnNode(INVOKESTATIC, "org/lwjgl/opengl/GL15", "glGenQueries", "()I", false));
         gap.instructions.add(new InsnNode(POP));
         gap.instructions.add(new InsnNode(RETURN));
         byte[] before = bytes(mixed);
@@ -557,7 +573,7 @@ public final class GlRedirectRegressionTest implements Opcodes {
         check(logsContain("reason=incomplete") || logsContain("incomplete"), "incomplete reason logged");
         check(summaryCounter(2) == 0 && summaryCounter(3) == 0 && summaryCounter(5) == 1, "summary reports zero rewrites, one gap");
         check(ASMAPI.EVENTS.stream().anyMatch(e -> e.template().startsWith("VULKANMOD_GL_REDIRECT_MISSING")
-                && String.valueOf(e.arguments()[1]).contains("org/lwjgl/opengl/GL33.glGenSamplers()I")), "missing signature reported");
+                && String.valueOf(e.arguments()[1]).contains("org/lwjgl/opengl/GL15.glGenQueries()I")), "missing signature reported");
 
         // An unmapped GlStateManager call is already Vulkan-backed and must not block an otherwise covered class.
         Harness gsm = new Harness();
@@ -694,7 +710,7 @@ public final class GlRedirectRegressionTest implements Opcodes {
         }
         boolean registered() { return !registrations.isEmpty(); }
         void transform(ClassNode node) throws Exception {
-            check(registered(), "transform registered before invocation");
+            check(registered(), "transform registered before invocation: " + ASMAPI.LOGS);
             Object result = ((Invocable) engine).invokeFunction("redirectGlCalls", node);
             check(result == node, "transform returns the original ClassNode");
         }

@@ -55,6 +55,10 @@ public abstract class AlignedStruct {
             addUniformInfo(info);
         }
 
+        public void addArrayUniformInfo(String type, String name, int length) {
+            addUniformInfo(Uniform.createArrayUniformInfo(type, name, length));
+        }
+
         public void addUniformInfo(Uniform.Info uniformInfo) {
             this.currentOffset = uniformInfo.computeAlignmentOffset(this.currentOffset);
             this.currentOffset += uniformInfo.size;

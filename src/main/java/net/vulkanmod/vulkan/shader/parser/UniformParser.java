@@ -9,24 +9,37 @@ import net.vulkanmod.vulkan.texture.VTextureSelector;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.function.ToIntFunction;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class UniformParser {
+    private static final Pattern DECLARATOR = Pattern.compile("(\\w+)\\s*(?:\\[\\s*(\\w+)\\s*])?");
+    private static final Pattern INTEGER = Pattern.compile("\\d+[uU]?");
+
     private final StageUniforms[] stageUniforms = new StageUniforms[GlslConverter.ShaderStage.values().length];
     private StageUniforms currentUniforms;
     List<Uniform> globalUniforms = new ArrayList<>();
 
     private String type;
-    private String name;
+    private final StringBuilder declarator = new StringBuilder();
 
     private UBO ubo;
     private List<ImageDescriptor> imageDescriptors;
 
     private final ToIntFunction<String> samplerSlots;
+    private final Map<String, Integer> integerConstants;
 
     public UniformParser(ToIntFunction<String> samplerSlots) {
+        this(samplerSlots, Map.of());
+    }
+
+    /** {@code integerConstants}: global {@code const int}/{@code #define} values, for array sizes such as {@code [COUNT]}. */
+    public UniformParser(ToIntFunction<String> samplerSlots, Map<String, Integer> integerConstants) {
         this.samplerSlots = samplerSlots;
+        this.integerConstants = integerConstants;
         for (int i = 0; i < this.stageUniforms.length; ++i) {
             this.stageUniforms[i] = new StageUniforms();
         }
@@ -39,25 +52,65 @@ public class UniformParser {
 
         if (this.type == null) {
             this.type = token;
-        } else if (this.name == null) {
-            this.name = removeSemicolon(token);
-
-            Uniform uniform = new Uniform(this.type, this.name);
-            if ("sampler2D".equals(this.type)) {
-                if (!this.currentUniforms.samplers.contains(uniform)) {
-                    this.currentUniforms.samplers.add(uniform);
-                }
-            } else {
-                if (!this.globalUniforms.contains(uniform)) {
-                    this.globalUniforms.add(uniform);
-                }
-            }
-
-            this.resetSate();
-            return true;
+            return false;
         }
 
-        return false;
+        // The declarator may be split across tokens, e.g. "values [ COUNT ] ;".
+        this.declarator.append(token);
+        if (!token.endsWith(";")) {
+            return false;
+        }
+
+        Uniform uniform = parseDeclarator(this.type, removeSemicolon(this.declarator.toString()));
+        if ("sampler2D".equals(uniform.type)) {
+            if (uniform.arrayLength != 0) {
+                throw new IllegalArgumentException("Sampler arrays are not supported: " + uniform.name);
+            }
+            if (!this.currentUniforms.samplers.contains(uniform)) {
+                this.currentUniforms.samplers.add(uniform);
+            }
+        } else {
+            if (!this.globalUniforms.contains(uniform)) {
+                this.globalUniforms.add(uniform);
+            }
+        }
+
+        this.resetSate();
+        return true;
+    }
+
+    private Uniform parseDeclarator(String type, String text) {
+        Matcher matcher = DECLARATOR.matcher(text);
+        if (!matcher.matches()) {
+            throw new IllegalArgumentException("Unsupported uniform declarator: " + type + " " + text);
+        }
+        String size = matcher.group(2);
+        if (size == null) {
+            return new Uniform(type, matcher.group(1), 0);
+        }
+        int length;
+        if (INTEGER.matcher(size).matches()) {
+            length = Integer.parseInt(size.replaceAll("[uU]$", ""));
+        } else {
+            Integer constant = this.integerConstants.get(size);
+            if (constant == null) {
+                throw new IllegalArgumentException("Unresolved array size '" + size + "' for uniform " + matcher.group(1));
+            }
+            length = constant;
+        }
+        if (length <= 0) {
+            throw new IllegalArgumentException("Uniform array " + matcher.group(1) + " has non-positive length " + length);
+        }
+        return new Uniform(type, matcher.group(1), length);
+    }
+
+    /** A uniform declaration must end on its own line; never carry a partial declarator into the next one. */
+    public void endLine() {
+        if (this.type != null) {
+            String partial = this.type + " " + this.declarator;
+            this.resetSate();
+            throw new IllegalArgumentException("Unterminated uniform declaration: " + partial.trim());
+        }
     }
 
     public void setCurrentUniforms(GlslConverter.ShaderStage shaderStage) {
@@ -66,7 +119,7 @@ public class UniformParser {
 
     private void resetSate() {
         this.type = null;
-        this.name = null;
+        this.declarator.setLength(0);
     }
 
     public String createUniformsCode() {
@@ -79,7 +132,12 @@ public class UniformParser {
 
         builder.append(String.format("layout(binding = %d) uniform UniformBufferObject {\n", 0));
         for (Uniform uniform : this.globalUniforms) {
-            builder.append(String.format("%s %s;\n", uniform.type, uniform.name));
+            // Array sizes are emitted as literals: the block precedes the shader's own constant declarations.
+            if (uniform.arrayLength != 0) {
+                builder.append(String.format("%s %s[%d];\n", uniform.type, uniform.name, uniform.arrayLength));
+            } else {
+                builder.append(String.format("%s %s;\n", uniform.type, uniform.name));
+            }
         }
         builder.append("};\n\n");
 
@@ -102,7 +160,11 @@ public class UniformParser {
         AlignedStruct.Builder builder = new AlignedStruct.Builder();
 
         for (Uniform uniform : this.globalUniforms) {
-            builder.addUniformInfo(uniform.type, uniform.name);
+            if (uniform.arrayLength != 0) {
+                builder.addArrayUniformInfo(uniform.type, uniform.name, uniform.arrayLength);
+            } else {
+                builder.addUniformInfo(uniform.type, uniform.name);
+            }
         }
 
         return builder.buildUBO(0, Pipeline.Builder.getStageFromString("all"));
@@ -147,7 +209,8 @@ public class UniformParser {
         return this.imageDescriptors;
     }
 
-    public record Uniform(String type, String name) {}
+    /** {@code arrayLength} is 0 for a non-array uniform. */
+    public record Uniform(String type, String name, int arrayLength) {}
 
     private static class StageUniforms {
         List<Uniform> samplers = new ArrayList<>();

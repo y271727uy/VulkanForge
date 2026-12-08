@@ -7,8 +7,8 @@ plugins {
 }
 
 version = project.mod_version
-// Opt-in (-PglRedirectService=true) until verified in a real launch: run the dev client with the ModLauncher GL
-// redirect service (automatic redirection for every mod) instead of only the profile-based JS coremod fallback.
+// On by default (gradle.properties glRedirectService=true): run the dev client with the ModLauncher GL redirect
+// service (automatic redirection for every mod). -PglRedirectService=false leaves only the profile-based JS fallback.
 def glRedirectServiceInDev = project.findProperty('glRedirectService') == 'true'
 
 group = project.maven_group
@@ -247,7 +247,77 @@ def sdmImGuiCompileFiles = files(
         sdmImGuiCompileDirectory.map { it.file('imgui-java-lwjgl3-1.88.0.jar') }
 ).builtBy(extractSdmImGuiCompile)
 
+// ForgeGradle remaps only the outer jar. Split FFAPI before dependency resolution:
+// a Copy task runs too late for fg.deobf's generated repository. Never alter libs/.
+def constancyDependencyDirectory = layout.buildDirectory.dir('constancy-dependencies').get().asFile
+def constancySource = file('libs/constancy-unofficial-0.1.1-1.20.1.forge.jar')
+def constancyFfapiVersions = [
+        'fabric-api-base': '0.4.32+ef105b4977',
+        'fabric-renderer-api-v1': '3.2.2+cf68abbe77',
+        'fabric-renderer-indigo': '1.5.3+b5b2da4177'
+]
+def constancyDevName = 'constancy-unofficial-0.1.1-1.20.1.forge-dev.jar'
+def constancyExpectedFiles = constancyFfapiVersions.collect { name, version -> "${name}-${version}.jar" } + [constancyDevName]
+if (!constancySource.isFile()) {
+    throw new GradleException("Missing local Constancy dependency: ${constancySource}")
+}
+def constancyDigest = constancySource.withInputStream { stream ->
+    java.security.MessageDigest.getInstance('SHA-256').digest(stream.bytes).encodeHex().toString()
+}
+def constancyMarker = new File(constancyDependencyDirectory, 'source.sha256')
+if (!constancyMarker.isFile() || constancyMarker.text != constancyDigest ||
+        constancyExpectedFiles.any { !new File(constancyDependencyDirectory, it).isFile() }) {
+    constancyDependencyDirectory.mkdirs()
+    new java.util.zip.ZipFile(constancySource).withCloseable { sourceZip ->
+        def metadataPath = 'META-INF/jarjar/metadata.json'
+        def metadata = new groovy.json.JsonSlurper().parseText(
+                sourceZip.getInputStream(sourceZip.getEntry(metadataPath)).withCloseable { it.getText('UTF-8') })
+        def ffapiEntries = metadata.jars.findAll { constancyFfapiVersions.containsKey(it.identifier.artifact) }
+        if (ffapiEntries.size() != constancyFfapiVersions.size() || ffapiEntries.any {
+            it.version.artifactVersion != constancyFfapiVersions[it.identifier.artifact]
+        }) {
+            throw new GradleException('Unexpected Constancy FFAPI versions; review the local 1.20.1 dependency set')
+        }
+        def splitPaths = ffapiEntries.collect { it.path }.toSet()
+        ffapiEntries.each { component ->
+            def output = new File(constancyDependencyDirectory,
+                    "${component.identifier.artifact}-${component.version.artifactVersion}.jar")
+            sourceZip.getInputStream(sourceZip.getEntry(component.path)).withCloseable { input ->
+                output.withOutputStream { it << input }
+            }
+        }
+        // Preserve MixinExtras 0.5.3 and its nested library (no MC remapping needed).
+        // Remove only FFAPI jars and their JarJar discovery records to avoid duplicates.
+        metadata.jars = metadata.jars.findAll { !splitPaths.contains(it.path) }
+        new java.util.zip.ZipOutputStream(new FileOutputStream(
+                new File(constancyDependencyDirectory, constancyDevName))).withCloseable { output ->
+            sourceZip.entries().each { entry ->
+                if (!splitPaths.contains(entry.name)) {
+                    output.putNextEntry(new java.util.zip.ZipEntry(entry.name))
+                    if (entry.name == metadataPath) {
+                        output.write(groovy.json.JsonOutput.toJson(metadata).getBytes('UTF-8'))
+                    } else if (!entry.directory) {
+                        sourceZip.getInputStream(entry).withCloseable { output << it }
+                    }
+                    output.closeEntry()
+                }
+            }
+        }
+    }
+    constancyMarker.text = constancyDigest
+}
+repositories.flatDir {
+    dirs constancyDependencyDirectory
+    content { includeGroup 'localconstancy' }
+}
+
 dependencies {
+    // Genuine net.fabricmc Forge 1.20.1 APIs: compile/dev only, never bundled in VulkanMod.
+    constancyFfapiVersions.each { name, version ->
+        compileOnly(fg.deobf("localconstancy:${name}:${version}")) { transitive = false }
+        developmentMods(fg.deobf("localconstancy:${name}:${version}")) { transitive = false }
+    }
+    developmentMods(fg.deobf('localconstancy:constancy-unofficial:0.1.1-1.20.1.forge:dev')) { transitive = false }
     compileOnly sdmImGuiCompileFiles
     compileOnly fg.deobf('blank:sdm-core-forge:2001.3.0')
     glRedirectResources project(path: ':GLRedirectService', configuration: 'coremodResources')
@@ -285,6 +355,33 @@ dependencies {
     developmentMods fg.deobf('blank:ldlib-forge-1.20.1:1.0.52.a')
     developmentMods fg.deobf('blank:sdm-core-forge:2001.3.0')
     developmentMods fg.deobf('blank:guideme:20.1.15')
+    // Disabled under Vulkan by compatibility mixins (GL compute / transform-feedback paths).
+    developmentMods fg.deobf('blank:acceleratedrendering:1.0.14-1.20.1-alpha')
+    developmentMods fg.deobf('blank:AsyncParticles:20.1.4.6-1.20.1')
+    // Avaritia: cosmic core shader with a mat2[] uniform. Stellar View: instancing class converted by the redirect.
+    developmentMods fg.deobf('blank:AvaritiaNeo-1.20.1:1.1.6')
+    developmentMods fg.deobf('blank:Stellar.View-1.20.1:0.5.3-Forge')
+    // EntityCulling: mixin-only. Lava Fishing: one raw-GL state save/restore class (needs Aquaculture, and
+    // Kotlin for Forge, a JarJar language provider that only loads from run/mods, not from the classpath).
+    // fg.deobf does not remap JarJar contents: EntityCulling's nested TRender/TRansition are split out into
+    // libs/ and deobfuscated separately; the "-nojij" copy is the original jar minus META-INF/jars.
+    developmentMods fg.deobf('blank:entityculling-forge:1.11.3-mc1.20.1:nojij')
+    developmentMods fg.deobf('blank:TRender:1.0.17-1.20.1-forge-SNAPSHOT')
+    developmentMods fg.deobf('blank:TRansition:1.0.26-1.20.1-forge-SNAPSHOT')
+    developmentMods fg.deobf('blank:Aquaculture-1.20.1:2.5.7')
+    developmentMods fg.deobf('blank:lavafishing-1.20.1:1.2.1:all')
+    // FTB Library / Library Ferret: raw GL scissor. WATUT (+ CoroUtil): glReadPixels(ByteBuffer) of its GUI target.
+    // 3D Skin Layers: no raw GL; its "-nojij" copy drops the nested TRender/TRansition already deobfuscated above.
+    developmentMods fg.deobf('blank:ftb-library-forge:2001.2.13')
+    developmentMods fg.deobf('blank:libraryferret-forge-1.20.1:4.0.0')
+    developmentMods fg.deobf('blank:coroutil-forge-1.20.1:1.3.7')
+    developmentMods fg.deobf('blank:watut-forge-1.20.1:1.2.3')
+    developmentMods fg.deobf('blank:skinlayers3d-forge:1.11.3-mc1.20.1:nojij')
+    // Xaero's Minimap / World Map: every raw-GL class converts (PBO uploads/readbacks, mipmaps, framebuffers);
+    // both nest xaerolib, split out like TRender above.
+    developmentMods fg.deobf('blank:xaerolib-forge-1.20.1:1.7.3')
+    developmentMods fg.deobf('blank:xaerominimap-forge-1.20.1:26.6.0:nojij')
+    developmentMods fg.deobf('blank:xaeroworldmap-forge-1.20.1:1.47.0:nojij')
     // SDM requires Architectury despite omitting it from its mod metadata; reuse the verified local jar.
     repositories.flatDir {
         dirs new File(gradle.gradleUserHomeDir, 'caches/modules-2/files-2.1/dev.architectury/architectury-forge/9.2.14/f48e657815d2e540d63bd162238631ed3c5633d3')

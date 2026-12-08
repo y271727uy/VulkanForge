@@ -85,6 +85,13 @@ public class BlockRenderer extends AbstractBlockRenderContext {
         this.prepareForBlock(blockState, blockPos, modelAo);
         // The shared context uses vanilla's static emission; Forge may override it per position.
         this.defaultAO = this.useAO && this.nonEmissive && modelAo;
+        if (net.vulkanmod.integration.constancy.ConstancyCompat.handles(bakedModel)
+                && net.vulkanmod.integration.constancy.ConstancyCompat.emitBlock(
+                bakedModel, renderRegion, blockState, blockPos, this.random, blockState.getSeed(blockPos),
+                bakedModel.getModelData(renderRegion, blockPos, blockState, ModelData.EMPTY),
+                this::isFaceCulled, this::endRenderQuad)) {
+            return;
+        }
         if (bakedModel instanceof BlockStateModel model) {
             this.usingVanillaFallback = false;
             model.emitQuads(this.getEmitter(), renderRegion, blockPos, blockState, this.random, this::isFaceCulled);
@@ -92,8 +99,11 @@ public class BlockRenderer extends AbstractBlockRenderContext {
         }
 
         this.usingVanillaFallback = true;
-        this.renderVanillaModel(bakedModel, blockState);
-        this.usingVanillaFallback = false;
+        try {
+            this.renderVanillaModel(bakedModel, blockState);
+        } finally {
+            this.usingVanillaFallback = false;
+        }
     }
 
     @Override

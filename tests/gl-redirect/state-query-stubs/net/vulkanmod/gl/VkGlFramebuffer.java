@@ -1,0 +1,1 @@
+package net.vulkanmod.gl;public final class VkGlFramebuffer {public static final int MAX_COLOR_ATTACHMENTS=8;public static final int[] draw={0x8CE7,0,0x8CE0,0,0,0,0,0};public static int read=0x8CE3;public static int getDrawBuffer(int index){return draw[index];}public static int getReadBuffer(){return read;}}

@@ -117,6 +117,103 @@ public class Renderer {
     private final Set<Pipeline> usedPipelines = new ObjectOpenHashSet<>();
     private Pipeline boundPipeline;
     private long boundPipelineHandle;
+    private boolean graphicsPipelineRejected;
+    private net.vulkanmod.integration.opengl.GlSmallState.Snapshot boundSmallState;
+    private final DescriptorDrawGate descriptorDrawGate = new DescriptorDrawGate();
+    private long lastReadyDrawVersion = Long.MIN_VALUE;
+    private Pipeline lastReadyDrawPipeline;
+    private long checkedFramebufferVersion = Long.MIN_VALUE;
+    private int checkedFramebufferName;
+    private int framebufferRejectionError;
+    private boolean framebufferReady;
+    private enum DrawRejection { FRAMEBUFFER_INCOMPLETE, FRAMEBUFFER_BACKEND, DESCRIPTOR_REJECTED, SCOPED_DESCRIPTOR_STALE, PIPELINE_ZERO }
+    private DrawRejection rejectedDrawReason = DrawRejection.DESCRIPTOR_REJECTED;
+    private static final long REJECTION_LOG_INTERVAL_NANOS = 5_000_000_000L;
+    private static final class RejectionLog { long lastNanos, suppressed; boolean emitted; }
+    private final java.util.EnumMap<DrawRejection, RejectionLog> rejectionLogs = new java.util.EnumMap<>(DrawRejection.class);
+
+    /** Logs are bounded independently of the GL error queue: one first message,
+     * then at most one message per reason per five seconds, with suppressed count.
+     */
+    private void logDrawRejection(DrawRejection reason, String detail) {
+        RejectionLog log = rejectionLogs.computeIfAbsent(reason, ignored -> new RejectionLog());
+        long now = System.nanoTime();
+        if (!log.emitted || now - log.lastNanos >= REJECTION_LOG_INTERVAL_NANOS) {
+            Initializer.LOGGER.warn("event=GL_COMPAT_DRAW_REJECT reason={} detail={} suppressed={} frame={} framebuffer={} program={}",
+                    reason, detail, log.suppressed, frameSerial,
+                    VRenderSystem.getCompatState().drawFramebuffer(), VRenderSystem.getCompatState().currentProgram());
+            log.lastNanos = now; log.suppressed = 0; log.emitted = true;
+        } else if (log.suppressed != Long.MAX_VALUE) log.suppressed++;
+    }
+
+    private void rejectDraw(DrawRejection reason, String detail) {
+        rejectedDrawReason = reason;
+        descriptorDrawGate.invalidate();
+        lastReadyDrawVersion = Long.MIN_VALUE;
+        logDrawRejection(reason, detail);
+    }
+
+    /** Reject the complete prepared batch, until a later descriptor bind succeeds. */
+    public void rejectDraw() {
+        rejectDraw(DrawRejection.DESCRIPTOR_REJECTED, "Sampler/descriptor preparation rejected the complete batch");
+    }
+
+    /** Checked at every actual draw, including batched/indirect and cached paths. */
+    public static boolean isDrawReady() {
+        Renderer renderer = INSTANCE;
+        if (renderer == null) return false;
+        var state = VRenderSystem.getCompatState();
+        long version = state.drawStateVersion();
+        int framebufferName = state.drawFramebuffer();
+        // Resource bind/delete/reallocation and context restores increment the
+        // monotonic draw version. Even a rejected FBO is rechecked on mutation.
+        if (renderer.checkedFramebufferVersion != version || renderer.checkedFramebufferName != framebufferName) {
+            renderer.framebufferReady = VkGlFramebuffer.validateDrawFramebuffer();
+            renderer.framebufferRejectionError = renderer.framebufferReady ? 0
+                    : VkGlFramebuffer.glCheckFramebufferStatus(0x8CA9) == net.vulkanmod.integration.opengl.GlFramebufferPlan.COMPLETE ? 0x502 : 0x506;
+            renderer.checkedFramebufferVersion = version;
+            renderer.checkedFramebufferName = framebufferName;
+        } else if (!renderer.framebufferReady) {
+            state.errors().record(renderer.framebufferRejectionError);
+        }
+        if (!renderer.framebufferReady) {
+            renderer.logDrawRejection(renderer.framebufferRejectionError == 0x506 ? DrawRejection.FRAMEBUFFER_INCOMPLETE : DrawRejection.FRAMEBUFFER_BACKEND,
+                    "Current draw framebuffer is incomplete or has no representable prepared backend");
+            return false;
+        }
+        if (!renderer.descriptorDrawGate.ready()) {
+            renderer.logDrawRejection(renderer.rejectedDrawReason, "Prepared batch remains rejected until a successful explicit bind");
+            return false;
+        }
+        if (renderer.graphicsPipelineRejected) {
+            renderer.logDrawRejection(DrawRejection.PIPELINE_ZERO, "No valid graphics pipeline variant is bound");
+            return false;
+        }
+        // Unchanged draws perform only primitive/version/identity checks: no full
+        // sampler/small-state snapshots, arrays, lambdas or driver queries.
+        if (renderer.lastReadyDrawVersion == version && renderer.lastReadyDrawPipeline == renderer.boundPipeline) return true;
+        if (renderer.boundPipeline instanceof GraphicsPipeline graphics && renderer.boundSmallState != null) {
+            var currentSmallState = VRenderSystem.captureSmallState();
+            if (!renderer.boundSmallState.equals(currentSmallState)) {
+                renderer.bindGraphicsPipeline(graphics);
+                if (renderer.graphicsPipelineRejected || renderer.boundPipelineHandle == 0L) return false;
+            }
+        }
+        version = state.drawStateVersion();
+        boolean ready = renderer.descriptorDrawGate.prepareVersioned(renderer.boundPipeline, version,
+                () -> net.vulkanmod.integration.opengl.GlSamplerBindings.snapshot(state.samplers(), state.cubeMapSeamless()),
+                () -> { if (renderer.boundPipeline != null) renderer.uploadAndBindUBOs(renderer.boundPipeline); },
+                () -> {
+                    state.errors().record(net.vulkanmod.integration.opengl.GlCompatErrors.GL_INVALID_OPERATION);
+                    renderer.rejectDraw(DrawRejection.SCOPED_DESCRIPTOR_STALE,
+                            "Context/resource draw version changed after scoped preparation or pipeline owner changed; prepare again");
+                });
+        if (ready) {
+            renderer.lastReadyDrawVersion = state.drawStateVersion();
+            renderer.lastReadyDrawPipeline = renderer.boundPipeline;
+        }
+        return ready;
+    }
 
     private Drawer drawer;
 
@@ -133,6 +230,9 @@ public class Renderer {
     private Framebuffer boundFramebuffer;
     private final int[] scissorBox = new int[4];
     private boolean invertedViewport;
+    private boolean smallViewportKnown;
+    private float smallLineWidth=1.0f;
+    private float smallViewportX,smallViewportY,smallViewportWidth,smallViewportHeight;
     private RenderPass boundRenderPass;
 
     private static int currentFrame = 0;
@@ -177,6 +277,7 @@ public class Renderer {
             return;
         }
         vkCmdSetLineWidth(INSTANCE.currentCmdBuffer, width);
+        INSTANCE.smallLineWidth=width;
     }
 
     private void init() {
@@ -1102,7 +1203,17 @@ public class Renderer {
         }
         PipelineState currentState = PipelineState.getCurrentPipelineState(boundRenderPass);
         final long handle = pipeline.getHandle(currentState);
+        if (handle == 0L) {
+            graphicsPipelineRejected = true;
+            boundPipelineHandle = 0L;
+            boundPipeline = null;
+            rejectDraw(DrawRejection.PIPELINE_ZERO, "Graphics pipeline variant was refused by device/state validation");
+            return;
+        }
+        graphicsPipelineRejected = false;
+        boundSmallState = VRenderSystem.captureSmallState();
 
+        refreshSmallStateDynamic();
         if (boundPipelineHandle == handle) {
             depthBiasState.emitIfNeeded();
             return;
@@ -1130,8 +1241,43 @@ public class Renderer {
     }
 
     public void uploadAndBindUBOs(Pipeline pipeline, Framebuffer intendedFramebuffer) {
+        uploadAndBindUBOs(pipeline, intendedFramebuffer, false);
+    }
+
+    /** Descriptor sources belong to a temporary GL-unit preparation scope.
+     * After its selectors are restored, a sampler mutation requires a new prepare.
+     */
+    public void uploadAndBindUBOsScoped(Pipeline pipeline) {
+        uploadAndBindUBOs(pipeline,
+                boundRenderPass != null && boundRenderPass.isActive() ? boundFramebuffer : null, true);
+    }
+
+    private void uploadAndBindUBOs(Pipeline pipeline, Framebuffer intendedFramebuffer, boolean scoped) {
+        if (graphicsPipelineRejected) {
+            rejectDraw(DrawRejection.PIPELINE_ZERO, "Descriptor upload cannot reopen a rejected graphics pipeline");
+            return;
+        }
+        // Sampling the bound colour attachment (GL feedback loop) reads a snapshot. Taking it completes recorded
+        // work and restarts the pass, so the command buffer and framebuffer are read only afterwards.
+        Framebuffer descriptorFramebuffer = intendedFramebuffer;
+        if (net.vulkanmod.vulkan.shader.AttachmentFeedbackSnapshots.prepare(pipeline, intendedFramebuffer)
+                && intendedFramebuffer != null) {
+            descriptorFramebuffer = boundRenderPass != null && boundRenderPass.isActive() ? boundFramebuffer : null;
+        }
+        Framebuffer resolvedFramebuffer = descriptorFramebuffer;
         VkCommandBuffer commandBuffer = currentCmdBuffer;
-        pipeline.bindDescriptorSets(commandBuffer, currentFrame, intendedFramebuffer);
+        try {
+            descriptorDrawGate.bindVersioned(pipeline, scoped,
+                    () -> pipeline.bindDescriptorSets(commandBuffer, currentFrame, resolvedFramebuffer),
+                    () -> net.vulkanmod.integration.opengl.GlSamplerBindings.snapshot(
+                            VRenderSystem.getCompatState().samplers(), VRenderSystem.getCompatState().cubeMapSeamless()),
+                    () -> VRenderSystem.getCompatState().drawStateVersion());
+            lastReadyDrawVersion = Long.MIN_VALUE;
+        } catch (net.vulkanmod.integration.opengl.GlSamplerBindings.RejectedDraw rejected) {
+            // The sampler resolver already recorded the GL error. Do not let a
+            // compatibility failure escape into MC, nor reuse the old descriptors.
+            rejectDraw();
+        }
     }
 
     public void pushConstants(Pipeline pipeline) {
@@ -1280,12 +1426,61 @@ public class Renderer {
         INSTANCE.depthBiasState.reset();
         INSTANCE.depthBiasState.emitIfNeeded();
 
-        vkCmdSetLineWidth(commandBuffer, 1.0F);
+        // A new command buffer owns no dynamic viewport yet. Never replay the
+        // previous frame's coordinates when restoring a depth range or blend color.
+        INSTANCE.smallViewportKnown = false;
+        INSTANCE.boundSmallState = null;
+        refreshSmallStateDynamic();
     }
 
     public static void setDepthBias(float constant, float slope) {
         INSTANCE.depthBiasState.set(constant, slope);
         INSTANCE.depthBiasState.emitIfNeeded();
+    }
+
+    /** Records an already validated GL clear plan; does not bypass masks or silently truncate layers. */
+    public boolean executeCompatClear(net.vulkanmod.integration.opengl.GlClearPlan plan) {
+        var errors = VRenderSystem.getCompatState().errors();
+        if (plan == null) { errors.record(0x501); return false; }
+        if (plan.empty()) return true;
+        if (skipRendering || !recordingCmds || boundFramebuffer == null || boundRenderPass == null || !boundRenderPass.isActive()) {
+            errors.record(0x502); return false;
+        }
+        var region = plan.rect();
+        if (region.x() < 0 || region.y() < 0 || region.width() < 0 || region.height() < 0
+                || (long) region.x() + region.width() > boundFramebuffer.getWidth()
+                || (long) region.y() + region.height() > boundFramebuffer.getHeight()) {
+            errors.record(0x502); return false;
+        }
+        // Layered GL clears cover every layer of the selected attachment. A
+        // framebuffer whose other attachments have fewer layers needs a separate
+        // single-attachment pass; never issue an out-of-range or layer-zero clear.
+        for (var clear : plan.clears()) {
+            if (clear.layers() > boundFramebuffer.getLayers()) {
+                errors.record(0x502); return false;
+            }
+        }
+        try (MemoryStack stack = stackPush()) {
+            VkClearAttachment.Buffer attachment = VkClearAttachment.calloc(1, stack);
+            VkClearRect.Buffer rectangle = VkClearRect.calloc(1, stack);
+            // Construct and validate everything before recording the first command.
+            VkClearAttachment.Buffer attachments = VkClearAttachment.calloc(plan.clears().size(), stack);
+            VkClearRect.Buffer rectangles = VkClearRect.calloc(plan.clears().size(), stack);
+            for (int i = 0; i < plan.clears().size(); i++) {
+                if (!plan.describeOneInFramebuffer(i, attachment, rectangle.get(0),
+                        boundFramebuffer.getWidth(), boundFramebuffer.getHeight(), boundFramebuffer.getLayers())) {
+                    errors.record(0x502); return false;
+                }
+                attachments.get(i).set(attachment.get(0));
+                rectangles.get(i).set(rectangle.get(0));
+            }
+            for (int i = 0; i < plan.clears().size(); i++) {
+                attachment.get(0).set(attachments.get(i));
+                rectangle.get(0).set(rectangles.get(i));
+                vkCmdClearAttachments(currentCmdBuffer, attachment, rectangle);
+            }
+            return true;
+        }
     }
 
     public static void clearAttachments(int attachments) {
@@ -1329,7 +1524,7 @@ public class Renderer {
 
             boolean clearDepth = (attachments & GL_DEPTH_BUFFER_BIT) != 0;
             boolean clearStencil = (attachments & GL_STENCIL_BUFFER_BIT) != 0;
-            if (clearStencil) {
+            if (clearStencil && framebuffer != null && framebuffer.getStencilAttachment() != null) {
                 GlStencilClear.Mode stencilMode = GlStencilClear.mode(
                         VRenderSystem.getCompatState().frontStencil().writeMask(), 8);
                 if (stencilMode == GlStencilClear.Mode.MASKED_UNSUPPORTED) {
@@ -1349,10 +1544,16 @@ public class Renderer {
             if (attachments == 0) {
                 return;
             }
-            if ((clearDepth && (framebuffer == null || framebuffer.getDepthAttachment() == null))
-                    || (clearStencil && (framebuffer == null || framebuffer.getStencilAttachment() == null))) {
-                VRenderSystem.getCompatState().errors().record(
-                        net.vulkanmod.integration.opengl.GlCompatErrors.GL_INVALID_OPERATION);
+            // GL: clearing a buffer the draw framebuffer does not have is a no-op, never an error.
+            if (clearDepth && (framebuffer == null || framebuffer.getDepthAttachment() == null)) {
+                attachments &= ~GL_DEPTH_BUFFER_BIT;
+                clearDepth = false;
+            }
+            if (clearStencil && (framebuffer == null || framebuffer.getStencilAttachment() == null)) {
+                attachments &= ~GL_STENCIL_BUFFER_BIT;
+                clearStencil = false;
+            }
+            if (attachments == 0) {
                 return;
             }
             boolean combinedDepthStencil = clearDepth && clearStencil
@@ -1406,6 +1607,18 @@ public class Renderer {
         GlStateManager._viewport(x, y, width, height);
     }
 
+    /** Emits only during existing recording; GL state setters must not create or initialize a renderer. */
+    public static void refreshSmallStateDynamic() {
+        if (INSTANCE == null || !INSTANCE.recordingCmds || INSTANCE.currentCmdBuffer == null) return;
+        net.vulkanmod.integration.opengl.GlSmallStateDescription.recordDynamic(VRenderSystem.getCompatState().smallState(),
+            INSTANCE.smallViewportKnown,INSTANCE.smallViewportX,INSTANCE.smallViewportY,INSTANCE.smallViewportWidth,INSTANCE.smallViewportHeight,INSTANCE.smallLineWidth,
+            new net.vulkanmod.integration.opengl.GlSmallStateDescription.DynamicCommands() {
+                public void blendConstants(float[] values) { vkCmdSetBlendConstants(INSTANCE.currentCmdBuffer,values); }
+                public void lineWidth(float width) { vkCmdSetLineWidth(INSTANCE.currentCmdBuffer,width); }
+                public void viewport(VkViewport.Buffer viewport) { vkCmdSetViewport(INSTANCE.currentCmdBuffer,0,viewport); }
+            });
+    }
+
     public static void setViewport(int x, int y, int width, int height) {
         try (MemoryStack stack = stackPush()) {
             setViewport(x, y, width, height, stack);
@@ -1416,14 +1629,22 @@ public class Renderer {
         if (!INSTANCE.recordingCmds)
             return;
 
+        // GL-row-order targets take the GL rectangle as is: the negated form yields a positive Vulkan viewport.
+        if (height >= 0 && INSTANCE.boundFramebuffer != null && INSTANCE.boundFramebuffer.glRowOrder) {
+            y += height;
+            height = -height;
+        }
         INSTANCE.invertedViewport = height < 0;
         VkViewport.Buffer viewport = VkViewport.malloc(1, stack);
         viewport.x(x);
         viewport.y(height + y);
         viewport.width(width);
         viewport.height(-height);
-        viewport.minDepth(0.0f);
-        viewport.maxDepth(1.0f);
+        net.vulkanmod.integration.opengl.GlSmallStateDescription.viewport(viewport.get(0),VRenderSystem.getCompatState().smallState(),
+                x,height+y,width,-height);
+        INSTANCE.smallViewportKnown=true;
+        INSTANCE.smallViewportX=x;INSTANCE.smallViewportY=height+y;
+        INSTANCE.smallViewportWidth=width;INSTANCE.smallViewportHeight=-height;
 
         { long commandStart = net.vulkanmod.dev.PerformanceProbe.start(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_VIEWPORT);
 
@@ -1442,7 +1663,7 @@ public class Renderer {
             x = Math.max(0, x);
 
             VkRect2D.Buffer scissor = VkRect2D.malloc(1, stack);
-            scissor.offset().set(x, framebufferHeight - (y + height));
+            scissor.offset().set(x, INSTANCE.boundFramebuffer.glRowOrder ? Math.max(0, y) : framebufferHeight - (y + height));
             scissor.extent().set(width, height);
             INSTANCE.trackScissor(scissor.get(0));
 
@@ -1487,7 +1708,7 @@ public class Renderer {
 
     public static void restoreScissor(Scissor scissor) {
         if (scissor != null && INSTANCE.boundFramebuffer == scissor.framebuffer()) {
-            int y = scissor.framebuffer().getHeight() - scissor.y() - scissor.height();
+            int y = scissor.framebuffer().glRowOrder ? scissor.y() : scissor.framebuffer().getHeight() - scissor.y() - scissor.height();
             setScissor(scissor.x(), y, scissor.width(), scissor.height());
         }
     }

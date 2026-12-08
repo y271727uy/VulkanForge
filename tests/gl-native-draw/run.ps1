@@ -27,8 +27,13 @@ $sources=@(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'stubs') -Recurse
 $sources+=@(Get-ChildItem -LiteralPath (Join-Path $repo 'src/main/java/net/vulkanmod/integration/opengl/shader') -File -Filter '*.java' | ForEach-Object FullName)
 $sources+=@(
     'src/main/java/net/vulkanmod/integration/opengl/GlProgramRuntime.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlUniformFunctions.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlShaderSources.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlProgramLogs.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlPrimitiveRestart.java',
     'src/main/java/net/vulkanmod/integration/opengl/GlVertexDraw.java',
-    'src/main/java/net/vulkanmod/integration/opengl/GlCompatErrors.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlVertexAttributeConstants.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlCompatErrors.java','src/main/java/net/vulkanmod/integration/opengl/GlDrawStateVersion.java',
     'src/main/java/net/vulkanmod/gl/VkGlBuffer.java',
     'src/main/java/net/vulkanmod/gl/VkGlVertexArray.java',
     'src/main/java/net/vulkanmod/gl/GlBufferLimits.java',

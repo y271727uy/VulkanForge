@@ -109,6 +109,12 @@ public class Drawer {
                 ByteBuffer expanded = net.vulkanmod.render.vertex.ShaderEntityVertices.expand(vertexData, mode, vertexCount, vertexFormat);
                 try { vertexBuffer.copyBuffer(expanded, expanded.remaining()); }
                 finally { org.lwjgl.system.MemoryUtil.memFree(expanded); }
+            } else if (Renderer.getInstance().getBoundPipeline() instanceof net.vulkanmod.vulkan.shader.GraphicsPipeline graphics
+                    && graphics.getVertexInputLayout() == null
+                    && net.vulkanmod.render.vertex.VertexFormatRepack.needed(vertexFormat, graphics.getVertexFormat())) {
+                ByteBuffer repacked = net.vulkanmod.render.vertex.VertexFormatRepack.repack(vertexData, vertexFormat, graphics.getVertexFormat(), vertexCount);
+                try { vertexBuffer.copyBuffer(repacked, repacked.remaining()); }
+                finally { org.lwjgl.system.MemoryUtil.memFree(repacked); }
             } else {
                 int size = vertexFormat.getVertexSize() * vertexCount;
                 vertexBuffer.copyBuffer(vertexData, size);
@@ -224,9 +230,9 @@ public class Drawer {
         long commandStart = net.vulkanmod.dev.PerformanceProbe.start(drawScope);
         try {
             if (indices != null) {
-                vkCmdDrawIndexed(commandBuffer, indexCount, instanceCount, 0, firstVertex, 0);
+                if (Renderer.isDrawReady()) vkCmdDrawIndexed(commandBuffer, indexCount, instanceCount, 0, firstVertex, 0);
             } else {
-                vkCmdDraw(commandBuffer, vertexCount, instanceCount, firstVertex, 0);
+                if (Renderer.isDrawReady()) vkCmdDraw(commandBuffer, vertexCount, instanceCount, firstVertex, 0);
             }
         } finally {
             net.vulkanmod.dev.PerformanceProbe.stop(drawScope, commandStart);
@@ -247,7 +253,7 @@ public class Drawer {
         bindIndexBuffer(commandBuffer, indexBuffer, indexType);
         net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.DRAWS);
         { net.vulkanmod.dev.PerformanceProbe.Cpu phase4DrawScope = net.vulkanmod.dev.PerformanceProbe.drawScope(); long commandStart = net.vulkanmod.dev.PerformanceProbe.start(phase4DrawScope);
-        try { vkCmdDrawIndexed(commandBuffer, indexCount, 1, 0, 0, 0); }
+        try { if (Renderer.isDrawReady()) vkCmdDrawIndexed(commandBuffer, indexCount, 1, 0, 0, 0); }
         finally { net.vulkanmod.dev.PerformanceProbe.stop(phase4DrawScope, commandStart); } }
     }
 
@@ -265,7 +271,7 @@ public class Drawer {
         bindIndexBuffer(commandBuffer, indexBuffer, indexType);
         net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.DRAWS);
         { net.vulkanmod.dev.PerformanceProbe.Cpu phase4DrawScope = net.vulkanmod.dev.PerformanceProbe.drawScope(); long commandStart = net.vulkanmod.dev.PerformanceProbe.start(phase4DrawScope);
-        try { vkCmdDrawIndexed(commandBuffer, indexCount, instanceCount, 0, 0, firstInstance); }
+        try { if (Renderer.isDrawReady()) vkCmdDrawIndexed(commandBuffer, indexCount, instanceCount, 0, 0, firstInstance); }
         finally { net.vulkanmod.dev.PerformanceProbe.stop(phase4DrawScope, commandStart); } }
     }
 
@@ -278,7 +284,7 @@ public class Drawer {
 
         net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.DRAWS);
         { net.vulkanmod.dev.PerformanceProbe.Cpu phase4DrawScope = net.vulkanmod.dev.PerformanceProbe.drawScope(); long commandStart = net.vulkanmod.dev.PerformanceProbe.start(phase4DrawScope);
-        try { vkCmdDraw(commandBuffer, vertexCount, 1, 0, 0); }
+        try { if (Renderer.isDrawReady()) vkCmdDraw(commandBuffer, vertexCount, 1, 0, 0); }
         finally { net.vulkanmod.dev.PerformanceProbe.stop(phase4DrawScope, commandStart); } }
     }
 

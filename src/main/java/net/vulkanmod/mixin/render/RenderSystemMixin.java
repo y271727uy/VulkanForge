@@ -108,7 +108,9 @@ public abstract class RenderSystemMixin {
     @Overwrite(remap = false)
     public static void setProjectionMatrix(Matrix4f matrix4f, VertexSorting sorting) {
         assertOnRenderThread();
-        projectionMatrix.set(matrix4f);
+        // Vanilla replaces the field rather than mutating it: mods keep the getProjectionMatrix() reference as
+        // their backup (Xaero's minimap FBO pass), and an in-place set would overwrite that backup too.
+        projectionMatrix = new Matrix4f(matrix4f);
         vertexSorting = sorting;
         VRenderSystem.applyProjectionMatrix(projectionMatrix);
         VRenderSystem.calculateMVP();
@@ -121,7 +123,7 @@ public abstract class RenderSystemMixin {
     @Overwrite(remap = false)
     public static void backupProjectionMatrix() {
         assertOnRenderThread();
-        savedProjectionMatrix.set(projectionMatrix);
+        savedProjectionMatrix = projectionMatrix;
         savedVertexSorting = vertexSorting;
     }
 
@@ -132,7 +134,7 @@ public abstract class RenderSystemMixin {
     @Overwrite(remap = false)
     public static void restoreProjectionMatrix() {
         assertOnRenderThread();
-        projectionMatrix.set(savedProjectionMatrix);
+        projectionMatrix = savedProjectionMatrix;
         vertexSorting = savedVertexSorting;
         VRenderSystem.applyProjectionMatrix(projectionMatrix);
         VRenderSystem.calculateMVP();

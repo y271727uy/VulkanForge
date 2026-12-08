@@ -6,6 +6,7 @@ import org.lwjgl.system.libffi.LibFFI;
 
 public enum GlNativeKind {
     VOID,
+    SINT16,
     SINT32,
     UINT64,
     UINT8,
@@ -19,6 +20,7 @@ public enum GlNativeKind {
     FFIType ffiType() {
         return switch (this) {
             case VOID -> LibFFI.ffi_type_void;
+            case SINT16 -> LibFFI.ffi_type_sint16;
             case SINT32 -> LibFFI.ffi_type_sint32;
             case UINT64 -> LibFFI.ffi_type_uint64;
             case UINT8 -> LibFFI.ffi_type_uint8;

@@ -95,7 +95,7 @@ final class GlNativeTrampolineManager implements NativeResource {
     private static void writeDefault(long ret, GlNativeKind kind) {
         if (ret == 0L || kind == GlNativeKind.VOID) return;
         switch (kind) {
-            case SINT32 -> GlNativeCall.returnInt(ret, 0);
+            case SINT16, SINT32 -> GlNativeCall.returnInt(ret, 0);
             case UINT64 -> org.lwjgl.system.MemoryUtil.memPutLong(ret, 0L);
             case UINT8 -> GlNativeCall.returnBoolean(ret, false);
             case FLOAT -> GlNativeCall.returnFloat(ret, 0.0f);

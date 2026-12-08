@@ -3,6 +3,12 @@ import net.vulkanmod.integration.render.RenderStateSnapshot.State;
 /** Plain storage only. No capture, restoration, scope, pending, or flush algorithm lives here. */
 public final class GlCompatState {
     public State value=State.builder().build();
+    // Payload shape only; actual indexed validation/restoration runs against real GlCompatState
+    // in tests/indexed-scope. This fixture remains plain storage for GUI lifecycle tests.
+    public record IndexedColorState(java.util.List<Boolean> blends,java.util.List<Integer> masks){
+        public IndexedColorState {blends=java.util.List.copyOf(blends);masks=java.util.List.copyOf(masks);}
+    }
+    public IndexedColorState indexedColorState(){return value.indexedColorState();}
     public boolean blendEnabled(){return value.blendEnabled();}
     public int blendSrcRgb(){return value.blendSrcRgb();} public int blendDstRgb(){return value.blendDstRgb();}
     public int blendSrcAlpha(){return value.blendSrcAlpha();} public int blendDstAlpha(){return value.blendDstAlpha();}

@@ -1,5 +1,29 @@
 # GL redirect isolated regressions
 
+## GL 3.3 consistency ledger (phase 1, work in progress)
+
+The ledger enumerates the declared **public static** methods in the cached LWJGL 3.3.1 `GL11C` through `GL33C` class files without loading those classes. It retains all owner/name/descriptors, groups `ngl` variants with their GL function name, and reports mapping coverage separately from audited semantics. The original inventory is 904 signatures, 186 mapped and 718 unmapped; this is distinct from the service's total mapping-row count, which also contains other API surfaces.
+
+From the repository root, using the existing Python installation:
+
+```powershell
+python tests/gl-redirect/generate_gl33_ledger.py . --audit tests/gl-redirect/gl33_semantics.baseline.json --mappings tests/gl-redirect/gl33_mappings.baseline.json --limits tests/gl-redirect/gl33_limits.baseline.json --output-prefix GL33_BASELINE
+python tests/gl-redirect/generate_gl33_ledger.py . --baseline tests/gl-redirect/GL33_BASELINE.json
+python tests/gl-redirect/generate_gl33_ledger.py . --baseline tests/gl-redirect/GL33_BASELINE.json --check
+python tests/gl-redirect/test_gl33_ledger.py
+```
+
+The default jar discovery uses the established D-drive Gradle cache. Pass `--jar <existing lwjgl-opengl-3.3.1.jar>` for another local cache; missing or ambiguous jars fail and never trigger downloads. `--audit`, `--mappings`, `--limits`, and `--output-prefix` allow reconstruction of a historical snapshot without replacing production files. Run the baseline generation before current generation after changes to shared normative limit annotations.
+
+- [Current ledger](GL33_LEDGER.md) and [machine-readable version](GL33_LEDGER.json): status/family comparisons, every function, raw signatures, shared-entry-point feature gaps and specification limits.
+- [Baseline ledger](GL33_BASELINE.md), [baseline annotations](gl33_semantics.baseline.json) and [historical mappings](gl33_mappings.baseline.json): the pre-phase implementation, classified with the same audit vocabulary. Completing an audit is not an implementation gain.
+- [Semantic annotations](gl33_semantics.json): the reviewable source of status, notes and evidence. Unreviewed functions default to `missing`; mapping alone never upgrades them. Non-missing entries require actual evidence paths; `implemented` also requires all inventoried ABI signatures to be mapped. Runtime/device correctness still needs semantic tests and separate GPU validation.
+- [Milestones and phase-two estimates](GL33_MILESTONES.md): subsystem delivery gates, person-day planning ranges and GPU acceptance checklist. Phase-two families are not implemented here.
+- [Normative decisions](GL33_SPEC_NOTES.md): exact GL 3.3 references, later-text differences and explicitly resolved original-text inconsistencies.
+- [Normative limits](gl33_limits.json): GL 3.3 core table/body references and actual source-query values. An absent query is not an inferred zero; a device-dependent formula is not a measured pass.
+
+The ledger currently documents phase-one progress, not completed GL 3.3 conformance. Capability and version declarations remain unchanged. Zero `spec-error` entries are expected in this core-only inventory unless an entire included function is normatively invalid; removed fixed-function APIs from compatibility classes must not inflate core coverage.
+
 Run from the repository root on Windows, without Gradle or downloading dependencies:
 
 ```powershell
@@ -7,6 +31,18 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\gl-redirect\run.
 ```
 
 `Bypass` applies only to this new PowerShell process. The runner does not change the user's or machine's execution policy. Optional `-Javac` / `-Java` parameters select existing JDK binaries; compilation targets Java 17. `-GradleUserHome` defaults to the established `D:\document\dev\gradle\.gradle` cache. The runner never invokes Gradle or a package manager.
+
+## Real native program provider integration
+
+The separate [program-provider runner](../gl-program-provider/run.ps1) executes the actual registry → libffi trampoline → shared Runtime/store → cached shaderc chain. It requires existing production classes from an offline `compileJava`; it never invokes Gradle or downloads dependencies itself. It uses fresh test classes and only external MC/GPU boundary stubs, with the real compatibility state.
+
+```powershell
+$env:GRADLE_USER_HOME='D:\document\dev\gradle\.gradle'
+.\gradlew.bat --offline --no-daemon compileJava
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\gl-program-provider\run.ps1 -Javac D:\java\jdk17\bin\javac.exe -Java D:\java\jdk17\bin\java.exe
+```
+
+The persistent result is [abi-result.json](../../build/gl33-program-provider/abi-result.json); [abi-provider.log](../../build/gl33-program-provider/abi-provider.log) records actual callbacks, error/failed-state preservation and zero unexpected callback faults. This integration check is separate from the no-Gradle redirect runner and does not prove GPU rendering.
 
 ## Real production inputs and local dependencies
 

@@ -92,8 +92,7 @@ public class GlStateManagerM {
      */
     @Overwrite(remap = false)
     public static void _disableScissorTest() {
-        VRenderSystem.disableCapability(org.lwjgl.opengl.GL11.GL_SCISSOR_TEST);
-        Renderer.resetScissor();
+        VRenderSystem.disableCapability(org.lwjgl.opengl.GL11.GL_SCISSOR_TEST); // also resets the Vulkan scissor
     }
 
     /**
@@ -129,7 +128,9 @@ public class GlStateManagerM {
      */
     @Redirect(method = "_viewport", at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/GL11;glViewport(IIII)V"), remap = false)
     private static void _viewport(int x, int y, int width, int height) {
-        VRenderSystem.getCompatState().setViewport(x, y, width, height);
+        // Renderer.setInvertedViewport flips via a negative height. That internal call is not a GL viewport:
+        // leave the GL state alone instead of raising a GL_INVALID_VALUE a mod's glGetError would blame on itself.
+        if (height >= 0) VRenderSystem.getCompatState().setViewport(x, y, width, height);
         Renderer.setViewport(x, y, width, height);
     }
 
@@ -609,6 +610,8 @@ public class GlStateManagerM {
     @Overwrite(remap = false)
     public static void _enableVertexAttribArray(int index) {
         RenderSystem.assertOnRenderThread();
+        // Recorded into a bound VAO only: mod copies of VertexBuffer draw from it (see _drawElements).
+        if (net.vulkanmod.gl.VkGlVertexArray.current() != null) net.vulkanmod.gl.VkGlVertexArray.enable(index, true);
     }
 
     /**
@@ -618,6 +621,7 @@ public class GlStateManagerM {
     @Overwrite(remap = false)
     public static void _disableVertexAttribArray(int index) {
         RenderSystem.assertOnRenderThread();
+        if (net.vulkanmod.gl.VkGlVertexArray.current() != null) net.vulkanmod.gl.VkGlVertexArray.enable(index, false);
     }
 
     /**
@@ -627,6 +631,12 @@ public class GlStateManagerM {
     @Overwrite(remap = false)
     public static void _drawElements(int mode, int count, int type, long indices) {
         RenderSystem.assertOnRenderThread();
+        // Vanilla's VertexBuffer never gets here (replaced by VertexBufferM); mods with their own copy do.
+        if (net.vulkanmod.integration.opengl.GlProgramRuntime.customProgramActive()) {
+            net.vulkanmod.integration.opengl.GlProgramRuntime.drawNative(mode, 0, count, true, type, indices, 1, 0);
+        } else {
+            net.vulkanmod.gl.VkGlVertexArrayDraw.drawElements(mode, count, type, indices);
+        }
     }
 
     /**
@@ -636,6 +646,8 @@ public class GlStateManagerM {
     @Overwrite(remap = false)
     public static void _vertexAttribPointer(int index, int size, int type, boolean normalized, int stride, long pointer) {
         RenderSystem.assertOnRenderThread();
+        if (net.vulkanmod.gl.VkGlVertexArray.current() != null)
+            net.vulkanmod.gl.VkGlVertexArray.pointer(index, size, type, normalized, false, stride, pointer);
     }
 
     /**
@@ -645,6 +657,8 @@ public class GlStateManagerM {
     @Overwrite(remap = false)
     public static void _vertexAttribIPointer(int index, int size, int type, int stride, long pointer) {
         RenderSystem.assertOnRenderThread();
+        if (net.vulkanmod.gl.VkGlVertexArray.current() != null)
+            net.vulkanmod.gl.VkGlVertexArray.pointer(index, size, type, false, true, stride, pointer);
     }
 
     /**

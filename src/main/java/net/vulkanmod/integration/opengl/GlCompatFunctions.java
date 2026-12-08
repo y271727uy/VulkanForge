@@ -85,7 +85,7 @@ public final class GlCompatFunctions {
     }
 
     public static void clear(int mask) {
-        VRenderSystem.clear(mask);
+        VkGlFramebuffer.clear(mask);
     }
 
     public static void blendFunc(int source, int destination) {
@@ -120,99 +120,33 @@ public final class GlCompatFunctions {
         VkGlTexture.activeTexture(texture);
     }
 
-    public static void bindTexture(int target, int texture) {
-        if (target != GL11.GL_TEXTURE_2D) {
-            error(GlCompatErrors.GL_INVALID_ENUM);
-            return;
-        }
-        VkGlTexture.bindTexture(texture);
-    }
-
-    public static void pixelStore(int pname, int value) {
-        VkGlTexture.pixelStoreI(pname, value);
-    }
-
-    public static void texParameter(int target, int pname, int parameter) {
-        if (!validTextureTarget(target) || VkGlTexture.getBoundTexture() == null) {
-            error(target == GL11.GL_TEXTURE_2D ? GlCompatErrors.GL_INVALID_OPERATION : GlCompatErrors.GL_INVALID_ENUM);
-            return;
-        }
-        VkGlTexture.texParameteri(target, pname, parameter);
-    }
-
-    public static void texParameterf(int target, int pname, float parameter) {
-        if (!validTextureTarget(target) || VkGlTexture.getBoundTexture() == null) {
-            error(target == GL11.GL_TEXTURE_2D ? GlCompatErrors.GL_INVALID_OPERATION : GlCompatErrors.GL_INVALID_ENUM);
-            return;
-        }
-        VkGlTexture.texParameterf(target, pname, parameter);
-    }
-
+    public static void bindTexture(int target, int texture) { VkGlTexture.bindTexture(target, texture); }
+    public static void pixelStore(int pname, int value) { VkGlTexture.pixelStoreI(pname, value); }
+    public static void texParameter(int target, int pname, int parameter) { VkGlTexture.textureParameter(target, pname, parameter); }
+    public static void texParameterf(int target, int pname, float parameter) { VkGlTexture.textureParameter(target, pname, parameter); }
     public static void genTextures(int count, long textures) {
         if (!validArray(count, textures)) return;
-        for (int i = 0; i < count; i++) {
-            MemoryUtil.memPutInt(textures + (long) i * Integer.BYTES, VkGlTexture.genTextureId());
-        }
+        for (int i = 0; i < count; i++) MemoryUtil.memPutInt(textures + (long) i * Integer.BYTES, VkGlTexture.genTextureId());
     }
-
     public static void deleteTextures(int count, long textures) {
         if (!validArray(count, textures)) return;
-        for (int i = 0; i < count; i++) {
-            VkGlTexture.glDeleteTextures(MemoryUtil.memGetInt(textures + (long) i * Integer.BYTES));
-        }
+        for (int i = 0; i < count; i++) VkGlTexture.glDeleteTextures(MemoryUtil.memGetInt(textures + (long) i * Integer.BYTES));
     }
-
-    public static void texImage2D(int target, int level, int internalFormat, int width, int height, int border,
-                                  int format, int type, long pixels) {
-        if (!validTextureUpload(target, level, width, height, border)) return;
-        VkGlTexture.texImage2D(target, level, internalFormat, width, height, border, format, type, pixels);
+    public static void texImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, long pixels) {
+        VkGlTexture.texImage(target, level, internalFormat, width, height, 1, border, format, type, pixels, false);
     }
-
-    public static void texSubImage2D(int target, int level, int xOffset, int yOffset, int width, int height,
-                                     int format, int type, long pixels) {
-        if (!validTextureUpload(target, level, width, height, 0)) return;
-        VkGlTexture.texSubImage2D(target, level, xOffset, yOffset, width, height, format, type, pixels);
+    public static void texSubImage2D(int target, int level, int xOffset, int yOffset, int width, int height, int format, int type, long pixels) {
+        VkGlTexture.texSubImage(target, level, xOffset, yOffset, 0, width, height, 1, format, type, pixels, false);
     }
-
-    /** Client-memory overload; keeps LWJGL's buffer form so a bound pixel-unpack buffer is honoured as in GL. */
-    public static void texImage2D(int target, int level, int internalFormat, int width, int height, int border,
-                                  int format, int type, java.nio.ByteBuffer pixels) {
-        if (!validTextureUpload(target, level, width, height, border)) return;
-        VkGlTexture.texImage2D(target, level, internalFormat, width, height, border, format, type, pixels);
+    public static void texImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, java.nio.ByteBuffer pixels) {
+        VkGlTexture.texImage(target, level, internalFormat, width, height, 1, border, format, type, pixels, false);
     }
-
-    public static void texSubImage2D(int target, int level, int xOffset, int yOffset, int width, int height,
-                                     int format, int type, java.nio.ByteBuffer pixels) {
-        if (!validTextureUpload(target, level, width, height, 0)) return;
-        VkGlTexture.texSubImage2D(target, level, xOffset, yOffset, width, height, format, type, pixels);
+    public static void texSubImage2D(int target, int level, int xOffset, int yOffset, int width, int height, int format, int type, java.nio.ByteBuffer pixels) {
+        VkGlTexture.texSubImage(target, level, xOffset, yOffset, 0, width, height, 1, format, type, pixels, false);
     }
-
-    public static void getTexParameteriv(int target, int pname, long data) {
-        if (!validOutput(data) || !validTextureTarget(target)) return;
-        if (VkGlTexture.getBoundTexture() == null) {
-            error(GlCompatErrors.GL_INVALID_OPERATION);
-            return;
-        }
-        MemoryUtil.memPutInt(data, VkGlTexture.getTexParameteri(target, pname));
-    }
-
-    public static void getTexLevelParameteriv(int target, int level, int pname, long data) {
-        if (!validOutput(data) || !validTextureTarget(target) || level < 0) return;
-        if (VkGlTexture.getBoundTexture() == null) {
-            error(GlCompatErrors.GL_INVALID_OPERATION);
-            return;
-        }
-        MemoryUtil.memPutInt(data, VkGlTexture.getTexLevelParameter(target, level, pname));
-    }
-
-    public static void generateMipmap(int target) {
-        if (!validTextureTarget(target)) return;
-        if (VkGlTexture.getBoundTexture() == null) {
-            error(GlCompatErrors.GL_INVALID_OPERATION);
-            return;
-        }
-        VkGlTexture.generateMipmap(target);
-    }
+    public static void getTexParameteriv(int target, int pname, long data) { VkGlTexture.getTextureParameteriv(target, pname, data, 0); }
+    public static void getTexLevelParameteriv(int target, int level, int pname, long data) { VkGlTexture.getTextureLevelParameteriv(target, level, pname, data); }
+    public static void generateMipmap(int target) { VkGlTexture.generateTextureMipmap(target); }
 
     public static int genBuffer() {
         return VkGlBuffer.glGenBuffers();
@@ -314,96 +248,16 @@ public final class GlCompatFunctions {
         error(GlCompatErrors.GL_INVALID_OPERATION);
     }
 
-    public static void genFramebuffers(int count, long framebuffers) {
-        if (!validArray(count, framebuffers)) return;
-        for (int i = 0; i < count; i++) {
-            MemoryUtil.memPutInt(framebuffers + (long) i * Integer.BYTES, VkGlFramebuffer.genFramebufferId());
-        }
-    }
-
-    public static void deleteFramebuffers(int count, long framebuffers) {
-        if (!validArray(count, framebuffers)) return;
-        for (int i = 0; i < count; i++) {
-            int id = MemoryUtil.memGetInt(framebuffers + (long) i * Integer.BYTES);
-            if (id != 0) VkGlFramebuffer.deleteFramebuffer(id);
-        }
-    }
-
-    public static void bindFramebuffer(int target, int framebuffer) {
-        VkGlFramebuffer.bindFramebuffer(target, framebuffer);
-    }
-
-    public static void framebufferTexture2D(int target, int attachment, int texTarget, int texture, int level) {
-        VkGlFramebuffer.framebufferTexture2D(target, attachment, texTarget, texture, level);
-    }
-
-    public static void framebufferRenderbuffer(int target, int attachment, int renderbufferTarget, int renderbuffer) {
-        VkGlFramebuffer.framebufferRenderbuffer(target, attachment, renderbufferTarget, renderbuffer);
-    }
-
-    public static int checkFramebufferStatus(int target) {
-        return VkGlFramebuffer.glCheckFramebufferStatus(target);
-    }
-
-    public static void genRenderbuffers(int count, long renderbuffers) {
-        if (!validArray(count, renderbuffers)) return;
-        for (int i = 0; i < count; i++) {
-            MemoryUtil.memPutInt(renderbuffers + (long) i * Integer.BYTES, VkGlRenderbuffer.genId());
-        }
-    }
-
-    public static void deleteRenderbuffers(int count, long renderbuffers) {
-        if (!validArray(count, renderbuffers)) return;
-        for (int i = 0; i < count; i++) {
-            int id = MemoryUtil.memGetInt(renderbuffers + (long) i * Integer.BYTES);
-            if (id != 0) VkGlRenderbuffer.deleteRenderbuffer(id);
-        }
-    }
-
-    public static void bindRenderbuffer(int target, int renderbuffer) {
-        if (target != GL30.GL_RENDERBUFFER) {
-            error(GlCompatErrors.GL_INVALID_ENUM);
-            return;
-        }
-        if (renderbuffer > 0 && VkGlRenderbuffer.getRenderbuffer(renderbuffer) == null) {
-            error(GlCompatErrors.GL_INVALID_VALUE);
-            return;
-        }
-        VkGlRenderbuffer.bindRenderbuffer(target, renderbuffer);
-    }
-
-    public static void renderbufferStorage(int target, int internalFormat, int width, int height) {
-        if (target != GL30.GL_RENDERBUFFER || width < 0 || height < 0) {
-            error(GlCompatErrors.GL_INVALID_VALUE);
-            return;
-        }
-        if (VkGlRenderbuffer.getBound() == null) {
-            error(GlCompatErrors.GL_INVALID_OPERATION);
-            return;
-        }
-        VkGlRenderbuffer.renderbufferStorage(target, internalFormat, width, height);
-    }
-
-    private static boolean validTextureUpload(int target, int level, int width, int height, int border) {
-        if (!validTextureTarget(target)) return false;
-        if (level < 0 || width < 0 || height < 0 || border != 0) {
-            error(GlCompatErrors.GL_INVALID_VALUE);
-            return false;
-        }
-        if (VkGlTexture.getBoundTexture() == null) {
-            error(GlCompatErrors.GL_INVALID_OPERATION);
-            return false;
-        }
-        return true;
-    }
-
-    private static boolean validTextureTarget(int target) {
-        if (target != GL11.GL_TEXTURE_2D) {
-            error(GlCompatErrors.GL_INVALID_ENUM);
-            return false;
-        }
-        return true;
-    }
+    public static void genFramebuffers(int count, long framebuffers) { VkGlFramebuffer.genFramebuffers(count, framebuffers); }
+    public static void deleteFramebuffers(int count, long framebuffers) { VkGlFramebuffer.deleteFramebuffers(count, framebuffers); }
+    public static void bindFramebuffer(int target, int framebuffer) { VkGlFramebuffer.bindFramebuffer(target, framebuffer); }
+    public static void framebufferTexture2D(int target, int attachment, int texTarget, int texture, int level) { VkGlFramebuffer.framebufferTexture2D(target, attachment, texTarget, texture, level); }
+    public static void framebufferRenderbuffer(int target, int attachment, int renderbufferTarget, int renderbuffer) { VkGlFramebuffer.framebufferRenderbuffer(target, attachment, renderbufferTarget, renderbuffer); }
+    public static int checkFramebufferStatus(int target) { return VkGlFramebuffer.glCheckFramebufferStatus(target); }
+    public static void genRenderbuffers(int count, long renderbuffers) { VkGlRenderbuffer.genRenderbuffers(count, renderbuffers); }
+    public static void deleteRenderbuffers(int count, long renderbuffers) { VkGlRenderbuffer.deleteRenderbuffers(count, renderbuffers); }
+    public static void bindRenderbuffer(int target, int renderbuffer) { VkGlRenderbuffer.bindRenderbuffer(target, renderbuffer); }
+    public static void renderbufferStorage(int target, int internalFormat, int width, int height) { VkGlRenderbuffer.renderbufferStorage(target, internalFormat, width, height); }
 
     private static boolean validArray(int count, long pointer) {
         if (count < 0 || count > MAX_POINTER_ARRAY_ELEMENTS) {

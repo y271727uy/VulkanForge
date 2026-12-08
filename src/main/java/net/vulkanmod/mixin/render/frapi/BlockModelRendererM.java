@@ -38,6 +38,13 @@ abstract class BlockModelRendererM {
     @Overwrite
     public void renderModel(PoseStack.Pose pose, VertexConsumer vertexConsumer, @Nullable net.minecraft.world.level.block.state.BlockState state,
                             BakedModel model, float red, float green, float blue, int light, int overlay) {
+        if (net.vulkanmod.integration.constancy.ConstancyCompat.handles(model)
+                && net.vulkanmod.integration.constancy.ConstancyCompat.renderSimple(model, pose,
+                layer -> vertexConsumer, DummyBlockAndTintGetter.INSTANCE,
+                state != null ? state : Blocks.AIR.defaultBlockState(), BlockPos.ZERO,
+                net.minecraftforge.client.model.data.ModelData.EMPTY, null, red, green, blue, light, overlay)) {
+            return;
+        }
         if (model instanceof BlockStateModel blockStateModel) {
             FabricBlockModelRenderer.render(
                     pose,
@@ -63,6 +70,23 @@ abstract class BlockModelRendererM {
 
         random.setSeed(42L);
         renderQuadList(pose, vertexConsumer, red, green, blue, model.getQuads(state, null, random), light, overlay);
+    }
+
+    @org.spongepowered.asm.mixin.injection.Inject(method = "renderModel(Lcom/mojang/blaze3d/vertex/PoseStack$Pose;Lcom/mojang/blaze3d/vertex/VertexConsumer;Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/client/resources/model/BakedModel;FFFIILnet/minecraftforge/client/model/data/ModelData;Lnet/minecraft/client/renderer/RenderType;)V",
+            at = @org.spongepowered.asm.mixin.injection.At("HEAD"), cancellable = true, remap = false)
+    private void vulkanmod$renderConstancyModel(PoseStack.Pose pose, VertexConsumer consumer,
+                                               @Nullable net.minecraft.world.level.block.state.BlockState state,
+                                               BakedModel model, float red, float green, float blue, int light, int overlay,
+                                               net.minecraftforge.client.model.data.ModelData modelData,
+                                               net.minecraft.client.renderer.RenderType renderType,
+                                               org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        if (net.vulkanmod.integration.constancy.ConstancyCompat.handles(model)
+                && net.vulkanmod.integration.constancy.ConstancyCompat.renderSimple(model, pose,
+                layer -> consumer, DummyBlockAndTintGetter.INSTANCE,
+                state != null ? state : Blocks.AIR.defaultBlockState(), BlockPos.ZERO, modelData, renderType,
+                red, green, blue, light, overlay)) {
+            ci.cancel();
+        }
     }
 
     private static void renderQuadList(PoseStack.Pose pose, VertexConsumer vertexConsumer, float red, float green, float blue,

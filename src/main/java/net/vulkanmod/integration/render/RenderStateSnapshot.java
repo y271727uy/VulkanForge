@@ -60,6 +60,8 @@ public final class RenderStateSnapshot {
                 .polygonOffsetEnabled(compat.polygonOffsetEnabled())
                 .polygonOffset(VRenderSystem.polygonOffsetSlope(), VRenderSystem.polygonOffsetConstant())
                 .colorMask(compat.colorMaskRed(), compat.colorMaskGreen(), compat.colorMaskBlue(), compat.colorMaskAlpha())
+                .indexedColorState(compat.indexedColorState())
+                .smallState(VRenderSystem.captureSmallState())
                 .logicOpEnabled(compat.logicOpEnabled())
                 .logicOpFunction(compat.logicOpFunction())
                 .scissor(compat.scissorEnabled(), compat.scissorX(), compat.scissorY(),
@@ -134,6 +136,9 @@ public final class RenderStateSnapshot {
         VRenderSystem.setViewport(value.viewportX(), value.viewportY(), value.viewportWidth(), value.viewportHeight());
         VRenderSystem.setScissorBox(value.scissorX(), value.scissorY(), value.scissorWidth(), value.scissorHeight());
         if (value.scissorEnabled()) VRenderSystem.enableScissor(); else VRenderSystem.disableScissor();
+        // Restore after all generic setters, which intentionally broadcast to every draw buffer.
+        VRenderSystem.restoreIndexedColorState(value.indexedColorState());
+        if (value.smallState() != null) VRenderSystem.restoreSmallState(value.smallState());
     }
 
     private static void restoreStencil(StencilFaceState state, int face) {
@@ -260,6 +265,7 @@ public final class RenderStateSnapshot {
     /** Immutable state payload. Fields are intentionally limited to draw-state ownership. */
     public static final class State {
         private final boolean blendEnabled;
+        private final GlCompatState.IndexedColorState indexedColorState;
         private final int blendSrcRgb;
         private final int blendDstRgb;
         private final int blendSrcAlpha;
@@ -301,6 +307,7 @@ public final class RenderStateSnapshot {
         private final LightDirection light1;
         private final boolean guiRenderPass;
         private final int topology;
+        private final net.vulkanmod.integration.opengl.GlSmallState.Snapshot smallState;
 
         private State(Builder builder) {
             blendEnabled = builder.blendEnabled;
@@ -327,6 +334,12 @@ public final class RenderStateSnapshot {
             colorMaskGreen = builder.colorMaskGreen;
             colorMaskBlue = builder.colorMaskBlue;
             colorMaskAlpha = builder.colorMaskAlpha;
+            int mask = (colorMaskRed ? 1 : 0) | (colorMaskGreen ? 2 : 0)
+                    | (colorMaskBlue ? 4 : 0) | (colorMaskAlpha ? 8 : 0);
+            indexedColorState = builder.indexedColorState == null
+                    ? new GlCompatState.IndexedColorState(java.util.Collections.nCopies(8, blendEnabled),
+                            java.util.Collections.nCopies(8, mask))
+                    : copyIndexedColor(builder.indexedColorState);
             logicOpEnabled = builder.logicOpEnabled;
             logicOpFunction = builder.logicOpFunction;
             scissorEnabled = builder.scissorEnabled;
@@ -345,6 +358,7 @@ public final class RenderStateSnapshot {
             light1 = builder.light1;
             guiRenderPass = builder.guiRenderPass;
             topology = builder.topology;
+            smallState = builder.smallState;
         }
 
         private State(State other) {
@@ -359,7 +373,12 @@ public final class RenderStateSnapshot {
             return new Builder(this);
         }
 
+        private static GlCompatState.IndexedColorState copyIndexedColor(GlCompatState.IndexedColorState value) {
+            return new GlCompatState.IndexedColorState(value.blends(), value.masks());
+        }
+
         public boolean blendEnabled() { return blendEnabled; }
+        public GlCompatState.IndexedColorState indexedColorState() { return indexedColorState; }
         public int blendSrcRgb() { return blendSrcRgb; }
         public int blendDstRgb() { return blendDstRgb; }
         public int blendSrcAlpha() { return blendSrcAlpha; }
@@ -401,10 +420,13 @@ public final class RenderStateSnapshot {
         public LightDirection light1() { return light1; }
         public boolean guiRenderPass() { return guiRenderPass; }
         public int topology() { return topology; }
+        public net.vulkanmod.integration.opengl.GlSmallState.Snapshot smallState() { return smallState; }
 
         public String differences(State other) {
             StringBuilder differences = new StringBuilder();
             addDifference(differences, "blendEnabled", blendEnabled, other.blendEnabled);
+            addDifference(differences, "indexedColorState", indexedColorState, other.indexedColorState);
+            addDifference(differences, "smallState", smallState, other.smallState);
             addDifference(differences, "blendSrcRgb", blendSrcRgb, other.blendSrcRgb);
             addDifference(differences, "blendDstRgb", blendDstRgb, other.blendDstRgb);
             addDifference(differences, "blendSrcAlpha", blendSrcAlpha, other.blendSrcAlpha);
@@ -457,6 +479,8 @@ public final class RenderStateSnapshot {
             if (this == obj) return true;
             if (!(obj instanceof State other)) return false;
             return blendEnabled == other.blendEnabled
+                    && indexedColorState.equals(other.indexedColorState)
+                    && Objects.equals(smallState, other.smallState)
                     && blendSrcRgb == other.blendSrcRgb
                     && blendDstRgb == other.blendDstRgb
                     && blendSrcAlpha == other.blendSrcAlpha
@@ -502,7 +526,7 @@ public final class RenderStateSnapshot {
 
         @Override
         public int hashCode() {
-            return Objects.hash(blendEnabled, blendSrcRgb, blendDstRgb, blendSrcAlpha, blendDstAlpha,
+            return Objects.hash(blendEnabled, indexedColorState, smallState, blendSrcRgb, blendDstRgb, blendSrcAlpha, blendDstAlpha,
                     blendEquationRgb, blendEquationAlpha, depthTestEnabled, depthWriteMask,
                     depthCompareFunction, stencilTestEnabled, frontStencil, backStencil, cullEnabled,
                     cullFace, frontFace, polygonMode, polygonOffsetEnabled, polygonOffsetFactor,
@@ -514,6 +538,7 @@ public final class RenderStateSnapshot {
 
         public static final class Builder {
             private boolean blendEnabled = true;
+            private GlCompatState.IndexedColorState indexedColorState;
             private int blendSrcRgb;
             private int blendDstRgb;
             private int blendSrcAlpha;
@@ -555,12 +580,14 @@ public final class RenderStateSnapshot {
             private LightDirection light1 = new LightDirection(0, 0, 0);
             private boolean guiRenderPass;
             private int topology;
+            private net.vulkanmod.integration.opengl.GlSmallState.Snapshot smallState;
 
             private Builder() {
             }
 
             private Builder(State state) {
                 blendEnabled = state.blendEnabled;
+                indexedColorState = copyIndexedColor(state.indexedColorState);
                 blendSrcRgb = state.blendSrcRgb;
                 blendDstRgb = state.blendDstRgb;
                 blendSrcAlpha = state.blendSrcAlpha;
@@ -602,9 +629,32 @@ public final class RenderStateSnapshot {
                 light1 = state.light1;
                 guiRenderPass = state.guiRenderPass;
                 topology = state.topology;
+                smallState = state.smallState;
             }
 
-            public Builder blendEnabled(boolean value) { blendEnabled = value; return this; }
+            public Builder blendEnabled(boolean value) {
+                blendEnabled = value;
+                if (indexedColorState != null) indexedColorState = new GlCompatState.IndexedColorState(
+                        java.util.Collections.nCopies(indexedColorState.blends().size(), value), indexedColorState.masks());
+                return this;
+            }
+            public Builder indexedColorState(GlCompatState.IndexedColorState value) {
+                indexedColorState = value == null ? null : copyIndexedColor(value);
+                if (indexedColorState != null) {
+                    // Explicit indexed state wins over preceding generic setters,
+                    // including the scalar aliases used by legacy callers.
+                    blendEnabled = indexedColorState.blends().get(0);
+                    int mask = indexedColorState.masks().get(0);
+                    colorMaskRed = (mask & 1) != 0; colorMaskGreen = (mask & 2) != 0;
+                    colorMaskBlue = (mask & 4) != 0; colorMaskAlpha = (mask & 8) != 0;
+                }
+                return this;
+            }
+            /** The captured payload is immutable and owns defensive copies. */
+            public Builder smallState(net.vulkanmod.integration.opengl.GlSmallState.Snapshot value) {
+                smallState = value;
+                return this;
+            }
             public Builder blendFuncSeparate(int srcRgb, int dstRgb, int srcAlpha, int dstAlpha) {
                 blendSrcRgb = srcRgb; blendDstRgb = dstRgb; blendSrcAlpha = srcAlpha; blendDstAlpha = dstAlpha;
                 return this;
@@ -623,7 +673,13 @@ public final class RenderStateSnapshot {
             public Builder polygonOffsetEnabled(boolean value) { polygonOffsetEnabled = value; return this; }
             public Builder polygonOffset(float factor, float units) { polygonOffsetFactor = factor; polygonOffsetUnits = units; return this; }
             public Builder colorMask(boolean red, boolean green, boolean blue, boolean alpha) {
-                colorMaskRed = red; colorMaskGreen = green; colorMaskBlue = blue; colorMaskAlpha = alpha; return this;
+                colorMaskRed = red; colorMaskGreen = green; colorMaskBlue = blue; colorMaskAlpha = alpha;
+                if (indexedColorState != null) {
+                    int mask = (red ? 1 : 0) | (green ? 2 : 0) | (blue ? 4 : 0) | (alpha ? 8 : 0);
+                    indexedColorState = new GlCompatState.IndexedColorState(indexedColorState.blends(),
+                            java.util.Collections.nCopies(indexedColorState.masks().size(), mask));
+                }
+                return this;
             }
             public Builder logicOpEnabled(boolean value) { logicOpEnabled = value; return this; }
             public Builder logicOpFunction(int value) { logicOpFunction = value; return this; }

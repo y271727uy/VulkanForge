@@ -1,0 +1,1 @@
+package net.minecraft.client; public final class Minecraft {public GameRenderer gameRenderer;public static Minecraft getInstance(){return null;}public static class GameRenderer{public LightTexture lightTexture(){return null;}}public static class LightTexture{public void turnOnLightLayer(){}}}

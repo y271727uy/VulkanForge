@@ -34,6 +34,12 @@ public class Framebuffer {
             Collections.newSetFromMap(new IdentityHashMap<>());
 
     public final String name;
+    /**
+     * Rendered rows are stored in OpenGL order (row 0 = bottom): positive viewport, GL scissor rows and an
+     * inverted pipeline winding. Set only for framebuffers of mod-created raw GL FBOs, which sample their own
+     * attachments with GL texture coordinates; VulkanMod-managed targets keep the flipped convention.
+     */
+    public boolean glRowOrder;
     protected int format;
     protected int depthFormat;
     protected int stencilFormat;
@@ -54,6 +60,7 @@ public class Framebuffer {
     protected VulkanImage stencilAttachment;
 
     private int level;
+    private net.vulkanmod.integration.opengl.GlFramebufferPlan compatPlan;
 
     private final Reference2LongArrayMap<RenderPass> renderpassToFramebufferMap = new Reference2LongArrayMap<>();
 
@@ -88,6 +95,7 @@ public class Framebuffer {
         }
 
         this.level = builder.level;
+        this.compatPlan = builder.compatPlan;
     }
 
     public void createImages() {
@@ -175,17 +183,14 @@ public class Framebuffer {
                 throw new IllegalStateException();
             }
             LongBuffer attachments = stack.mallocLong(attachmentCount);
-            for (VulkanImage colorAttachment : this.colorAttachments) {
-                // A framebuffer attachment view must name exactly one mip level. Shader-pack
-                // render targets may be mipmapped, so the all-level sampler view is invalid
-                // here; the active framebuffer mip is selected by this.level.
-                attachments.put(colorAttachment.getLevelImageView(this.level));
+            for (int i = 0; i < this.colorAttachments.length; i++) {
+                attachments.put(getColorAttachmentView(i));
             }
             if (depthAttachment != null) {
-                attachments.put(depthAttachment.getLevelImageView(this.level));
+                attachments.put(getDepthAttachmentView());
             }
             if (stencilAttachment != null && stencilAttachment != depthAttachment) {
-                attachments.put(stencilAttachment.getLevelImageView(this.level));
+                attachments.put(getStencilAttachmentView());
             }
             attachments.flip();
 
@@ -196,7 +201,7 @@ public class Framebuffer {
             framebufferInfo.renderPass(renderPass.getId());
             framebufferInfo.width(this.width);
             framebufferInfo.height(this.height);
-            framebufferInfo.layers(1);
+            framebufferInfo.layers(getLayers());
             framebufferInfo.pAttachments(attachments);
 
         net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.FRAMEBUFFER_CREATE);
@@ -315,8 +320,48 @@ public class Framebuffer {
     }
 
     public long getDepthImageView() {
-        return depthAttachment == null ? 0L : depthAttachment.getImageView();
+        return depthAttachment == null ? 0L : compatPlan == null ? depthAttachment.getImageView() : getDepthAttachmentView();
     }
+
+    public net.vulkanmod.integration.opengl.GlFramebufferPlan getCompatPlan() { return compatPlan; }
+    public net.vulkanmod.integration.opengl.GlFramebufferPlan getGlFramebufferPlan() { return compatPlan; }
+    public int getLayers() { return compatPlan == null ? 1 : compatPlan.layers(); }
+    public int getLayerCount() { return getLayers(); }
+    public int getSamples() {
+        if (compatPlan != null) return compatPlan.vkSamples();
+        VulkanImage image = colorAttachment != null ? colorAttachment : depthAttachment != null ? depthAttachment : stencilAttachment;
+        return image == null ? VK_SAMPLE_COUNT_1_BIT : image.samples;
+    }
+    /** Number of fragment-output locations, NOT number of populated images. */
+    public int getColorOutputCount() { return compatPlan == null ? getColorAttachmentCount() : compatPlan.outputCount(); }
+    public int getColorPhysicalIndex(int location) { return compatPlan == null ? location : compatPlan.references()[location]; }
+    public VulkanImage getColorOutputAttachment(int location) {
+        int physical = getColorPhysicalIndex(location);
+        return physical == VK_ATTACHMENT_UNUSED ? null : getColorAttachment(physical);
+    }
+    public int getColorOutputFormat(int location) {
+        VulkanImage image = getColorOutputAttachment(location);
+        return image == null ? VK_FORMAT_UNDEFINED : image.format;
+    }
+    public long getColorAttachmentView(int physical) {
+        return compatPlan == null ? colorAttachments[physical].getLevelImageView(level) : compatPlan.physicalAttachments().get(physical).view();
+    }
+    public int getColorAttachmentLevel(int physical) {
+        return compatPlan == null ? level : compatPlan.physicalAttachments().get(physical).mip();
+    }
+    public long getDepthAttachmentView() {
+        return depthAttachment == null ? 0L : compatPlan == null ? depthAttachment.getLevelImageView(level) : compatPlan.depth().view();
+    }
+    public long getStencilAttachmentView() {
+        return stencilAttachment == null ? 0L : compatPlan == null ? stencilAttachment.getLevelImageView(level) : compatPlan.stencil().view();
+    }
+    public int getDepthAttachmentLevel() { return compatPlan == null || compatPlan.depth() == null ? level : compatPlan.depth().mip(); }
+    public int getStencilAttachmentLevel() { return compatPlan == null || compatPlan.stencil() == null ? level : compatPlan.stencil().mip(); }
+    public boolean hasSharedDepthStencilSubresource() {
+        return compatPlan == null ? depthAttachment == stencilAttachment : compatPlan.depth() != null && compatPlan.stencil() != null
+                && net.vulkanmod.integration.opengl.GlFramebufferPlan.sameImage(compatPlan.depth(), compatPlan.stencil());
+    }
+
 
     public VulkanImage getDepthAttachment() {
         return depthAttachment;
@@ -353,7 +398,7 @@ public class Framebuffer {
     }
 
     public long getColorAttachmentView() {
-        return colorAttachment.getLevelImageView(level);
+        return getColorAttachmentView(0);
     }
 
     public int getWidth() {
@@ -402,6 +447,11 @@ public class Framebuffer {
     public static Builder builder(int width, int height, int colorAttachments,
                                   boolean hasDepthAttachment, boolean hasStencilAttachment) {
         return new Builder(width, height, colorAttachments, hasDepthAttachment, hasStencilAttachment);
+    }
+
+    /** Borrowed attachment views and images retain their original ownership. */
+    public static Builder builder(net.vulkanmod.integration.opengl.GlFramebufferPlan plan, VulkanImage[] physicalImages) {
+        return new Builder(plan, physicalImages);
     }
 
     public static Builder builder(VulkanImage colorAttachment, VulkanImage depthAttachment) {
@@ -455,6 +505,7 @@ public class Framebuffer {
 
         int level = 0;
         boolean useAttachmentMipExtent;
+        net.vulkanmod.integration.opengl.GlFramebufferPlan compatPlan;
 
         public Builder(int width, int height, int colorAttachments, boolean hasDepthAttachment) {
             this(null, width, height, colorAttachments, hasDepthAttachment, false);
@@ -529,6 +580,34 @@ public class Framebuffer {
             this.stencilFormat = this.hasStencilAttachment ? stencilAttachment.format : 0;
             this.linearFiltering = true;
             this.depthLinearFiltering = false;
+        }
+
+        public Builder(net.vulkanmod.integration.opengl.GlFramebufferPlan plan, VulkanImage[] images) {
+            Validate.isTrue(plan != null && images != null && images.length == plan.physicalAttachments().size(), "Plan/images mismatch");
+            String backendLimitation = plan.backendLimitation();
+            if (backendLimitation != null) throw new IllegalArgumentException(backendLimitation);
+            for (int i = 0; i < images.length; i++) {
+                var a = plan.physicalAttachments().get(i);
+                Validate.isTrue(images[i] != null && images[i].getId() == a.image() && images[i].format == a.format()
+                        && images[i].samples == a.vkSamples() && a.view() != 0L, "Unprepared or mismatched framebuffer attachment %d", i);
+            }
+            int colorCount = images.length - (plan.depthIndex() >= 0 ? 1 : 0)
+                    - (plan.stencilIndex() >= 0 && plan.stencilIndex() != plan.depthIndex() ? 1 : 0);
+            this.name = null;
+            this.createImages = false;
+            this.width = plan.width(); this.height = plan.height();
+            this.compatPlan = plan;
+            this.colorAttachments = Arrays.copyOf(images, colorCount);
+            this.colorAttachment = colorCount == 0 ? null : this.colorAttachments[0];
+            this.depthAttachment = plan.depthIndex() < 0 ? null : images[plan.depthIndex()];
+            this.stencilAttachment = plan.stencilIndex() < 0 ? null : images[plan.stencilIndex()];
+            this.attachmentCount = colorCount;
+            this.hasColorAttachment = colorCount != 0;
+            this.hasDepthAttachment = depthAttachment != null;
+            this.hasStencilAttachment = stencilAttachment != null;
+            this.format = colorAttachment == null ? VK_FORMAT_UNDEFINED : colorAttachment.format;
+            this.depthFormat = depthAttachment == null ? VK_FORMAT_UNDEFINED : depthAttachment.format;
+            this.stencilFormat = stencilAttachment == null ? VK_FORMAT_UNDEFINED : stencilAttachment.format;
         }
 
         public Framebuffer build() {

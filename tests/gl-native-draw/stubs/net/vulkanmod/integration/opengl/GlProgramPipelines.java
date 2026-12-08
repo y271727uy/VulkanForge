@@ -4,6 +4,10 @@ import net.vulkanmod.integration.opengl.shader.GlShaderProgramStore;
 import net.vulkanmod.vulkan.shader.VertexInputLayout;
 /** Vulkan pipeline boundary: real shader executable and packed layout arrive from production. */
 public final class GlProgramPipelines {
+    public record Validation(boolean valid,String log) { }
+    public static Validation validate(GlShaderProgramStore store,GlShaderProgramStore.Executable executable){
+        return new Validation(false,"Offline GPU boundary: device/resource validation unavailable");
+    }
     public static boolean rejectNative,failNative,rejectMc;
     public static int nativePrepares,mcPrepares;
     public static VertexInputLayout lastLayout;

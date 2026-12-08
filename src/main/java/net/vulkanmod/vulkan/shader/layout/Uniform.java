@@ -56,6 +56,9 @@ public class Uniform {
     }
 
     public static Uniform createField(Info info) {
+        if (info.paddedColumns > 0) {
+            return new PaddedColumns(info);
+        }
         return switch (info.type) {
             case "mat4", "vec3", "vec4", "vec2", "ivec4", "ivec3", "ivec2" -> new Uniform(info);
             case "mat3" -> new Mat3(info);
@@ -114,8 +117,42 @@ public class Uniform {
 
             case "float", "int" -> new Info(type, name, 1, 1);
 
+            // std140: each mat2 column is a vec2 padded to 16 bytes.
+            case "mat2" -> paddedColumns(type, name, 0, 2, 2);
+
             default -> throw new RuntimeException("not admitted type: " + type);
         };
+    }
+
+    /**
+     * std140 array of scalars, vectors or square matrices. Every array element (and every matrix column)
+     * starts on a 16-byte boundary, while the MC {@code Uniform} source stays tightly packed, so the
+     * field is copied column by column.
+     */
+    public static Info createArrayUniformInfo(String type, String name, int length) {
+        if (length <= 0) {
+            throw new IllegalArgumentException("Uniform array " + name + " must have a positive length, got " + length);
+        }
+        int[] shape = switch (type) {
+            case "float", "int" -> new int[]{1, 1};
+            case "vec2", "ivec2" -> new int[]{1, 2};
+            case "vec3", "ivec3" -> new int[]{1, 3};
+            case "vec4", "ivec4" -> new int[]{1, 4};
+            case "mat2" -> new int[]{2, 2};
+            case "mat3" -> new int[]{3, 3};
+            case "mat4" -> new int[]{4, 4};
+            default -> throw new RuntimeException("not admitted array type: " + type);
+        };
+        return paddedColumns(type, name, length, shape[0], shape[1]);
+    }
+
+    private static Info paddedColumns(String type, String name, int arrayLength, int columnsPerElement, int rows) {
+        int columns = Math.max(arrayLength, 1) * columnsPerElement;
+        Info info = new Info(type, name, 4, columns * 4);
+        info.arrayLength = arrayLength;
+        info.paddedColumns = columns;
+        info.paddedRows = rows;
+        return info;
     }
 
     public static class Info {
@@ -124,6 +161,14 @@ public class Uniform {
         public final int align;
         public final int size;
         int offset;
+        /** 0 for a non-array field. */
+        int arrayLength;
+        /** Number of 16-byte std140 columns copied from a tightly packed source; 0 for plain fields. */
+        int paddedColumns;
+        /** 4-byte components per column in the tightly packed source. */
+        int paddedRows;
+
+        public int arrayLength() { return this.arrayLength; }
 
         Supplier<MappedBuffer> bufferSupplier;
         Supplier<Integer> intSupplier;

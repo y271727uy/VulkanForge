@@ -25,6 +25,17 @@ public abstract class VTextureSelector {
 
     private static final SampledView[] sampledViews = new SampledView[SIZE];
     private static final int[] levels = new int[SIZE];
+    private static final SamplingSource[] samplingSources = new SamplingSource[SIZE];
+    /** Descriptor slots and GL texture units are distinct namespaces. */
+    public record SamplingSource(int glUnit, boolean compatibilityProgram) { }
+    private static SamplingSource legacySource(int slot) {
+        return new SamplingSource(slot >= 0 && slot < net.vulkanmod.integration.opengl.GlCompatState.MAX_TEXTURE_UNITS ? slot : -1, false);
+    }
+    public static SamplingSource getSamplingSource(int slot) {
+        SamplingSource source = samplingSources[slot];
+        return source == null ? legacySource(slot) : source;
+    }
+
 
     private static final VulkanImage whiteTexture = VulkanImage.createWhiteTexture();
     private static final VulkanImage whiteLightTexture = VulkanImage.createWhiteTexture(16, 16);
@@ -36,6 +47,7 @@ public abstract class VTextureSelector {
     public static void bindTexture(VulkanImage texture) {
         boundTextures[0] = texture;
         sampledViews[0] = null;
+        samplingSources[0] = legacySource(0);
     }
 
     public static void bindTexture(int i, VulkanImage texture) {
@@ -47,6 +59,7 @@ public abstract class VTextureSelector {
         boundTextures[i] = texture;
         sampledViews[i] = null;
         levels[i] = -1;
+        samplingSources[i] = legacySource(i);
     }
 
     public static void bindImage(int i, VulkanImage texture, int level) {
@@ -58,6 +71,7 @@ public abstract class VTextureSelector {
         boundTextures[i] = texture;
         sampledViews[i] = null;
         levels[i] = level;
+        samplingSources[i] = new SamplingSource(-1, false);
     }
 
     public static void uploadSubTexture(int mipLevel, int width, int height, int xOffset, int yOffset,
@@ -124,6 +138,7 @@ public abstract class VTextureSelector {
             boundTextures[slot] = null;
             sampledViews[slot] = null;
             levels[slot] = -1;
+            samplingSources[slot] = null;
         }
         namedTextureSlots.clear();
         nextNamedTextureSlot = FIRST_CUSTOM_SLOT;
@@ -133,9 +148,11 @@ public abstract class VTextureSelector {
         boundTextures[0] = null;
         sampledViews[0] = null;
         levels[0] = -1;
+        samplingSources[0] = legacySource(0);
         boundTextures[1] = null;
         sampledViews[1] = null;
         levels[1] = -1;
+        samplingSources[1] = legacySource(1);
     }
 
     public static void bindShaderTextures(Pipeline pipeline) {
@@ -186,6 +203,17 @@ public abstract class VTextureSelector {
         sampledViews[slot] = view;
     }
 
+    /** Explicit compatibility-program mapping; slot is not inferred as a GL unit. */
+    public static void bindTextureFromUnit(int slot, int glUnit, VulkanImage image) {
+        bindTexture(slot, image);
+        samplingSources[slot] = new SamplingSource(glUnit, true);
+    }
+
+    public static void bindSampledViewFromUnit(int slot, int glUnit, VulkanImage image, SampledView view) {
+        bindTextureFromUnit(slot, glUnit, image);
+        sampledViews[slot] = view;
+    }
+
     public static SampledView getSampledView(int slot) {
         return sampledViews[slot];
     }
@@ -193,14 +221,18 @@ public abstract class VTextureSelector {
     public record SampledView(long handle, long sampler, int baseMipLevel, int mipLevelCount) {}
 
     public static TextureBinding captureBinding(int slot) {
-        return new TextureBinding(boundTextures[slot], levels[slot], sampledViews[slot]);
+        return new TextureBinding(boundTextures[slot], levels[slot], sampledViews[slot], getSamplingSource(slot));
     }
 
-    public record TextureBinding(VulkanImage image, int level, SampledView sampledView) {
+    public record TextureBinding(VulkanImage image, int level, SampledView sampledView, SamplingSource source) {
+        public TextureBinding(VulkanImage image, int level, SampledView sampledView) {
+            this(image, level, sampledView, new SamplingSource(-1, false));
+        }
         public void restore(int slot) {
             boundTextures[slot] = this.image;
             levels[slot] = this.level;
             sampledViews[slot] = this.sampledView;
+            samplingSources[slot] = this.source;
         }
     }
 
@@ -215,6 +247,7 @@ public abstract class VTextureSelector {
     public static void setLightTexture(VulkanImage texture) {
         boundTextures[2] = texture;
         sampledViews[2] = null;
+        samplingSources[2] = legacySource(2);
     }
 
     public static boolean isWhiteLightTexture(VulkanImage texture) {
@@ -263,6 +296,7 @@ public abstract class VTextureSelector {
     public static void setOverlayTexture(VulkanImage texture) {
         boundTextures[1] = texture;
         sampledViews[1] = null;
+        samplingSources[1] = legacySource(1);
     }
 
     public static void setActiveTexture(int activeTexture) {

@@ -40,7 +40,7 @@ public class RenderPass {
         this.stencilAttachmentInfo = stencilAttachmentInfo;
 
         if (!Vulkan.DYNAMIC_RENDERING && depthAttachmentInfo != null && stencilAttachmentInfo != null
-                && framebuffer.getDepthAttachment() != framebuffer.getStencilAttachment()) {
+                && !framebuffer.hasSharedDepthStencilSubresource()) {
             throw new IllegalArgumentException("Legacy Vulkan render passes require one shared depth/stencil attachment");
         }
 
@@ -50,7 +50,7 @@ public class RenderPass {
         if (depthAttachmentInfo != null || stencilAttachmentInfo != null)
             count++;
 
-        this.attachmentCount = count;
+        this.attachmentCount = framebuffer.getCompatPlan() == null ? count : framebuffer.getCompatPlan().physicalAttachments().size();
 
         if (!Vulkan.DYNAMIC_RENDERING) {
             createRenderPass();
@@ -72,12 +72,13 @@ public class RenderPass {
             int colorAttachmentCount = framebuffer.getColorAttachmentCount();
 
             // Color attachments
-            if (colorAttachmentInfo != null) {
-                VkAttachmentReference.Buffer colorAttachmentRefs = VkAttachmentReference.calloc(colorAttachmentCount, stack);
+            if (colorAttachmentInfo != null || framebuffer.getCompatPlan() != null) {
+                int outputCount = framebuffer.getColorOutputCount();
+                VkAttachmentReference.Buffer colorAttachmentRefs = VkAttachmentReference.calloc(outputCount, stack);
                 for (int colorIndex = 0; colorIndex < colorAttachmentCount; colorIndex++) {
                     VkAttachmentDescription colorAttachment = attachments.get(i);
                     colorAttachment.format(framebuffer.getColorAttachment(colorIndex).format)
-                                   .samples(VK_SAMPLE_COUNT_1_BIT)
+                                   .samples(framebuffer.getColorAttachment(colorIndex).samples)
                                    .loadOp(colorAttachmentInfo.loadOp(colorIndex))
                                    .storeOp(colorAttachmentInfo.storeOp)
                                    .stencilLoadOp(VK_ATTACHMENT_LOAD_OP_DONT_CARE)
@@ -85,14 +86,14 @@ public class RenderPass {
                                    .initialLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
                                    .finalLayout(colorAttachmentInfo.finalLayout);
 
-                    colorAttachmentRefs.get(colorIndex)
-                                       .attachment(colorIndex)
-                                       .layout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-
                     ++i;
                 }
 
-                subpass.colorAttachmentCount(colorAttachmentCount);
+                if (framebuffer.getCompatPlan() != null) framebuffer.getCompatPlan().describeReferences(colorAttachmentRefs);
+                else for (int location = 0; location < outputCount; location++) {
+                    colorAttachmentRefs.get(location).attachment(location).layout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                }
+                subpass.colorAttachmentCount(outputCount);
                 subpass.pColorAttachments(colorAttachmentRefs);
             }
 
@@ -108,7 +109,7 @@ public class RenderPass {
                 int stencilStoreOp = stencilAttachmentInfo != null ? stencilAttachmentInfo.stencilStoreOp
                         : (depthAttachmentInfo != null ? depthAttachmentInfo.stencilStoreOp : VK_ATTACHMENT_STORE_OP_DONT_CARE);
                 depthAttachment.format(primary.format)
-                               .samples(VK_SAMPLE_COUNT_1_BIT)
+                               .samples(framebuffer.getSamples())
                                .loadOp(depthLoadOp)
                                .storeOp(depthStoreOp)
                                .stencilLoadOp(stencilLoadOp)
@@ -196,9 +197,11 @@ public class RenderPass {
     public void beginRenderPass(VkCommandBuffer commandBuffer, long framebufferId, MemoryStack stack) {
 
         if (colorAttachmentInfo != null) {
-            for (var colorAttachment : framebuffer.getColorAttachments()) {
-                if (colorAttachment.getCurrentLayout(framebuffer.getLevel()) != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) {
-                    colorAttachment.transitionImageLayout(stack, commandBuffer, framebuffer.getLevel(), VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            for (int physical = 0; physical < framebuffer.getColorAttachmentCount(); physical++) {
+                var colorAttachment = framebuffer.getColorAttachment(physical);
+                int mip = framebuffer.getColorAttachmentLevel(physical);
+                if (colorAttachment.getCurrentLayout(mip) != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) {
+                    colorAttachment.transitionImageLayout(stack, commandBuffer, mip, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
                 }
             }
         }
@@ -220,8 +223,10 @@ public class RenderPass {
             setClearColor(clearValues.get(i), framebuffer.getColorClearValue(i));
         }
         if (depthAttachmentInfo != null || stencilAttachmentInfo != null) {
-            clearValues.get(colorAttachmentCount).depthStencil().set(VRenderSystem.getCompatState().clearDepth(),
-                    VRenderSystem.getCompatState().clearStencil());
+            for (int physical = colorAttachmentCount; physical < attachmentCount; physical++) {
+                clearValues.get(physical).depthStencil().set(VRenderSystem.getCompatState().clearDepth(),
+                        VRenderSystem.getCompatState().clearStencil());
+            }
         }
 
         renderPassInfo.pClearValues(clearValues);
@@ -242,9 +247,11 @@ public class RenderPass {
 
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 if (colorAttachmentInfo != null) {
-                    for (var colorAttachment : framebuffer.getColorAttachments()) {
-                        if (colorAttachment.getCurrentLayout(framebuffer.getLevel()) != this.colorAttachmentInfo.finalLayout) {
-                            colorAttachment.transitionImageLayout(stack, commandBuffer, framebuffer.getLevel(), this.colorAttachmentInfo.finalLayout);
+                    for (int physical = 0; physical < framebuffer.getColorAttachmentCount(); physical++) {
+                        var colorAttachment = framebuffer.getColorAttachment(physical);
+                        int mip = framebuffer.getColorAttachmentLevel(physical);
+                        if (colorAttachment.getCurrentLayout(mip) != this.colorAttachmentInfo.finalLayout) {
+                            colorAttachment.transitionImageLayout(stack, commandBuffer, mip, this.colorAttachmentInfo.finalLayout);
                         }
                     }
                 }
@@ -257,25 +264,27 @@ public class RenderPass {
             vkCmdEndRenderPass(commandBuffer);
 
             if (colorAttachmentInfo != null) {
-                for (var colorAttachment : framebuffer.getColorAttachments()) {
-                    colorAttachment.setCurrentLayout(framebuffer.getLevel(), colorAttachmentInfo.finalLayout);
+                for (int physical = 0; physical < framebuffer.getColorAttachmentCount(); physical++) {
+                    framebuffer.getColorAttachment(physical).setCurrentLayout(framebuffer.getColorAttachmentLevel(physical), colorAttachmentInfo.finalLayout);
                 }
             }
 
             if (depthAttachmentInfo != null && framebuffer.getDepthAttachment() != null)
-                framebuffer.getDepthAttachment().setCurrentLayout(framebuffer.getLevel(), depthAttachmentInfo.finalLayout);
+                framebuffer.getDepthAttachment().setCurrentLayout(framebuffer.getDepthAttachmentLevel(), depthAttachmentInfo.finalLayout);
             if (stencilAttachmentInfo != null && framebuffer.getStencilAttachment() != null
-                    && framebuffer.getStencilAttachment() != framebuffer.getDepthAttachment())
-                framebuffer.getStencilAttachment().setCurrentLayout(framebuffer.getLevel(), stencilAttachmentInfo.finalLayout);
+                    && !framebuffer.hasSharedDepthStencilSubresource())
+                framebuffer.getStencilAttachment().setCurrentLayout(framebuffer.getStencilAttachmentLevel(), stencilAttachmentInfo.finalLayout);
         }
         this.active = false;
     }
 
     public void beginDynamicRendering(VkCommandBuffer commandBuffer, MemoryStack stack) {
         if (colorAttachmentInfo != null) {
-            for (var colorAttachment : framebuffer.getColorAttachments()) {
-                if (colorAttachment.getCurrentLayout(framebuffer.getLevel()) != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) {
-                    colorAttachment.transitionImageLayout(stack, commandBuffer, framebuffer.getLevel(), VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            for (int physical = 0; physical < framebuffer.getColorAttachmentCount(); physical++) {
+                var colorAttachment = framebuffer.getColorAttachment(physical);
+                int mip = framebuffer.getColorAttachmentLevel(physical);
+                if (colorAttachment.getCurrentLayout(mip) != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) {
+                    colorAttachment.transitionImageLayout(stack, commandBuffer, mip, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
                 }
             }
         }
@@ -291,29 +300,38 @@ public class RenderPass {
             setClearColor(clearValues.get(i), framebuffer.getColorClearValue(i));
         }
         if (depthAttachmentInfo != null || stencilAttachmentInfo != null) {
-            clearValues.get(colorAttachmentCount).depthStencil().set(VRenderSystem.getCompatState().clearDepth(),
-                    VRenderSystem.getCompatState().clearStencil());
+            for (int physical = colorAttachmentCount; physical < attachmentCount; physical++) {
+                clearValues.get(physical).depthStencil().set(VRenderSystem.getCompatState().clearDepth(),
+                        VRenderSystem.getCompatState().clearStencil());
+            }
         }
 
         VkRenderingInfo renderingInfo = VkRenderingInfo.calloc(stack);
         renderingInfo.sType(KHRDynamicRendering.VK_STRUCTURE_TYPE_RENDERING_INFO_KHR);
         renderingInfo.renderArea(renderArea);
-        renderingInfo.layerCount(1);
+        renderingInfo.layerCount(framebuffer.getLayers());
 
         // Color attachment
-        if (colorAttachmentInfo != null) {
-            VkRenderingAttachmentInfo.Buffer colorAttachments = VkRenderingAttachmentInfo.calloc(colorAttachmentCount, stack);
-            for (int i = 0; i < colorAttachmentCount; i++) {
+        if (colorAttachmentInfo != null || framebuffer.getCompatPlan() != null) {
+            int outputCount = framebuffer.getColorOutputCount();
+            VkRenderingAttachmentInfo.Buffer colorAttachments = VkRenderingAttachmentInfo.calloc(outputCount, stack);
+            if (framebuffer.getCompatPlan() != null) framebuffer.getCompatPlan().describeRendering(colorAttachments);
+            for (int i = 0; i < outputCount; i++) {
                 VkRenderingAttachmentInfo colorAttachment = colorAttachments.get(i);
                 colorAttachment.sType(KHRDynamicRendering.VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR);
                 // Dynamic rendering has the same single-mip attachment requirement as
                 // legacy VkFramebuffer creation. Keep the selected framebuffer level in
                 // lockstep with Framebuffer#getColorAttachmentView().
-                colorAttachment.imageView(framebuffer.getColorAttachment(i).getLevelImageView(framebuffer.getLevel()));
+                int physical = framebuffer.getColorPhysicalIndex(i);
+                if (physical == VK_ATTACHMENT_UNUSED) {
+                    colorAttachment.imageView(0L).loadOp(VK_ATTACHMENT_LOAD_OP_DONT_CARE).storeOp(VK_ATTACHMENT_STORE_OP_DONT_CARE);
+                    continue;
+                }
+                colorAttachment.imageView(framebuffer.getColorAttachmentView(physical));
                 colorAttachment.imageLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-                colorAttachment.loadOp(colorAttachmentInfo.loadOp(i));
+                colorAttachment.loadOp(colorAttachmentInfo.loadOp(physical));
                 colorAttachment.storeOp(colorAttachmentInfo.storeOp);
-                colorAttachment.clearValue(clearValues.get(i));
+                colorAttachment.clearValue(clearValues.get(physical));
             }
 
             renderingInfo.pColorAttachments(colorAttachments);
@@ -323,7 +341,7 @@ public class RenderPass {
         if (depthAttachmentInfo != null) {
             VkRenderingAttachmentInfo depthAttachment = VkRenderingAttachmentInfo.calloc(stack);
             depthAttachment.sType(KHRDynamicRendering.VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR);
-            depthAttachment.imageView(framebuffer.getDepthAttachment().getLevelImageView(framebuffer.getLevel()));
+            depthAttachment.imageView(framebuffer.getDepthAttachmentView());
             depthAttachment.imageLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
             depthAttachment.loadOp(depthAttachmentInfo.loadOp);
             depthAttachment.storeOp(depthAttachmentInfo.storeOp);
@@ -335,11 +353,12 @@ public class RenderPass {
         if (stencilAttachmentInfo != null) {
             VkRenderingAttachmentInfo stencilAttachment = VkRenderingAttachmentInfo.calloc(stack);
             stencilAttachment.sType(KHRDynamicRendering.VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR);
-            stencilAttachment.imageView(framebuffer.getStencilAttachment().getLevelImageView(framebuffer.getLevel()));
+            stencilAttachment.imageView(framebuffer.getStencilAttachmentView());
             stencilAttachment.imageLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
             stencilAttachment.loadOp(stencilAttachmentInfo.stencilLoadOp);
             stencilAttachment.storeOp(stencilAttachmentInfo.stencilStoreOp);
-            stencilAttachment.clearValue(clearValues.get(colorAttachmentCount));
+            int stencilIndex = framebuffer.getCompatPlan() == null ? colorAttachmentCount : framebuffer.getCompatPlan().stencilIndex();
+            stencilAttachment.clearValue(clearValues.get(stencilIndex));
 
             renderingInfo.pStencilAttachment(stencilAttachment);
         }
@@ -360,25 +379,25 @@ public class RenderPass {
     private void transitionDepthStencilAttachments(VkCommandBuffer commandBuffer, MemoryStack stack, int layout) {
         // Attachment views contain only the selected mip; other mips keep their layouts.
         if (framebuffer.getDepthAttachment() != null
-                && framebuffer.getDepthAttachment().getCurrentLayout(framebuffer.getLevel()) != layout) {
-            framebuffer.getDepthAttachment().transitionImageLayout(stack, commandBuffer, framebuffer.getLevel(), layout);
+                && framebuffer.getDepthAttachment().getCurrentLayout(framebuffer.getDepthAttachmentLevel()) != layout) {
+            framebuffer.getDepthAttachment().transitionImageLayout(stack, commandBuffer, framebuffer.getDepthAttachmentLevel(), layout);
         }
         if (framebuffer.getStencilAttachment() != null
-                && framebuffer.getStencilAttachment() != framebuffer.getDepthAttachment()
-                && framebuffer.getStencilAttachment().getCurrentLayout(framebuffer.getLevel()) != layout) {
-            framebuffer.getStencilAttachment().transitionImageLayout(stack, commandBuffer, framebuffer.getLevel(), layout);
+                && !framebuffer.hasSharedDepthStencilSubresource()
+                && framebuffer.getStencilAttachment().getCurrentLayout(framebuffer.getStencilAttachmentLevel()) != layout) {
+            framebuffer.getStencilAttachment().transitionImageLayout(stack, commandBuffer, framebuffer.getStencilAttachmentLevel(), layout);
         }
     }
 
     private void transitionDepthStencilAttachments(MemoryStack stack, VkCommandBuffer commandBuffer) {
         if (framebuffer.getDepthAttachment() != null && depthAttachmentInfo != null
-                && framebuffer.getDepthAttachment().getCurrentLayout(framebuffer.getLevel()) != depthAttachmentInfo.finalLayout) {
-            framebuffer.getDepthAttachment().transitionImageLayout(stack, commandBuffer, framebuffer.getLevel(), depthAttachmentInfo.finalLayout);
+                && framebuffer.getDepthAttachment().getCurrentLayout(framebuffer.getDepthAttachmentLevel()) != depthAttachmentInfo.finalLayout) {
+            framebuffer.getDepthAttachment().transitionImageLayout(stack, commandBuffer, framebuffer.getDepthAttachmentLevel(), depthAttachmentInfo.finalLayout);
         }
         if (framebuffer.getStencilAttachment() != null && stencilAttachmentInfo != null
-                && framebuffer.getStencilAttachment() != framebuffer.getDepthAttachment()
-                && framebuffer.getStencilAttachment().getCurrentLayout(framebuffer.getLevel()) != stencilAttachmentInfo.finalLayout) {
-            framebuffer.getStencilAttachment().transitionImageLayout(stack, commandBuffer, framebuffer.getLevel(), stencilAttachmentInfo.finalLayout);
+                && !framebuffer.hasSharedDepthStencilSubresource()
+                && framebuffer.getStencilAttachment().getCurrentLayout(framebuffer.getStencilAttachmentLevel()) != stencilAttachmentInfo.finalLayout) {
+            framebuffer.getStencilAttachment().transitionImageLayout(stack, commandBuffer, framebuffer.getStencilAttachmentLevel(), stencilAttachmentInfo.finalLayout);
         }
     }
 
@@ -516,6 +535,11 @@ public class RenderPass {
             if (framebuffer.hasStencilAttachment)
                 stencilAttachmentInfo = new AttachmentInfo(AttachmentInfo.Type.STENCIL, framebuffer.stencilFormat)
                         .setStencilOps(VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_DONT_CARE);
+            if (framebuffer.getCompatPlan() != null) {
+                if (colorAttachmentInfo != null) colorAttachmentInfo.setOps(VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE);
+                if (depthAttachmentInfo != null) depthAttachmentInfo.setOps(VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE);
+                if (stencilAttachmentInfo != null) stencilAttachmentInfo.setStencilOps(VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE);
+            }
         }
 
         public RenderPass build() {

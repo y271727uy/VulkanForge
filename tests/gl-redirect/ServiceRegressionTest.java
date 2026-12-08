@@ -31,7 +31,279 @@ public final class ServiceRegressionTest implements Opcodes {
         testSourceCoverage();
         testCapabilityReads();
         testCapabilityPolicy(java.nio.file.Path.of(args[2]));
+        testBufferAbi(java.nio.file.Path.of(args[2]));
+        testSamplerAbi(java.nio.file.Path.of(args[2]));
+        testTextureAbi(java.nio.file.Path.of(args[2]));
+        testFramebufferAbi(java.nio.file.Path.of(args[2]));
+        testVertexConstantAbi(java.nio.file.Path.of(args[2]));
+        testQueryAndSmallStateAbi(java.nio.file.Path.of(args[2]));
+        testLifecycleAbi(java.nio.file.Path.of(args[2]));
+        testProgramSourceQueriesAbi(java.nio.file.Path.of(args[2]));
+        testProgramParameterQueriesAbi(java.nio.file.Path.of(args[2]));
+        testSquareMatrixAbi(java.nio.file.Path.of(args[2]));
         System.out.println("PASS service core: " + assertions + " assertions");
+    }
+
+    private static void testSquareMatrixAbi(Path lwjglJar) throws Exception {
+        Set<String> names=Set.of("glUniformMatrix2fv", "glUniformMatrix3fv", "glUniformMatrix4fv", "nglUniformMatrix2fv", "nglUniformMatrix3fv", "nglUniformMatrix4fv");
+        Set<String> expected=new HashSet<>();
+        for(int dim=2;dim<=4;dim++) {
+            expected.add("nglUniformMatrix"+dim+"fv(IIZJ)V");
+            expected.add("glUniformMatrix"+dim+"fv(IZLjava/nio/FloatBuffer;)V");
+            expected.add("glUniformMatrix"+dim+"fv(IZ[F)V");
+        }
+        Set<String> dispatchAbi=new HashSet<>();
+        for(var method:Class.forName(DISPATCH.replace('/', '.')).getDeclaredMethods())
+            if(java.lang.reflect.Modifier.isPublic(method.getModifiers())&&java.lang.reflect.Modifier.isStatic(method.getModifiers()))dispatchAbi.add(method.getName()+Type.getMethodDescriptor(method));
+        int count=0;
+        try(var jar=java.nio.file.FileSystems.newFileSystem(lwjglJar)) {
+            ClassNode node=new ClassNode();new ClassReader(Files.readAllBytes(jar.getPath("/org/lwjgl/opengl/GL20C.class"))).accept(node,ClassReader.SKIP_CODE);
+            for(MethodNode method:node.methods) {
+                if(!names.contains(method.name))continue;count++;
+                check((method.access&(ACC_PUBLIC|ACC_STATIC))==(ACC_PUBLIC|ACC_STATIC)&&expected.contains(method.name+method.desc),"actual square matrix ABI: "+method.name+method.desc);
+                check(rules.isMapped("org/lwjgl/opengl/GL20C",method.name,method.desc),"square matrix mapped: "+method.name+method.desc);
+                check(dispatchAbi.contains(method.name+method.desc),"square matrix exact dispatch ABI: "+method.name+method.desc);
+            }
+        }
+        check(count==9,"exactly nine square matrix uniform ABIs audited: "+count);
+    }
+
+    private static void testProgramParameterQueriesAbi(Path lwjglJar) throws Exception {
+        Set<String> names = Set.of("glGetShaderi", "glGetShaderiv", "nglGetShaderiv", "glGetProgrami", "glGetProgramiv", "nglGetProgramiv");
+        Set<String> expected = Set.of("glGetShaderi(II)I", "nglGetShaderiv(IIJ)V", "glGetShaderiv(IILjava/nio/IntBuffer;)V", "glGetShaderiv(II[I)V",
+                "glGetProgrami(II)I", "nglGetProgramiv(IIJ)V", "glGetProgramiv(IILjava/nio/IntBuffer;)V", "glGetProgramiv(II[I)V");
+        Set<String> dispatchAbi = new HashSet<>();
+        for (var method : Class.forName(DISPATCH.replace('/', '.')).getDeclaredMethods()) {
+            if (java.lang.reflect.Modifier.isPublic(method.getModifiers()) && java.lang.reflect.Modifier.isStatic(method.getModifiers()))
+                dispatchAbi.add(method.getName() + Type.getMethodDescriptor(method));
+        }
+        int count = 0;
+        try (var jar = java.nio.file.FileSystems.newFileSystem(lwjglJar)) {
+            ClassNode node = new ClassNode();
+            new ClassReader(Files.readAllBytes(jar.getPath("/org/lwjgl/opengl/GL20C.class"))).accept(node, ClassReader.SKIP_CODE);
+            for (MethodNode method : node.methods) {
+                if (!names.contains(method.name)) continue;
+                count++;
+                check((method.access & (ACC_PUBLIC | ACC_STATIC)) == (ACC_PUBLIC | ACC_STATIC) && expected.contains(method.name + method.desc),
+                        "actual GL20C parameter query ABI: " + method.name + method.desc);
+                check(rules.isMapped("org/lwjgl/opengl/GL20C", method.name, method.desc), "parameter query mapped: " + method.name + method.desc);
+                check(dispatchAbi.contains(method.name + method.desc), "parameter query exact dispatch ABI: " + method.name + method.desc);
+            }
+        }
+        check(count == 8, "exactly eight shader/program parameter query ABIs audited: " + count);
+    }
+
+    private static void testProgramSourceQueriesAbi(Path lwjglJar) throws Exception {
+        Set<String> expected = Set.of("nglGetAttachedShaders(IIJJ)V", "glGetAttachedShaders(ILjava/nio/IntBuffer;Ljava/nio/IntBuffer;)V", "glGetAttachedShaders(I[I[I)V",
+                "nglGetShaderSource(IIJJ)V", "glGetShaderSource(ILjava/nio/IntBuffer;Ljava/nio/ByteBuffer;)V", "glGetShaderSource(I[ILjava/nio/ByteBuffer;)V",
+                "glGetShaderSource(II)Ljava/lang/String;", "glGetShaderSource(I)Ljava/lang/String;");
+        Set<String> dispatchAbi = new HashSet<>();
+        for (var method : Class.forName(DISPATCH.replace('/', '.')).getDeclaredMethods()) {
+            if (java.lang.reflect.Modifier.isPublic(method.getModifiers()) && java.lang.reflect.Modifier.isStatic(method.getModifiers()))
+                dispatchAbi.add(method.getName() + Type.getMethodDescriptor(method));
+        }
+        int count = 0;
+        try (var jar = java.nio.file.FileSystems.newFileSystem(lwjglJar)) {
+            ClassNode node = new ClassNode();
+            new ClassReader(Files.readAllBytes(jar.getPath("/org/lwjgl/opengl/GL20C.class"))).accept(node, ClassReader.SKIP_CODE);
+            for (MethodNode method : node.methods) {
+                if (!Set.of("glGetShaderSource", "nglGetShaderSource", "glGetAttachedShaders", "nglGetAttachedShaders").contains(method.name)) continue;
+                count++;
+                check((method.access & (ACC_PUBLIC | ACC_STATIC)) == (ACC_PUBLIC | ACC_STATIC) && expected.contains(method.name + method.desc),
+                        "actual GL20C source/attachment query ABI: " + method.name + method.desc);
+                check(rules.isMapped("org/lwjgl/opengl/GL20C", method.name, method.desc), "source/attachment query mapped: " + method.name + method.desc);
+                check(dispatchAbi.contains(method.name + method.desc), "source/attachment exact public dispatch ABI: " + method.name + method.desc);
+            }
+        }
+        check(count == 8, "exactly eight source/attachment query ABIs audited: " + count);
+    }
+
+    private static void testLifecycleAbi(Path lwjglJar) throws Exception {
+        Map<String, String> expected = Map.of("glIsShader", "(I)Z", "glIsProgram", "(I)Z", "glDetachShader", "(II)V");
+        Set<String> dispatchAbi = new HashSet<>();
+        for (var method : Class.forName(DISPATCH.replace('/', '.')).getDeclaredMethods()) {
+            if (java.lang.reflect.Modifier.isPublic(method.getModifiers()) && java.lang.reflect.Modifier.isStatic(method.getModifiers()))
+                dispatchAbi.add(method.getName() + Type.getMethodDescriptor(method));
+        }
+        int count = 0;
+        try (var jar = java.nio.file.FileSystems.newFileSystem(lwjglJar)) {
+            ClassNode node = new ClassNode();
+            new ClassReader(Files.readAllBytes(jar.getPath("/org/lwjgl/opengl/GL20C.class"))).accept(node, ClassReader.SKIP_CODE);
+            for (MethodNode method : node.methods) {
+                if (!expected.containsKey(method.name)) continue;
+                count++;
+                check((method.access & (ACC_PUBLIC | ACC_STATIC)) == (ACC_PUBLIC | ACC_STATIC)
+                        && method.desc.equals(expected.get(method.name)), "actual GL20C lifecycle signature: " + method.name + method.desc);
+                check(rules.isMapped("org/lwjgl/opengl/GL20C", method.name, method.desc), "lifecycle signature mapped: " + method.name + method.desc);
+                check(dispatchAbi.contains(method.name + method.desc), "lifecycle exact public dispatch ABI: " + method.name + method.desc);
+            }
+        }
+        check(count == 3, "exactly three lifecycle APIs audited: " + count);
+    }
+
+    private static void testQueryAndSmallStateAbi(Path lwjglJar) throws Exception {
+        Set<String> queries = Set.of("glGetBooleanv", "glGetBoolean", "glGetFloatv", "glGetFloat", "glGetDoublev", "glGetDouble", "glGetIntegerv", "glGetInteger", "glGetInteger64v", "glGetInteger64", "glGetIntegeri_v", "glGetIntegeri", "glGetInteger64i_v", "glGetInteger64i", "glGetBooleani_v", "glGetBooleani", "glGetStringi");
+        Set<String> small = Set.of("glBlendColor", "glDepthRange", "glPolygonMode", "glPointSize", "glPixelStoref", "glSampleCoverage", "glSampleMaski", "glProvokingVertex", "glPrimitiveRestartIndex", "glClampColor");
+        Set<String> dispatchAbi = new HashSet<>();
+        for (var method : Class.forName(DISPATCH.replace('/', '.')).getDeclaredMethods()) {
+            if (java.lang.reflect.Modifier.isPublic(method.getModifiers()) && java.lang.reflect.Modifier.isStatic(method.getModifiers())) dispatchAbi.add(method.getName() + Type.getMethodDescriptor(method));
+        }
+        int queryCount=0, smallCount=0;
+        try (var jar=java.nio.file.FileSystems.newFileSystem(lwjglJar)) {
+            for (String version : List.of("11", "12", "13", "14", "15", "20", "21", "30", "31", "32", "33")) {
+                String owner="org/lwjgl/opengl/GL"+version+"C";
+                ClassNode node=new ClassNode();new ClassReader(Files.readAllBytes(jar.getPath('/'+owner+".class"))).accept(node, ClassReader.SKIP_CODE);
+                for (MethodNode method : node.methods) {
+                    String canonical=method.name.startsWith("ngl")?method.name.substring(1):method.name;
+                    if ((method.access & (ACC_PUBLIC|ACC_STATIC)) != (ACC_PUBLIC|ACC_STATIC) || !(queries.contains(canonical)||small.contains(canonical))) continue;
+                    if(queries.contains(canonical))queryCount++;else smallCount++;
+                    check(rules.isMapped(owner,method.name,method.desc),"real query/small state signature mapped: "+method.name+method.desc);
+                    check(dispatchAbi.contains(method.name+method.desc),"real query/small state dispatch ABI: "+method.name+method.desc);
+                }
+            }
+        }
+        check(queryCount==32,"all 32 typed state query signatures audited: "+queryCount);
+        check(smallCount==10,"all 10 small state signatures audited: "+smallCount);
+    }
+
+    private static void testVertexConstantAbi(Path lwjglJar) throws Exception {
+        Set<String> excluded = Set.of("glVertexAttribPointer", "glVertexAttribIPointer", "glVertexAttribDivisor");
+        Set<String> dispatchAbi = new HashSet<>();
+        for (var method : Class.forName(DISPATCH.replace('/', '.')).getDeclaredMethods()) {
+            if (java.lang.reflect.Modifier.isPublic(method.getModifiers()) && java.lang.reflect.Modifier.isStatic(method.getModifiers()))
+                dispatchAbi.add(method.getName() + Type.getMethodDescriptor(method));
+        }
+        int signatures = 0;
+        try (var jar = java.nio.file.FileSystems.newFileSystem(lwjglJar)) {
+            for (String version : List.of("11", "12", "13", "14", "15", "20", "21", "30", "31", "32", "33")) {
+                String owner = "org/lwjgl/opengl/GL" + version + "C";
+                ClassNode node = new ClassNode();
+                new ClassReader(Files.readAllBytes(jar.getPath('/' + owner + ".class"))).accept(node, ClassReader.SKIP_CODE);
+                for (MethodNode method : node.methods) {
+                    String canonical = method.name.startsWith("ngl") ? method.name.substring(1) : method.name;
+                    if ((method.access & (ACC_PUBLIC | ACC_STATIC)) != (ACC_PUBLIC | ACC_STATIC)
+                            || !(canonical.startsWith("glGetVertexAttrib") || canonical.startsWith("glVertexAttrib") && !excluded.contains(canonical))) continue;
+                    signatures++;
+                    check(rules.isMapped(owner, method.name, method.desc), "real vertex constant signature mapped: " + method.name + method.desc);
+                    check(dispatchAbi.contains(method.name + method.desc), "real vertex constant signature has exact dispatch ABI: " + method.name + method.desc);
+                }
+            }
+        }
+        check(signatures == 157, "all 157 vertex constant/query signatures audited: " + signatures);
+    }
+
+    private static void testFramebufferAbi(Path lwjglJar) throws Exception {
+        Set<String> names = Set.of("glDrawBuffers", "glDrawBuffer", "glReadBuffer", "glClearBufferiv", "glClearBufferuiv", "glClearBufferfv", "glClearBufferfi",
+                "glColorMaski", "glEnablei", "glDisablei", "glIsEnabledi", "glFramebufferTextureLayer", "glFramebufferTexture3D", "glFramebufferTexture",
+                "glGetFramebufferAttachmentParameteriv", "glGetFramebufferAttachmentParameteri", "glGetRenderbufferParameteriv", "glGetRenderbufferParameteri",
+                "glIsFramebuffer", "glIsRenderbuffer", "glRenderbufferStorageMultisample", "glBindFragDataLocation", "glGetFragDataLocation",
+                "glGenFramebuffers", "glDeleteFramebuffers", "glBindFramebuffer", "glCheckFramebufferStatus", "glFramebufferTexture2D", "glFramebufferRenderbuffer",
+                "glGenRenderbuffers", "glDeleteRenderbuffers", "glBindRenderbuffer", "glRenderbufferStorage", "glBlitFramebuffer");
+        Set<String> dispatchAbi = new HashSet<>();
+        for (var method : Class.forName(DISPATCH.replace('/', '.')).getDeclaredMethods()) {
+            if (java.lang.reflect.Modifier.isPublic(method.getModifiers()) && java.lang.reflect.Modifier.isStatic(method.getModifiers()))
+                dispatchAbi.add(method.getName() + Type.getMethodDescriptor(method));
+        }
+        int signatures = 0;
+        try (var jar = java.nio.file.FileSystems.newFileSystem(lwjglJar)) {
+            for (String version : List.of("11", "12", "13", "14", "15", "20", "21", "30", "31", "32", "33")) {
+                String owner = "org/lwjgl/opengl/GL" + version + "C";
+                ClassNode node = new ClassNode();
+                new ClassReader(Files.readAllBytes(jar.getPath('/' + owner + ".class"))).accept(node, ClassReader.SKIP_CODE);
+                for (MethodNode method : node.methods) {
+                    String canonical = method.name.startsWith("ngl") ? method.name.substring(1) : method.name;
+                    if ((method.access & (ACC_PUBLIC | ACC_STATIC)) != (ACC_PUBLIC | ACC_STATIC) || !names.contains(canonical)) continue;
+                    signatures++;
+                    check(rules.isMapped(owner, method.name, method.desc), "real MRT signature mapped: " + method.name + method.desc);
+                    check(dispatchAbi.contains(method.name + method.desc), "real MRT signature has exact dispatch ABI: " + method.name + method.desc);
+                }
+            }
+        }
+        check(signatures == 63, "all 63 MRT/framebuffer LWJGL signatures audited: " + signatures);
+        check(!rules.isMapped("org/lwjgl/opengl/GL33C", "glBindFragDataLocationIndexed", "(IIILjava/lang/CharSequence;)V"), "dual-source blending remains a phase-two gap");
+    }
+
+    private static void testTextureAbi(Path lwjglJar) throws Exception {
+        Set<String> dispatchAbi = new HashSet<>();
+        for (var method : Class.forName(DISPATCH.replace('/', '.')).getDeclaredMethods()) {
+            if (java.lang.reflect.Modifier.isPublic(method.getModifiers()) && java.lang.reflect.Modifier.isStatic(method.getModifiers()))
+                dispatchAbi.add(method.getName() + Type.getMethodDescriptor(method));
+        }
+        int signatures = 0;
+        try (var jar = java.nio.file.FileSystems.newFileSystem(lwjglJar)) {
+            for (String version : List.of("11", "12", "13", "14", "15", "20", "21", "30", "31", "32", "33")) {
+                String owner = "org/lwjgl/opengl/GL" + version + "C";
+                ClassNode node = new ClassNode();
+                new ClassReader(Files.readAllBytes(jar.getPath('/' + owner + ".class"))).accept(node, ClassReader.SKIP_CODE);
+                for (MethodNode method : node.methods) {
+                    String n = method.name;
+                    if ((method.access & (ACC_PUBLIC | ACC_STATIC)) != (ACC_PUBLIC | ACC_STATIC)
+                            || !(n.contains("Tex") || n.contains("Mipmap") || n.contains("PixelStore"))
+                            || n.contains("Framebuffer") || n.contains("1D") || n.contains("Multisample") || n.equals("glTexBuffer")) continue;
+                    signatures++;
+                    check(rules.isMapped(owner, n, method.desc), "real phase-one texture signature mapped: " + n + method.desc);
+                    check(dispatchAbi.contains(n + method.desc), "real phase-one texture signature has exact dispatch ABI: " + n + method.desc);
+                }
+            }
+        }
+        check(signatures == 127, "all 127 phase-one LWJGL 3.3.1 texture signatures audited: " + signatures);
+        check(!rules.isMapped("org/lwjgl/opengl/GL11C", "glTexImage1D", "(IIIIIIIJ)V"), "1D textures remain a phase-two gap");
+        check(!rules.isMapped("org/lwjgl/opengl/GL32C", "glTexImage2DMultisample", "(IIIIIZ)V"), "multisample textures remain a phase-two gap");
+        check(!rules.isMapped("org/lwjgl/opengl/GL31C", "glTexBuffer", "(III)V"), "texture buffers remain a phase-two gap");
+    }
+
+    private static void testSamplerAbi(Path lwjglJar) throws Exception {
+        Set<String> dispatchAbi = new HashSet<>();
+        for (var method : Class.forName(DISPATCH.replace('/', '.')).getDeclaredMethods()) {
+            if (java.lang.reflect.Modifier.isPublic(method.getModifiers())
+                    && java.lang.reflect.Modifier.isStatic(method.getModifiers()))
+                dispatchAbi.add(method.getName() + Type.getMethodDescriptor(method));
+        }
+        int signatures = 0;
+        String owner = "org/lwjgl/opengl/GL33C";
+        try (var jar = java.nio.file.FileSystems.newFileSystem(lwjglJar)) {
+            ClassNode node = new ClassNode();
+            new ClassReader(Files.readAllBytes(jar.getPath('/' + owner + ".class"))).accept(node, ClassReader.SKIP_CODE);
+            for (MethodNode method : node.methods) {
+                if ((method.access & (ACC_PUBLIC | ACC_STATIC)) != (ACC_PUBLIC | ACC_STATIC) || !method.name.contains("Sampler")) continue;
+                signatures++;
+                check(rules.isMapped(owner, method.name, method.desc), "real LWJGL sampler signature mapped: " + method.name + method.desc);
+                check(dispatchAbi.contains(method.name + method.desc), "real LWJGL sampler signature has exact public dispatch ABI: " + method.name + method.desc);
+            }
+        }
+        check(signatures == 40, "all 40 LWJGL 3.3.1 sampler signatures audited: " + signatures);
+    }
+
+    private static void testBufferAbi(Path lwjglJar) throws Exception {
+        Set<String> names = Set.of("glBindBuffer", "glDeleteBuffers", "glGenBuffers", "glIsBuffer",
+                "glBufferData", "glBufferSubData", "glGetBufferSubData", "glMapBuffer", "glUnmapBuffer",
+                "glGetBufferParameteriv", "glGetBufferParameteri", "glGetBufferPointerv", "glGetBufferPointer",
+                "glMapBufferRange", "glFlushMappedBufferRange", "glCopyBufferSubData", "glGetBufferParameteri64v",
+                "glGetBufferParameteri64", "glBindBufferBase", "glBindBufferRange");
+        Set<String> dispatchAbi = new HashSet<>();
+        for (var method : Class.forName(DISPATCH.replace('/', '.')).getDeclaredMethods()) {
+            if (java.lang.reflect.Modifier.isPublic(method.getModifiers())
+                    && java.lang.reflect.Modifier.isStatic(method.getModifiers()))
+                dispatchAbi.add(method.getName() + Type.getMethodDescriptor(method));
+        }
+        int signatures = 0;
+        try (var jar = java.nio.file.FileSystems.newFileSystem(lwjglJar)) {
+            for (String version : List.of("15", "30", "31", "32")) {
+                String owner = "org/lwjgl/opengl/GL" + version + "C";
+                ClassNode node = new ClassNode();
+                new ClassReader(Files.readAllBytes(jar.getPath('/' + owner + ".class"))).accept(node, ClassReader.SKIP_CODE);
+                for (MethodNode method : node.methods) {
+                    String canonical = method.name.startsWith("ngl") ? method.name.substring(1) : method.name;
+                    if ((method.access & (ACC_PUBLIC | ACC_STATIC)) != (ACC_PUBLIC | ACC_STATIC) || !names.contains(canonical)) continue;
+                    signatures++;
+                    check(rules.isMapped(owner, method.name, method.desc),
+                            "real LWJGL buffer signature mapped: " + owner + '.' + method.name + method.desc);
+                    check(dispatchAbi.contains(method.name + method.desc),
+                            "real LWJGL buffer signature has exact public dispatch ABI: " + method.name + method.desc);
+                }
+            }
+        }
+        check(signatures == 70, "all 70 LWJGL 3.3.1 buffer signatures audited: " + signatures);
     }
 
     private static void testRules() {
@@ -69,11 +341,11 @@ public final class ServiceRegressionTest implements Opcodes {
                         "buffer family descriptor mapped: " + owner + '.' + signature[0] + signature[1]);
             }
         }
-        check(!rules.isMapped("org/lwjgl/opengl/GL30C", "glMapBufferRange", "(IJJI)Ljava/nio/ByteBuffer;"),
-                "mapBufferRange remains an explicit gap");
+        check(rules.isMapped("org/lwjgl/opengl/GL30C", "glMapBufferRange", "(IJJI)Ljava/nio/ByteBuffer;"),
+                "mapBufferRange uses the exact LWJGL descriptor");
         check(!rules.isMapped("org/lwjgl/opengl/GL11", "glBindTexture", "(IJ)V"), "family keeps the exact descriptor");
         check(rules.isMapped("org/lwjgl/opengl/GL11", "glFinish", "()V"), "glFinish mapped to real submit-and-wait completion");
-        check(!rules.isMapped("org/lwjgl/opengl/GL33", "glGenSamplers", "()I"), "sampler objects stay a gap");
+        check(rules.isMapped("org/lwjgl/opengl/GL33", "glGenSamplers", "()I"), "sampler objects use the shared semantic store");
         check(rules.isMapped("org/lwjgl/opengl/GL20C", "glAttachShader", "(II)V")
                 && rules.isMapped("org/lwjgl/opengl/GL43", "glDeleteShader", "(I)V"), "shader attach/delete widened to the family");
         for (String removed : List.of("glMatrixMode(I)V", "glPushMatrix()V", "glOrtho(DDDDDD)V", "glTranslatef(FFF)V",
@@ -133,12 +405,12 @@ public final class ServiceRegressionTest implements Opcodes {
 
         ClassNode mixed = newClass("thirdparty/Mixed");
         direct(mixed, "bind", "org/lwjgl/opengl/GL30", "glBindFramebuffer", "(II)V");
-        direct(mixed, "gen", "org/lwjgl/opengl/GL33", "glGenSamplers", "()I");
+        direct(mixed, "gen", "org/lwjgl/opengl/GL15", "glGenQueries", "()I");
         byte[] before = bytes(mixed);
         result = rewriter.rewrite(mixed);
         check(result.outcome() == GlCallRewriter.Outcome.INCOMPLETE && result.unmapped() == 1, "mixed class incomplete: " + result);
         check(Arrays.equals(before, bytes(mixed)), "incomplete class bytecode untouched");
-        check(result.missing().equals(List.of("org/lwjgl/opengl/GL33.glGenSamplers()I")), "missing signature reported: " + result.missing());
+        check(result.missing().equals(List.of("org/lwjgl/opengl/GL15.glGenQueries()I")), "missing signature reported: " + result.missing());
         check(result.direct() == 0, "no rewrite counted for an incomplete class");
 
         ClassNode wrongShape = newClass("thirdparty/WrongShape");

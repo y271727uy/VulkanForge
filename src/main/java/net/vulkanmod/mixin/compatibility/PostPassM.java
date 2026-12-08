@@ -58,7 +58,7 @@ public abstract class PostPassM {
         Objects.requireNonNull(this.inTarget);
         this.effect.setSampler("DiffuseSampler", this.inTarget::getColorTextureId);
 
-        if (this.inTarget instanceof MainTarget) {
+        if (net.vulkanmod.interfaces.PrimaryMainTarget.isPrimary(this.inTarget)) {
             this.inTarget.bindRead();
         }
 

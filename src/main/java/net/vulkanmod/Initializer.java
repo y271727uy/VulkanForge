@@ -32,6 +32,15 @@ public final class Initializer {
 	public static void initClient(Path configDir, String version) {
 		VERSION = version;
 		LOGGER.info("== VulkanMod ==");
+		net.vulkanmod.gl.VkGlFramebuffer.vanillaTargetAllocation =
+				net.vulkanmod.integration.render.RenderTargetAllocationScope::isAllocating;
+		net.vulkanmod.vulkan.shader.PipelineState.glRowOrderTarget = () -> {
+			var renderer = net.vulkanmod.vulkan.Renderer.getInstance();
+			var target = renderer == null ? null : renderer.getBoundFramebuffer();
+			return target != null && target.glRowOrder;
+		};
+		net.vulkanmod.integration.opengl.GlCompatErrors.reporter =
+				where -> LOGGER.warn("GL_COMPAT_ERROR first {} recorded (logged once per call site)", where.getMessage(), where);
 
 		Platform.init();
 		VideoModeManager.init();

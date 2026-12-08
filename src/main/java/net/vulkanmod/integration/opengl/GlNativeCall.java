@@ -12,6 +12,14 @@ final class GlNativeCall {
         return MemoryUtil.memGetAddress(args + (long) index * PointerBuffer.POINTER_SIZE);
     }
 
+    static short shortArg(long args, int index) {
+        return MemoryUtil.memGetShort(argumentAddress(args, index));
+    }
+
+    static int unsignedByteArg(long args, int index) {
+        return Byte.toUnsignedInt(MemoryUtil.memGetByte(argumentAddress(args, index)));
+    }
+
     static int intArg(long args, int index) {
         return MemoryUtil.memGetInt(argumentAddress(args, index));
     }

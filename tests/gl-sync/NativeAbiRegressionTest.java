@@ -31,7 +31,56 @@ public final class NativeAbiRegressionTest {
             GlNativeCall.returnInt(ret,GlSyncObjects.glClientWaitSync(handle,flags,timeout));
         }
     }
+    private static final class NumericCallback extends Callback implements CallbackI {
+        private final FFICIF cif;
+        private final boolean returnsDouble;
+        private short signed;
+        private int unsigned,word,floatBits;
+        private long doubleBits;
+        NumericCallback(FFICIF cif,boolean returnsDouble){super(cif);this.cif=cif;this.returnsDouble=returnsDouble;}
+        @Override public FFICIF getCallInterface(){return cif;}
+        @Override public void callback(long ret,long args){
+            check(GlNativeCall.shortArg(args,0)==signed,"signed sixteen-bit argument sign preserved");
+            check(GlNativeCall.unsignedByteArg(args,1)==unsigned,"unsigned byte preserves 0..255, not boolean");
+            check(GlNativeCall.intArg(args,2)==word,"uint32 bit pattern preserved");
+            check(Float.floatToRawIntBits(GlNativeCall.floatArg(args,3))==floatBits,"float argument all bits preserved");
+            check(Double.doubleToRawLongBits(GlNativeCall.doubleArg(args,4))==doubleBits,"double argument all bits preserved");
+            if(returnsDouble)GlNativeCall.returnDouble(ret,Double.longBitsToDouble(doubleBits));
+            else GlNativeCall.returnFloat(ret,Float.intBitsToFloat(floatBits));
+        }
+    }
+    private static void testNumericAbi(){
+        check(GlNativeKind.SINT16.ffiType().size()==2,"GLshort FFI width is two bytes");
+        check(GlNativeKind.UINT8.ffiType().size()==1,"GLubyte FFI width is one byte");
+        check(GlNativeKind.FLOAT.ffiType().size()==4,"GLfloat FFI width is four bytes");
+        check(GlNativeKind.DOUBLE.ffiType().size()==8,"GLdouble FFI width is eight bytes");
+        for(boolean returnsDouble:new boolean[]{false,true}){
+            var signature=GlNativeSignature.of(returnsDouble?GlNativeKind.DOUBLE:GlNativeKind.FLOAT,
+                    GlNativeKind.SINT16,GlNativeKind.UINT8,GlNativeKind.SINT32,GlNativeKind.FLOAT,GlNativeKind.DOUBLE);
+            try(FFICIF cif=signature.createCif();NumericCallback cb=new NumericCallback(cif,returnsDouble);MemoryStack stack=MemoryStack.stackPush()){
+                ByteBuffer s=stack.malloc(2),u=stack.malloc(1),word=stack.malloc(4),f=stack.malloc(4),d=stack.malloc(8);
+                PointerBuffer arguments=stack.pointers(org.lwjgl.system.MemoryUtil.memAddress(s),org.lwjgl.system.MemoryUtil.memAddress(u),
+                        org.lwjgl.system.MemoryUtil.memAddress(word),org.lwjgl.system.MemoryUtil.memAddress(f),org.lwjgl.system.MemoryUtil.memAddress(d));
+                ByteBuffer result=stack.malloc(16);
+                int[] floats={0x00000000,0x80000000,0x3fa00000,0xc0200000,0x00000001,0x7fc12345};
+                long[] doubles={0L,0x8000000000000000L,0x3ff4000000000000L,0xc004000000000000L,1L,0x7ff8123456789abcL};
+                int sequence=0;
+                for(short value:new short[]{Short.MIN_VALUE,-1,0,1,Short.MAX_VALUE})for(int byteValue:new int[]{0,1,0x7f,0x80,0xff}){
+                    int i=sequence++%floats.length;
+                    cb.signed=value;cb.unsigned=byteValue;cb.word=(byteValue&1)==0?0x80000000:0xffffffff;
+                    cb.floatBits=floats[i];cb.doubleBits=doubles[i];
+                    s.putShort(0,value);u.put(0,(byte)byteValue);word.putInt(0,cb.word);f.putInt(0,cb.floatBits);d.putLong(0,cb.doubleBits);
+                    for(int at=0;at<16;at++)result.put(at,(byte)0x5a);
+                    LibFFI.ffi_call(cif,cb.address(),result,arguments);
+                    if(returnsDouble)check(result.getLong(0)==cb.doubleBits,"native double return preserves all 64 bits");
+                    else check(result.getInt(0)==cb.floatBits,"native float return preserves all 32 bits");
+                    check(result.getLong(8)==0x5a5a5a5a5a5a5a5aL,"floating return does not overrun native result storage");
+                }
+            }
+        }
+    }
     public static void main(String[] args) {
+        testNumericAbi();
         check(GlNativeKind.UINT64.ffiType().size()==8,"uint64 FFI size is fixed eight bytes");
         check(GlNativeKind.POINTER.ffiType().size()==PointerBuffer.POINTER_SIZE,"GLsync is pointer shaped");
         var signature=GlNativeSignature.of(GlNativeKind.SINT32,GlNativeKind.POINTER,GlNativeKind.SINT32,GlNativeKind.UINT64);

@@ -114,19 +114,24 @@ public final class DispatchRegressionTest {
 
     private static void testAllStrictServices() {
         RenderSystem.onRenderThread = true; Renderer.ready = true;
-        java.util.Set<String> legacy = java.util.Set.of("glBindFramebuffer", "glCheckFramebufferStatus", "glScissor", "capability");
+        // capability/getCapabilities are pure queries (any thread, no Renderer), covered by testCapabilities.
+        java.util.Set<String> legacy = java.util.Set.of("glBindFramebuffer", "glCheckFramebufferStatus", "glScissor", "capability", "getCapabilities");
         int methods = 0;
         for (var method : GlCallsiteDispatch.class.getDeclaredMethods()) {
             if (!java.lang.reflect.Modifier.isPublic(method.getModifiers()) || legacy.contains(method.getName())) continue;
             methods++;
             String name = method.getName();
             Class<?>[] types = method.getParameterTypes();
+            // Only the FloatBuffer overload is the hand-written depth readback; the ByteBuffer one is a Core adapter.
+            boolean depthRead = name.equals("glReadPixels") && types[types.length - 1] == java.nio.FloatBuffer.class;
             Object[] args = new Object[types.length];
             for (int i = 0; i < types.length; i++) {
                 Class<?> type = types[i];
-                args[i] = type == int.class ? 19 + i : type == long.class ? 99999999999L + i
+                args[i] = type == byte.class ? (Object) (byte) (0x80 + i) : type == short.class ? (Object) (short) (-32768 + i)
+                        : type == int.class ? 19 + i : type == long.class ? 99999999999L + i
                         : type == float.class ? (Object) (1.5f + i) : type == double.class ? (Object) (0.5 + i)
                         : type == boolean.class ? false
+                        : type == CharSequence[].class ? new CharSequence[]{"uniform-a", "uniform-b"}
                         : type == CharSequence.class ? "uniform" : type == java.nio.FloatBuffer.class
                         ? java.nio.FloatBuffer.allocate(16) : type == java.nio.ByteBuffer.class
                         ? java.nio.ByteBuffer.allocate(16) : type == org.lwjgl.opengl.GLDebugMessageCallbackI.class
@@ -134,7 +139,13 @@ public final class DispatchRegressionTest {
                         : type == float[].class ? new float[]{1.25f, -2.5f}
                         : type == int[].class ? new int[]{19, -31}
                         : type == java.nio.ShortBuffer.class ? java.nio.ShortBuffer.allocate(4)
-                        : type == java.nio.IntBuffer.class ? java.nio.IntBuffer.allocate(4) : null;
+                        : type == java.nio.IntBuffer.class ? java.nio.IntBuffer.allocate(4)
+                        : type == java.nio.LongBuffer.class ? java.nio.LongBuffer.allocate(4)
+                        : type == java.nio.DoubleBuffer.class ? java.nio.DoubleBuffer.allocate(4)
+                        : type == org.lwjgl.PointerBuffer.class ? org.lwjgl.PointerBuffer.allocateDirect(4)
+                        : type == short[].class ? new short[]{19, -31}
+                        : type == long[].class ? new long[]{0x123456789abcdefL, -31}
+                        : type == double[].class ? new double[]{1.25, -2.5} : null;
                 if (args[i] == null) throw new AssertionError("Unhandled service argument: " + type);
             }
             // Status zero is a legitimate compile/link result returned by the real service, not a dispatch fault.
@@ -147,7 +158,9 @@ public final class DispatchRegressionTest {
             if (method.getReturnType() == long.class) check(result.equals(0L), name + " preserves long handle zero");
             if (method.getReturnType() == boolean.class) check(result.equals(false), name + " preserves real false result");
             if (method.getReturnType() == java.nio.ByteBuffer.class) check(result == GlCoreFunctions.MAPPED, name + " returns the service buffer");
-            if (!legacy.contains(name) && !java.util.Set.of("glEnable", "glDisable", "glLogicOp", "glReadPixels").contains(name)) {
+            if (method.getReturnType() == double.class) check(result.equals(2.5d), name + " preserves the double query result");
+            if (method.getReturnType() == float.class) check(result.equals(GlCoreFunctions.FLOAT_RESULT), name + " preserves the float query result");
+            if (!legacy.contains(name) && !java.util.Set.of("glEnable", "glDisable", "glLogicOp").contains(name) && !depthRead) {
                 check(name.equals(GlProgramRuntime.lastFunction) && java.util.Arrays.equals(args, GlProgramRuntime.lastArgs),
                         name + " forwards to the same-named service with unchanged arguments");
             }
@@ -170,7 +183,7 @@ public final class DispatchRegressionTest {
             IllegalArgumentException fault = new IllegalArgumentException("service fixture failure: " + name);
             boolean capability = name.equals("glEnable") || name.equals("glDisable");
             boolean logic = name.equals("glLogicOp");
-            if (name.equals("glReadPixels")) GlDepthReadback.failure = fault;
+            if (depthRead) GlDepthReadback.failure = fault;
             else if (logic) VRenderSystem.failure = fault;
             else if (capability) GlCompatFunctions.failure = fault;
             else GlProgramRuntime.failure = fault;
@@ -178,7 +191,7 @@ public final class DispatchRegressionTest {
             check(invoke(method, args, IllegalArgumentException.class) == fault, name + " rethrows same service fault");
             delta(before, name, 1, 0, 0, 0, 1);
             GlDepthReadback.failure = null; GlProgramRuntime.failure = null; GlCompatFunctions.failure = null; VRenderSystem.failure = null;
-            if (!name.equals("glReadPixels")) {
+            if (!depthRead) {
                 UnsatisfiedLinkError linkage = new UnsatisfiedLinkError("native service unavailable");
                 if (logic) VRenderSystem.linkageFailure = linkage;
                 else if (capability) GlCompatFunctions.linkageFailure = linkage;
@@ -190,8 +203,8 @@ public final class DispatchRegressionTest {
             }
         }
         GlProgramRuntime.intResult = 73;
-        // 29 audited program/state services + getCapabilities + 173 generated LWJGL-shaped adapters.
-        check(methods == 203, "all 203 strict services exercised: " + methods);
+        // 773 Core adapters, seventeen exact hand-written ABIs shared, plus 30 existing audited services.
+        check(methods == 786, "all 786 strict services exercised: " + methods);
     }
 
     private static void testCapabilities() {
@@ -205,7 +218,32 @@ public final class DispatchRegressionTest {
         check(!GlCallsiteDispatch.capability("OpenGL43"), "capability query is pure: any thread, renderer absent");
         check(VRenderSystem.getCompatState().errors().count == errors, "capability query records no GL error");
         RenderSystem.onRenderThread = true; Renderer.ready = true;
-        check(GlCallsiteDispatch.getCapabilities() == org.lwjgl.opengl.GL.CURRENT, "LWJGL capabilities object returned unchanged");
+
+        // No native GL context exists under Vulkan: the real GL.getCapabilities() must never be reached.
+        GlProgramRuntime.lastFunction = null;
+        GlProgramRuntime.failure = new IllegalStateException("No GLCapabilities instance set for the current thread");
+        var before = GlCallsiteDispatch.diagnostics("getCapabilities");
+        org.lwjgl.opengl.GLCapabilities caps = GlCallsiteDispatch.getCapabilities();
+        GlProgramRuntime.failure = null;
+        delta(before, "getCapabilities", 1, 1, 0, 0, 0);
+        check(caps != null && caps != org.lwjgl.opengl.GL.CURRENT, "an own capabilities object, not the driver's");
+        check(GlProgramRuntime.lastFunction == null, "native GL.getCapabilities() is never called");
+        try {
+            for (var field : org.lwjgl.opengl.GLCapabilities.class.getDeclaredFields()) {
+                field.setAccessible(true);
+                Object value = field.get(caps);
+                check(Boolean.FALSE.equals(value) || Long.valueOf(0L).equals(value), "empty capabilities field " + field.getName() + " = " + value);
+            }
+        } catch (IllegalAccessException failure) {
+            throw new AssertionError(failure);
+        }
+        check(GlCallsiteDispatch.getCapabilities() == caps, "one shared instance");
+        // Class initialisers probe capabilities on any thread and before the Renderer exists.
+        RenderSystem.onRenderThread = false; Renderer.ready = false;
+        before = GlCallsiteDispatch.diagnostics("getCapabilities");
+        check(GlCallsiteDispatch.getCapabilities() == caps, "capabilities object is available off the render thread");
+        delta(before, "getCapabilities", 1, 1, 0, 0, 0);
+        RenderSystem.onRenderThread = true; Renderer.ready = true;
     }
 
     private static Object invoke(java.lang.reflect.Method method, Object[] args, Class<? extends Throwable> expected) {

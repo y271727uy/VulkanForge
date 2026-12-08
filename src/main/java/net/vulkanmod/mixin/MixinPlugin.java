@@ -49,6 +49,9 @@ public class MixinPlugin implements IMixinConfigPlugin {
         boolean client = FMLLoader.getDist() == Dist.CLIENT;
         if (!this.openGlBackend && client) {
             OpenGlOnlyMixinGate.register();
+            if (isModLoaded("constancy")) {
+                OpenGlOnlyMixinGate.registerConstancyRendererBridge();
+            }
             if (!ModernUiCompatibility.isOptedOut() && isModLoaded("modernui")) {
                 ModernUiCompatibility.enable();
             }
@@ -85,6 +88,10 @@ public class MixinPlugin implements IMixinConfigPlugin {
         if (this.openGlBackend) {
             return false;
         }
+        if (mixinClassName.startsWith("net.vulkanmod.mixin.compatibility.constancy.")) {
+            return isModLoaded("constancy") && isModLoaded("fabric_renderer_api_v1")
+                    && isModLoaded("fabric_renderer_indigo");
+        }
         if ("net.vulkanmod.mixin.compatibility.oculus.OculusMixin".equals(mixinClassName)) {
             return isModLoaded("oculus");
         }
@@ -93,6 +100,12 @@ public class MixinPlugin implements IMixinConfigPlugin {
         }
         if ("net.vulkanmod.mixin.compatibility.ImmediatelyFastForgeMixin".equals(mixinClassName)) {
             return isModLoaded("immediatelyfast");
+        }
+        if (mixinClassName.startsWith("net.vulkanmod.mixin.compatibility.acceleratedrendering.")) {
+            return isModLoaded("acceleratedrendering");
+        }
+        if (mixinClassName.startsWith("net.vulkanmod.mixin.compatibility.asyncparticles.")) {
+            return isModLoaded("asyncparticles");
         }
         if ("net.vulkanmod.mixin.compatibility.ChlorideEventsMixin".equals(mixinClassName)) {
             return isModLoaded("chloride");
@@ -111,7 +124,7 @@ public class MixinPlugin implements IMixinConfigPlugin {
             return Boolean.getBoolean("vulkanmod.devMode")
                     && "gui_final".equals(System.getProperty("vulkanmod.devCameraSequenceKind"));
         }
-        if (this.indigoLoaded && FRAPI_ITEM_RENDERER_MIXIN.equals(mixinClassName)) {
+        if (this.indigoLoaded && !isModLoaded("constancy") && FRAPI_ITEM_RENDERER_MIXIN.equals(mixinClassName)) {
             return false;
         }
 

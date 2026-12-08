@@ -1,0 +1,1 @@
+package net.vulkanmod.vulkan.device; public final class DeviceManager {public static org.lwjgl.vulkan.VkPhysicalDevice physicalDevice;public static org.lwjgl.vulkan.VkPhysicalDeviceProperties deviceProperties;}

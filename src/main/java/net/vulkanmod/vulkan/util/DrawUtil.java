@@ -32,7 +32,7 @@ public class DrawUtil {
         VkCommandBuffer commandBuffer = Renderer.getCommandBuffer();
         net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.DRAWS);
         { long commandStart = net.vulkanmod.dev.PerformanceProbe.start(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_DRAW);
-        try { VK11.vkCmdDraw(commandBuffer, 3, 1, 0, 0); }
+        try { if (Renderer.isDrawReady()) VK11.vkCmdDraw(commandBuffer, 3, 1, 0, 0); }
         finally { net.vulkanmod.dev.PerformanceProbe.stop(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_DRAW, commandStart); } }
 
         if (previousCull) {

@@ -1,0 +1,1 @@
+package net.vulkanmod.vulkan.framebuffer; public final class Framebuffer {public net.vulkanmod.vulkan.texture.VulkanImage getDepthAttachment(){return null;}public net.vulkanmod.vulkan.texture.VulkanImage getStencilAttachment(){return null;}public net.vulkanmod.vulkan.texture.VulkanImage[] getColorAttachments(){return new net.vulkanmod.vulkan.texture.VulkanImage[0];}}

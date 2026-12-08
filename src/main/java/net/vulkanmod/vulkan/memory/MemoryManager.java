@@ -207,6 +207,24 @@ public class MemoryManager {
                             int format, int tiling, int usage, int flags,
                             int memProperties,
                             LongBuffer pTextureImage, PointerBuffer pTextureImageMemory) {
+        createImage(width,height,depth,imageType,arrayLayers,mipLevels,format,tiling,usage,flags,VK_SAMPLE_COUNT_1_BIT,
+                memProperties,pTextureImage,pTextureImageMemory);
+    }
+
+    public void createImage(int width, int height, int depth, int imageType, int arrayLayers, int mipLevels,
+                            int format, int tiling, int usage, int flags, int samples,
+                            int memProperties, LongBuffer pTextureImage, PointerBuffer pTextureImageMemory) {
+        if (imageType != VK_IMAGE_TYPE_1D && imageType != VK_IMAGE_TYPE_2D && imageType != VK_IMAGE_TYPE_3D)
+            throw new IllegalArgumentException("Invalid image type");
+        int viewType = imageType == VK_IMAGE_TYPE_3D ? VK_IMAGE_VIEW_TYPE_3D :
+                imageType == VK_IMAGE_TYPE_1D ? (arrayLayers == 1 ? VK_IMAGE_VIEW_TYPE_1D : VK_IMAGE_VIEW_TYPE_1D_ARRAY) :
+                (flags & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT) != 0 ?
+                (arrayLayers == 6 ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_CUBE_ARRAY) :
+                (arrayLayers == 1 ? VK_IMAGE_VIEW_TYPE_2D : VK_IMAGE_VIEW_TYPE_2D_ARRAY);
+        var description = new net.vulkanmod.vulkan.texture.ImageSubresourcePlan.Image(
+                width,height,depth,arrayLayers,mipLevels,viewType,samples);
+        if (samples != VK_SAMPLE_COUNT_1_BIT && net.vulkanmod.vulkan.texture.GlCompressedFormats.forVk(format) != null)
+            throw new IllegalArgumentException("Compressed multisample allocation is invalid");
         try (MemoryStack stack = stackPush()) {
             VkImageFormatProperties formatProperties = VkImageFormatProperties.calloc(stack);
             int supportResult = vkGetPhysicalDeviceImageFormatProperties(DeviceManager.physicalDevice,
@@ -217,20 +235,11 @@ public class MemoryManager {
                                 .formatted(format, imageType, tiling, usage, flags, VkResult.decode(supportResult)));
             }
 
-            VkImageCreateInfo imageInfo = VkImageCreateInfo.calloc(stack);
-            imageInfo.sType(VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO);
-            imageInfo.imageType(imageType);
-            imageInfo.extent().width(width);
-            imageInfo.extent().height(height);
-            imageInfo.extent().depth(depth);
-            imageInfo.mipLevels(mipLevels);
-            imageInfo.arrayLayers(arrayLayers);
-            imageInfo.format(format);
-            imageInfo.tiling(tiling);
-            imageInfo.initialLayout(VK_IMAGE_LAYOUT_UNDEFINED);
-            imageInfo.usage(usage);
-            imageInfo.samples(VK_SAMPLE_COUNT_1_BIT);
-            imageInfo.flags(flags);
+            if (width > formatProperties.maxExtent().width() || height > formatProperties.maxExtent().height()
+                    || depth > formatProperties.maxExtent().depth() || arrayLayers > formatProperties.maxArrayLayers()
+                    || mipLevels > formatProperties.maxMipLevels() || (formatProperties.sampleCounts() & samples) == 0)
+                throw new IllegalArgumentException("Image dimensions exceed device format limits");
+            VkImageCreateInfo imageInfo = description.describe(VkImageCreateInfo.calloc(stack),format,tiling,usage).flags(flags);
 //            imageInfo.sharingMode(VK_SHARING_MODE_CONCURRENT);
             imageInfo.pQueueFamilyIndices(
                     stack.ints(Queue.getQueueFamilies().graphicsFamily, Queue.getQueueFamilies().computeFamily));

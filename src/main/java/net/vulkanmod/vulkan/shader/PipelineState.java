@@ -19,6 +19,9 @@ public class PipelineState {
     public static PipelineState.BlendInfo blendInfo = PipelineState.defaultBlendInfo();
     public static int[] perAttachmentBlendStates;
 
+    /** Whether the current render target stores GL row order; installed at client init; declared before DEFAULT, which reads it. */
+    public static java.util.function.BooleanSupplier glRowOrderTarget = () -> false;
+
     public static final PipelineState DEFAULT = new PipelineState(getAssemblyRasterState(), getBlendState(), getDepthState(),
             getLogicOpState(), VRenderSystem.getColorMask(), null, null,
             DepthStencilAttachmentState.from(VRenderSystem.getCompatState()));
@@ -26,21 +29,11 @@ public class PipelineState {
     public static PipelineState currentState = DEFAULT;
 
     public static PipelineState getCurrentPipelineState(RenderPass renderPass) {
-        int assemblyRasterState = getAssemblyRasterState();
-        int blendState = getBlendState();
-        int currentColorMask = VRenderSystem.getColorMask();
-        int depthState = getDepthState();
-        int logicOp = getLogicOpState();
-        DepthStencilAttachmentState depthStencilState = DepthStencilAttachmentState.from(VRenderSystem.getCompatState());
-
-        int[] attachmentBlendStates = perAttachmentBlendStates == null ? null : perAttachmentBlendStates.clone();
-
-        if (currentState.checkEquals(assemblyRasterState, blendState, depthState, logicOp, currentColorMask, renderPass,
-                attachmentBlendStates, depthStencilState))
-            return currentState;
-        else
-            return currentState = new PipelineState(assemblyRasterState, blendState, depthState, logicOp, currentColorMask,
-                    renderPass, attachmentBlendStates, depthStencilState);
+        PipelineState candidate = new PipelineState(getAssemblyRasterState(), getBlendState(), getDepthState(),
+                getLogicOpState(), VRenderSystem.getColorMask(), renderPass, perAttachmentBlendStates,
+                DepthStencilAttachmentState.from(VRenderSystem.getCompatState()));
+        if (candidate.equals(currentState)) return currentState;
+        return currentState = candidate;
     }
 
     public static int getBlendState() {
@@ -56,7 +49,8 @@ public class PipelineState {
         };
         var compatState = VRenderSystem.getCompatState();
         return AssemblyRasterState.encode(compatState.cullEnabled(), compatState.cullFace(), compatState.frontFace(),
-                VRenderSystem.topology, polygonMode);
+                VRenderSystem.topology, polygonMode)
+                | (glRowOrderTarget.getAsBoolean() ? 1 << AssemblyRasterState.GL_ROW_ORDER_OFFSET : 0);
     }
 
     public static int getDepthState() {
@@ -90,7 +84,11 @@ public class PipelineState {
     int depthState_i;
     int colorMask_i;
     int logicOp_i;
-    int[] attachmentBlendStates;
+    final int[] attachmentBlendStates;
+    final int[] attachmentColorMasks;
+    final int[] colorFormats;
+    final int samples;
+    final net.vulkanmod.integration.opengl.GlSmallState.SampleState smallSampleState;
     final DepthStencilAttachmentState depthStencilState;
 
     public PipelineState(int assemblyRasterState, int blendState, int depthState, int logicOp, int colorMask,
@@ -114,19 +112,22 @@ public class PipelineState {
         this.depthState_i = depthState;
         this.colorMask_i = colorMask;
         this.logicOp_i = logicOp;
-        this.attachmentBlendStates = attachmentBlendStates;
+        int count = renderPass == null ? 0 : renderPass.getFramebuffer().getColorOutputCount();
+        this.attachmentBlendStates = new int[count];
+        this.attachmentColorMasks = new int[count];
+        this.colorFormats = new int[count];
+        this.samples = renderPass == null ? VK_SAMPLE_COUNT_1_BIT : renderPass.getFramebuffer().getSamples();
+        this.smallSampleState = VRenderSystem.getCompatState().smallState().sampleState(this.samples);
+        var compat = VRenderSystem.getCompatState();
+        for (int i = 0; i < count; i++) {
+            // Existing shader-pack overrides retain their established priority.
+            this.attachmentBlendStates[i] = attachmentBlendStates != null && i < attachmentBlendStates.length
+                    ? attachmentBlendStates[i]
+                    : (blendState & ~BlendState.ENABLE_BIT) | ((i < 8 ? compat.indexedBlendEnabled(i) : compat.blendEnabled()) ? BlendState.ENABLE_BIT : 0);
+            this.attachmentColorMasks[i] = i < 8 ? compat.indexedColorMask(i) : colorMask;
+            this.colorFormats[i] = renderPass.getFramebuffer().getColorOutputFormat(i);
+        }
         this.depthStencilState = Objects.requireNonNull(depthStencilState);
-    }
-
-    private boolean checkEquals(int assemblyRasterState, int blendState, int depthState, int logicOp, int colorMask,
-                                RenderPass renderPass, int[] attachmentBlendStates,
-                                DepthStencilAttachmentState depthStencilState) {
-        return (blendState == this.blendState_i) && (depthState == this.depthState_i)
-               && renderPass == this.renderPass && logicOp == this.logicOp_i
-               && (assemblyRasterState == this.assemblyRasterState)
-               && colorMask == this.colorMask_i
-               && Arrays.equals(attachmentBlendStates, this.attachmentBlendStates)
-               && depthStencilState.equals(this.depthStencilState);
     }
 
     @Override
@@ -142,6 +143,10 @@ public class PipelineState {
                && this.assemblyRasterState == that.assemblyRasterState
                && this.colorMask_i == that.colorMask_i
                && Arrays.equals(this.attachmentBlendStates, that.attachmentBlendStates)
+               && Arrays.equals(this.attachmentColorMasks, that.attachmentColorMasks)
+               && Arrays.equals(this.colorFormats, that.colorFormats)
+               && this.samples == that.samples
+               && this.smallSampleState.equals(that.smallSampleState)
                && this.depthStencilState.equals(that.depthStencilState);
     }
 
@@ -149,6 +154,10 @@ public class PipelineState {
     public int hashCode() {
         int result = Objects.hash(blendState_i, depthState_i, logicOp_i, assemblyRasterState, colorMask_i, renderPass);
         result = 31 * result + Arrays.hashCode(attachmentBlendStates);
+        result = 31 * result + Arrays.hashCode(attachmentColorMasks);
+        result = 31 * result + Arrays.hashCode(colorFormats);
+        result = 31 * result + samples;
+        result = 31 * result + smallSampleState.hashCode();
         result = 31 * result + depthStencilState.hashCode();
         return result;
     }
@@ -382,6 +391,13 @@ public class PipelineState {
 
         public static final int FRONT_FACE_OFFSET = CULL_MODE_OFFSET + CULL_MODE_BITS;
         public static final int FRONT_FACE_MASK = 0b1;
+
+        /** Target stores rows in GL order (positive viewport), which reverses the framebuffer winding. */
+        public static final int GL_ROW_ORDER_OFFSET = FRONT_FACE_OFFSET + 1;
+
+        public static boolean decodeGlRowOrder(int state) {
+            return ((state >>> GL_ROW_ORDER_OFFSET) & 1) != 0;
+        }
 
         public static int encode(boolean cull, int glCullFace, int glFrontFace, int topology, int polygonMode) {
             int state = (polygonMode | (topology << TOPOLOGY_OFFSET));

@@ -103,7 +103,7 @@ public final class TargetGpuRouting {
 
         int colorId = register(color);
         int depthId = useDepth ? VkGlTexture.genTextureId() : -1;
-        int framebuffer = VkGlFramebuffer.genFramebufferId();
+        int framebuffer = VkGlFramebuffer.genInternalFramebufferId();
         Storage storage = new Storage(framebuffer, colorId, depthId, color, depth);
         boolean complete = false;
         try {

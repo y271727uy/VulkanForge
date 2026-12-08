@@ -6,14 +6,22 @@ import java.util.*;
 import java.util.regex.*;
 import static org.lwjgl.util.shaderc.Shaderc.*;
 
-/** Small audited GLSL declaration front end plus real shaderc compilation. No global compiler options. */
+/** Audited GLSL front end plus real shaderc compilation. New reflection path is not runtime validated yet. */
 final class GlProgramCompiler implements AutoCloseable {
     static final class Failure extends GlUniformBlocks.Failure { Failure(String message) {super(message);} }
     record Uniform(String name,String type,int count,int offset,int stride,int components,int dimension,
-                   boolean integer,boolean sampler,double[] defaults) { }
+                   boolean integer,boolean sampler,double[] defaults,boolean array,int columns,int rows,int matrixStride,
+                   boolean rowMajor,int glType,int stages,int[] defaultBits) {
+        Uniform { defaults=defaults.clone();defaultBits=defaultBits.clone(); }
+        @Override public double[] defaults(){return defaults.clone();}
+        @Override public int[] defaultBits(){return defaultBits.clone();}
+        public long[] initialBits(){long[] bits=new long[defaultBits.length];for(int i=0;i<bits.length;i++)bits[i]=Integer.toUnsignedLong(defaultBits[i]);return bits;}
+        public int arrayStride(){return array?stride:0;}
+    }
     record Linked(byte[] vertex,byte[] fragment,LinkedHashMap<String,Uniform> uniforms,int size,
                   List<GlShaderProgramStore.Input> inputs,List<GlShaderProgramStore.Sampler> samplers,
-                  List<GlShaderProgramStore.UniformBlock> blocks,List<Integer> blockBindings,String log) { }
+                  List<GlShaderProgramStore.UniformBlock> blocks,List<Integer> blockBindings,
+                  List<GlShaderProgramStore.FragmentOutput> fragmentOutputs,String log,GlProgramReflection.Result reflection) { }
     private record Declaration(String qualifier,String storage,String type,String name,int count,boolean array,Integer location,String initial,int start,int end) { }
     private static final Pattern DECL=Pattern.compile("(?m)^[ \\t]*(?:layout\\s*\\(\\s*location\\s*=\\s*(\\d+)\\s*\\)\\s*)?(?:(flat|smooth|noperspective)\\s+)?(uniform|in|out)\\s+(\\w+)\\s+(\\w+)\\s*(?:\\[\\s*(\\d+)\\s*])?\\s*(?:=\\s*([^;]+))?;");
     private long compiler;
@@ -45,8 +53,16 @@ final class GlProgramCompiler implements AutoCloseable {
             if(type==0x8B31&&GlUniformBlocks.word(preprocessed,"gl_PointSize"))
                 throw new Failure("user gl_PointSize is unsupported; fixed-size points only (1.0), GL_PROGRAM_POINT_SIZE is not supported");
             var audited=declarations(preprocessed); // Audit block layouts before native validation; no guessed layouts.
-            for(var d:audited.ordinary())if(d.location!=null&&(type!=0x8B31||!d.storage.equals("in")))
-                throw new Failure("explicit location is supported only for vertex inputs");
+            for(var d:audited.ordinary())if(d.location!=null) {
+                boolean vertexInput=type==0x8B31&&d.storage.equals("in");
+                boolean fragmentOutput=type==0x8B30&&d.storage.equals("out");
+                if(!vertexInput&&!fragmentOutput)throw new Failure("explicit location is supported only for vertex inputs and fragment outputs");
+                if(fragmentOutput) {
+                    Matcher version=Pattern.compile("(?m)^\\s*#version\\s+(\\d+)").matcher(preprocessed);
+                    if(raised||!version.find()||Integer.parseInt(version.group(1))<330)
+                        throw new Failure("fragment output explicit location requires GLSL 330 or later");
+                }
+            }
             compile(preprocessed,type,false);
             return new Validation(preprocessed,policy+preprocessLog+lastLog,raised);
         } finally {shaderc_compile_options_release(options);}
@@ -113,8 +129,11 @@ final class GlProgramCompiler implements AutoCloseable {
     private static boolean free(boolean[] used,int location,int width) {
         for(int i=location;i<location+width;i++)if(used[i])return false;return true;
     }
-    Linked link(String vertex,String fragment,Map<String,Integer> attributeBindings) {
+    Linked link(String vertex,String fragment,Map<String,Integer> attributeBindings,Map<String,Integer> fragmentBindings) {
         var vertexDeclarations=declarations(vertex);var fragmentDeclarations=declarations(fragment);
+        // Real unoptimized OpenGL artifacts retain GLSL initializer constant bits. Never evaluate GLSL arithmetic in Java.
+        var vertexInitial=GlProgramReflection.initializers(compile(vertex,0x8B31,false));
+        var fragmentInitial=GlProgramReflection.initializers(compile(fragment,0x8B30,false));
         var vd=vertexDeclarations.ordinary();var fd=fragmentDeclarations.ordinary();
         LinkedHashMap<String,GlUniformBlocks.Block> mergedBlocks=new LinkedHashMap<>();
         for(var stage:List.of(vertexDeclarations,fragmentDeclarations))for(var b:stage.blocks()) {
@@ -127,13 +146,22 @@ final class GlProgramCompiler implements AutoCloseable {
                 if(prior.initialBinding()==null&&b.initialBinding()!=null)mergedBlocks.put(b.name(),b);
             }
         }
-        if(mergedBlocks.size()>GlShaderProgramStore.MAX_UNIFORM_BLOCKS)throw new Failure("uniform block count exceeds audited 7-block bound");
+        int stageLimit=net.vulkanmod.gl.GlBufferLimits.MAX_STAGE_UNIFORM_BLOCKS;
+        if(vertexDeclarations.blocks().size()>stageLimit||fragmentDeclarations.blocks().size()>stageLimit)
+            throw new Failure("uniform blocks exceed per-stage bound "+stageLimit);
+        int combinedLimit=net.vulkanmod.gl.GlBufferLimits.MAX_COMBINED_UNIFORM_BLOCKS;
+        if(mergedBlocks.size()>combinedLimit)throw new Failure("uniform blocks exceed aggregate bound "+combinedLimit);
+        if(vertexDeclarations.blocks().size()+fragmentDeclarations.blocks().size()>combinedLimit)
+            throw new Failure("combined shader-stage uniform block uses exceed bound "+combinedLimit);
         if(mergedBlocks.containsKey("GenericUniforms"))throw new Failure("uniform block name GenericUniforms is reserved by compatibility packing");
         LinkedHashMap<String,Declaration> merged=new LinkedHashMap<>();
         for(var list:List.of(vd,fd))for(var d:list)if(d.storage.equals("uniform")) {
             var prior=merged.putIfAbsent(d.name,d);
-            if(prior!=null && (!prior.type.equals(d.type)||prior.count!=d.count))throw new Failure("uniform stage type mismatch: "+d.name);
-            if(prior!=null && prior.initial!=null && d.initial!=null && !Arrays.equals(defaults(prior),defaults(d)))throw new Failure("uniform initializer mismatch: "+d.name);
+            if(prior!=null && (!canonicalType(prior.type).equals(canonicalType(d.type))||prior.count!=d.count||prior.array!=d.array))throw new Failure("uniform stage type mismatch: "+d.name);
+            if(prior!=null && prior.initial!=null && d.initial!=null) {
+                var vi=vertexInitial.get(d.name);var fi=fragmentInitial.get(d.name);
+                if(vi==null||fi==null||!vi.initialized()||!fi.initialized()||!Arrays.equals(vi.bits(),fi.bits()))throw new Failure("native uniform initializer mismatch: "+d.name);
+            }
             if(prior!=null&&prior.initial==null&&d.initial!=null)merged.put(d.name,d);
         }
         LinkedHashMap<String,Integer> varyingLocations=new LinkedHashMap<>();
@@ -149,17 +177,20 @@ final class GlProgramCompiler implements AutoCloseable {
         int size=0;
         StringBuilder block=new StringBuilder("layout(std140,set=0,binding=0) uniform GenericUniforms {\n");
         for(var d:merged.values()) {
-            boolean sampler=d.type.equals("sampler2D");
-            if(d.type.startsWith("sampler")&&!sampler)throw new Failure("unsupported sampler type "+d.type);
-            int dim=dimension(d.type),components=components(d.type),alignment=alignment(d.type);
-            int stride=dim>0?dim*16:components*4;
-            if(d.count>1) {alignment=Math.max(16,alignment);stride=align(stride,16);}
+            GlSamplerType samplerType=GlSamplerType.fromGlsl(d.type);
+            boolean sampler=samplerType!=null;
+            if(d.type.matches("[iu]?sampler.*")&&!sampler)throw new Failure("unsupported sampler type "+d.type);
+            int cols=columns(d.type),rows=rows(d.type),dim=dimension(d.type),components=components(d.type),alignment=alignment(d.type);
+            int stride=cols>0?cols*16:components*4;
+            if(d.array) {alignment=Math.max(16,alignment);stride=align(stride,16);}
             int offset=sampler?0:align(size,alignment);
-            if(sampler&&d.count!=1)throw new Failure("sampler arrays not yet supported");
-            var u=new Uniform(d.name,d.type,d.count,offset,stride,components,dim,integer(d.type),sampler,defaults(d));
+            if(sampler&&d.array)throw new Failure("sampler arrays not yet supported (including arrays of one)");
+            int[] initial=sampler?new int[1]:nativeDefaults(d,vertexInitial,fragmentInitial);
+            var u=new Uniform(d.name,d.type,d.count,offset,stride,components,dim,integer(d.type),sampler,
+                    decodeDefaults(d.type,initial),d.array,cols,rows,cols>0?16:0,false,GlProgramReflection.glType(d.type),0,initial);
             uniforms.put(d.name,u);
-            if(sampler) {int slot=samplers.size();samplers.add(new GlShaderProgramStore.Sampler(slot+1,slot,d.name));}
-            else {block.append("layout(offset=").append(offset).append(") ").append(d.type).append(' ').append(d.name);if(d.count>1)block.append('[').append(d.count).append(']');block.append(";\n");size=offset+stride*d.count;}
+            if(sampler) {int slot=samplers.size();samplers.add(new GlShaderProgramStore.Sampler(slot+1,slot,d.name,samplerType,null,0));}
+            else {block.append("layout(offset=").append(offset).append(") ").append(d.type).append(' ').append(d.name);if(d.array)block.append('[').append(d.count).append(']');block.append(";\n");size=offset+stride*d.count;}
         }
         size=align(size,16);block.append("};\n");
         List<GlShaderProgramStore.Input> inputs=new ArrayList<>();int location=0;
@@ -169,7 +200,7 @@ final class GlProgramCompiler implements AutoCloseable {
             inputs.add(new GlShaderProgramStore.Input(location,d.name,d.type,d.count,d.array));location+=locationWidth(d);
         }
         String prefix= size>0?block.toString():"";
-        for(var sampler:samplers)prefix+="layout(set=0,binding="+sampler.binding()+") uniform sampler2D "+sampler.name()+";\n";
+        for(var sampler:samplers)prefix+="layout(set=0,binding="+sampler.binding()+") uniform "+sampler.type()+" "+sampler.name()+";\n";
         List<GlShaderProgramStore.UniformBlock> blocks=new ArrayList<>();List<Integer> blockBindings=new ArrayList<>();
         Map<String,Integer> descriptors=new LinkedHashMap<>();
         for(var b:mergedBlocks.values()) {
@@ -189,11 +220,92 @@ final class GlProgramCompiler implements AutoCloseable {
             unusedLocation+=input.locationWidth();
         }
         String vs=translate(vertex,vertexDeclarations,prefix,varyingLocations,translatedInputs,true,descriptors);
-        String fs=translate(fragment,fragmentDeclarations,prefix,varyingLocations,translatedInputs,false,descriptors);
+        Map<String,Integer> probeOutputLocations=new LinkedHashMap<>();int probeLocation=0;
+        for(var declaration:fd)if(declaration.storage.equals("out")) {
+            if(!declaration.type.matches("(?:float|int|uint|[iu]?vec[234])"))
+                throw new Failure("unsupported fragment output type: "+declaration.type);
+            probeOutputLocations.put(declaration.name,probeLocation);probeLocation+=declaration.count;
+        }
+        String outputProbe=translate(fragment,fragmentDeclarations,prefix,varyingLocations,translatedInputs,false,descriptors,probeOutputLocations);
+        Map<Integer,GlFragmentOutputReflection.Output> nativeOutputs=reflectOutputs(compile(outputProbe,0x8B30,true,true));
+        List<GlShaderProgramStore.FragmentOutput> fragmentOutputs=allocateOutputs(fd,probeOutputLocations,nativeOutputs,fragmentBindings);
+        Map<String,Integer> outputLocations=new LinkedHashMap<>();
+        for(var output:fragmentOutputs)outputLocations.put(output.name(),output.location());
+        for(var declaration:fd)if(declaration.storage.equals("out")&&!outputLocations.containsKey(declaration.name)) {
+            outputLocations.put(declaration.name,-1); // Preserve references as a private temporary, not an output.
+        }
+        String fs=translate(fragment,fragmentDeclarations,prefix,varyingLocations,translatedInputs,false,descriptors,outputLocations);
         if(size>65536)throw new Failure("generic uniform block exceeds audited 64KiB bound");
+        byte[] vertexLayout=compile(vs,0x8B31,true,false);
+        byte[] fragmentLayout=compile(fs,0x8B30,true,false);
         byte[] vertexBytes=compile(vs,0x8B31,true,true);String vertexLog=lastLog;
-        byte[] fragmentBytes=compile(fs,0x8B30,true);String fragmentLog=lastLog;
-        return new Linked(vertexBytes,fragmentBytes,uniforms,size,activeInputs,samplers,blocks,blockBindings,vertexLog+fragmentLog);
+        byte[] fragmentBytes=compile(fs,0x8B30,true,true);String fragmentLog=lastLog;
+        samplers=activeSamplers(samplers,uniforms,vertexBytes,fragmentBytes);
+        fragmentOutputs=verifyFinalOutputs(fragmentOutputs,reflectOutputs(fragmentBytes));
+        var reflected=reflectLinked(uniforms,samplers,blocks,blockBindings,mergedBlocks,vertexLayout,fragmentLayout,vertexBytes,fragmentBytes);
+        return new Linked(vertexBytes,fragmentBytes,uniforms,size,activeInputs,samplers,reflected.blocks,reflected.bindings,
+                fragmentOutputs,vertexLog+fragmentLog,reflected.reflection);
+    }
+    private static Map<Integer,GlFragmentOutputReflection.Output> reflectOutputs(byte[] bytes) {
+        try {return GlFragmentOutputReflection.reflect(bytes);}
+        catch(IllegalArgumentException failure){throw new Failure(failure.getMessage());}
+    }
+    private static List<GlShaderProgramStore.FragmentOutput> allocateOutputs(List<Declaration> declarations,
+            Map<String,Integer> provisional,Map<Integer,GlFragmentOutputReflection.Output> active,Map<String,Integer> bindings) {
+        Map<String,Integer> assigned=new LinkedHashMap<>();boolean[] used=new boolean[GlShaderProgramStore.MAX_DRAW_BUFFERS];
+        for(int priority=0;priority<3;priority++)for(var d:declarations)if(d.storage.equals("out")) {
+            var nativeOutput=active.get(provisional.get(d.name));if(nativeOutput==null)continue;
+            if(nativeOutput.index()!=0)throw new Failure("dual-source fragment output is unsupported");
+            if(!nativeOutput.type().equals(d.type)||nativeOutput.count()!=d.count||nativeOutput.array()!=d.array)
+                throw new Failure("native fragment output type mismatch: "+d.name);
+            int mode=d.location!=null?0:bindings.containsKey(d.name)?1:2;if(mode!=priority)continue;
+            int count=nativeOutput.count(),location=mode==0?d.location:mode==1?bindings.get(d.name):0;
+            if(mode==2)while(location+count<=used.length&&!free(used,location,count))location++;
+            if(location<0||count>used.length||location>used.length-count)throw new Failure("fragment outputs exceed 8 draw-buffer locations: "+d.name);
+            if(!free(used,location,count))throw new Failure("fragment output location overlap: "+d.name);
+            Arrays.fill(used,location,location+count,true);assigned.put(d.name,location);
+        }
+        List<GlShaderProgramStore.FragmentOutput> result=new ArrayList<>();
+        for(var d:declarations)if(assigned.containsKey(d.name)) {
+            var actual=active.get(provisional.get(d.name));
+            result.add(new GlShaderProgramStore.FragmentOutput(assigned.get(d.name),actual.index(),d.name,
+                    actual.type(),actual.count(),actual.array(),actual.numericType(),actual.components()));
+        }
+        return result;
+    }
+    private static List<GlShaderProgramStore.FragmentOutput> verifyFinalOutputs(List<GlShaderProgramStore.FragmentOutput> planned,
+            Map<Integer,GlFragmentOutputReflection.Output> actual) {
+        if(planned.size()!=actual.size())throw new Failure("fragment output activity changed after assignment");
+        List<GlShaderProgramStore.FragmentOutput> result=new ArrayList<>();
+        for(var expected:planned) {
+            var output=actual.get(expected.location());
+            if(output==null||output.index()!=0||!output.type().equals(expected.type())||
+                    output.count()!=expected.count()||output.array()!=expected.array())throw new Failure("final native fragment output mismatch: "+expected.name());
+            result.add(new GlShaderProgramStore.FragmentOutput(output.location(),output.index(),expected.name(),
+                    output.type(),output.count(),output.array(),output.numericType(),output.components()));
+        }
+        return List.copyOf(result);
+    }
+    private static List<GlShaderProgramStore.Sampler> activeSamplers(List<GlShaderProgramStore.Sampler> declared,
+            LinkedHashMap<String,Uniform> uniforms,byte[] vertex,byte[] fragment) {
+        final Map<Integer,GlSamplerReflection.Image> v,f;
+        try {v=GlSamplerReflection.reflect(vertex);f=GlSamplerReflection.reflect(fragment);}
+        catch(IllegalArgumentException invalid) {throw new Failure(invalid.getMessage());}
+        List<GlShaderProgramStore.Sampler> active=new ArrayList<>();
+        Set<Integer> expected=new HashSet<>();
+        for(var sampler:declared) {
+            expected.add(sampler.binding());
+            var vi=v.get(sampler.binding());var fi=f.get(sampler.binding());
+            if(vi==null&&fi==null) {uniforms.remove(sampler.name());continue;}
+            if(vi!=null&&fi!=null&&!vi.equals(fi))throw new Failure("native sampler stage type mismatch: "+sampler.name());
+            var image=vi!=null?vi:fi;
+            GlSamplerType type=GlSamplerType.fromImage(image);
+            if(type==null||type!=sampler.typeInfo())throw new Failure("native sampler image type mismatch: "+sampler.name()+" "+image);
+            active.add(new GlShaderProgramStore.Sampler(sampler.binding(),sampler.slot(),sampler.name(),type,image,
+                    (vi!=null?1:0)|(fi!=null?16:0)));
+        }
+        if(!expected.containsAll(v.keySet())||!expected.containsAll(f.keySet()))throw new Failure("unmapped native sampler binding");
+        return active;
     }
     private record StageDeclarations(List<Declaration> ordinary,List<GlUniformBlocks.Block> blocks) { }
     private static StageDeclarations declarations(String source) {
@@ -225,6 +337,11 @@ final class GlProgramCompiler implements AutoCloseable {
     }
     private static String translate(String source,StageDeclarations stage,String prefix,Map<String,Integer> varyings,
                                     List<GlShaderProgramStore.Input> inputs,boolean vertex,Map<String,Integer> descriptors) {
+        return translate(source,stage,prefix,varyings,inputs,vertex,descriptors,null);
+    }
+    private static String translate(String source,StageDeclarations stage,String prefix,Map<String,Integer> varyings,
+                                    List<GlShaderProgramStore.Input> inputs,boolean vertex,Map<String,Integer> descriptors,
+                                    Map<String,Integer> outputLocations) {
         StringBuilder result=new StringBuilder();int cursor=0,output=0;
         for(var d:stage.ordinary()) {
             result.append(source,cursor,d.start);cursor=d.end;
@@ -232,10 +349,15 @@ final class GlProgramCompiler implements AutoCloseable {
             int location;
             if(vertex&&d.storage.equals("in"))location=inputs.stream().filter(x->x.name().equals(d.name)).findFirst().orElseThrow().location();
             else if((vertex&&d.storage.equals("out"))||(!vertex&&d.storage.equals("in")))location=varyings.get(d.name);
+            else if(outputLocations!=null)location=outputLocations.get(d.name);
             else {location=output;output+=locationWidth(d);}
-            result.append("layout(location=").append(location).append(") ");
-            if(d.qualifier!=null)result.append(d.qualifier).append(' ');
-            result.append(d.storage).append(' ').append(d.type).append(' ').append(d.name);
+            boolean privateInactive=!vertex&&d.storage.equals("out")&&location<0;
+            if(!privateInactive) {
+                result.append("layout(location=").append(location).append(") ");
+                if(d.qualifier!=null)result.append(d.qualifier).append(' ');
+                result.append(d.storage).append(' ');
+            }
+            result.append(d.type).append(' ').append(d.name);
             if(d.array)result.append('[').append(d.count).append(']');result.append(';');
         }
         result.append(source,cursor,source.length());
@@ -255,46 +377,95 @@ final class GlProgramCompiler implements AutoCloseable {
         return "#version 450\n"+prefix+body;
     }
     private static int align(int value,int alignment) {return (value+alignment-1)/alignment*alignment;}
-    private static int dimension(String type) {return type.matches("mat[234]")?type.charAt(3)-'0':0;}
+    private static int columns(String type){return type.matches("mat[234](?:x[234])?")?type.charAt(3)-'0':0;}
+    private static int rows(String type){int c=columns(type);return c==0?(type.matches("[biu]?vec[234]")?type.charAt(type.length()-1)-'0':1):type.length()>4?type.charAt(5)-'0':c;}
+    private static int dimension(String type){int c=columns(type);return c==rows(type)?c:0;}
     private static int components(String type) {
-        int dimension=dimension(type);if(dimension>0)return dimension*dimension;
+        int c=columns(type);if(c>0)return c*rows(type);
         if(type.matches("[biu]?vec[234]"))return type.charAt(type.length()-1)-'0';
-        if(Set.of("float","int","uint","bool","sampler2D").contains(type))return 1;
+        if(Set.of("float","int","uint","bool").contains(type)||GlSamplerType.fromGlsl(type)!=null)return 1;
         throw new Failure("unsupported uniform/interface type: "+type);
     }
-    private static boolean integer(String type) {return type.equals("int")||type.equals("uint")||type.equals("bool")||type.startsWith("ivec")||type.startsWith("uvec")||type.startsWith("bvec");}
-    private static int alignment(String type) {int dim=dimension(type),n=components(type);return dim>0||n>=3?16:n==2?8:4;}
-    private static int locationWidth(Declaration d) {return (d.type.matches("mat[234](?:x[234])?")?d.type.charAt(3)-'0':1)*d.count;}
-    private static double[] defaults(Declaration declaration) {
-        int n=components(declaration.type)*declaration.count;
-        if(declaration.initial==null)return new double[n];
-        double[] parsed=new ConstantExpression(declaration.initial).parse();
-        int dim=dimension(declaration.type);
-        if(dim>0&&parsed.length==1) {double[] matrix=new double[n];for(int i=0;i<dim;i++)matrix[i*dim+i]=parsed[0];return matrix;}
-        if(parsed.length==1&&n>1) {double[] value=new double[n];Arrays.fill(value,parsed[0]);return value;}
-        if(parsed.length!=n)throw new Failure("initializer component mismatch: "+declaration.name);
-        return parsed;
+    private static boolean integer(String type){return type.equals("int")||type.equals("uint")||type.equals("bool")||type.startsWith("ivec")||type.startsWith("uvec")||type.startsWith("bvec");}
+    private static int alignment(String type){int c=columns(type),n=components(type);return c>0||n>=3?16:n==2?8:4;}
+    private static int locationWidth(Declaration d){return (columns(d.type)>0?columns(d.type):1)*d.count;}
+    private static int[] nativeDefaults(Declaration d,Map<String,GlProgramReflection.Initial> vertex,Map<String,GlProgramReflection.Initial> fragment) {
+        var vi=vertex.get(d.name);var fi=fragment.get(d.name);
+        var initial=vi!=null&&vi.initialized()?vi:fi!=null&&fi.initialized()?fi:null;
+        // A declaration with no initializer has the GL-defined zero initial value. Initialized values must be emitted by shaderc.
+        if(d.initial==null)return new int[components(d.type)*d.count];
+        if(initial==null)throw new Failure("native initializer was not emitted for "+d.name);
+        if(initial.count()!=d.count||initial.array()!=d.array||!initial.type().equals(canonicalType(d.type)))
+            throw new Failure("native initializer type mismatch: "+d.name);
+        int[] bits=initial.bits();if(bits.length!=components(d.type)*d.count)throw new Failure("native initializer size mismatch: "+d.name);
+        return bits;
     }
-    /** Constant constructor/arithmetic evaluator. Unsupported expressions fail linking instead of inventing defaults. */
-    private static final class ConstantExpression {
-        final String text;int index;
-        ConstantExpression(String text) {this.text=text;}
-        double[] parse() {double[] value=expression();space();if(index!=text.length())throw new Failure("unsupported initializer: "+text);return value;}
-        void space(){while(index<text.length()&&Character.isWhitespace(text.charAt(index)))index++;}
-        boolean take(char c){space();if(index<text.length()&&text.charAt(index)==c){index++;return true;}return false;}
-        double[] expression(){double[] left=term();for(;;){if(take('+'))left=op(left,term(),'+');else if(take('-'))left=op(left,term(),'-');else return left;}}
-        double[] term(){double[] left=factor();for(;;){if(take('*'))left=op(left,factor(),'*');else if(take('/'))left=op(left,factor(),'/');else return left;}}
-        double[] factor(){space();if(take('-')){double[] v=factor();for(int i=0;i<v.length;i++)v[i]=-v[i];return v;}if(take('+'))return factor();
-            if(take('(')){double[] v=expression();if(!take(')'))throw new Failure("initializer parenthesis");return v;}
-            space();if(index<text.length()&&Character.isLetter(text.charAt(index))){int start=index;while(index<text.length()&&Character.isLetterOrDigit(text.charAt(index)))index++;String name=text.substring(start,index);
-                if(name.equals("true"))return new double[]{1};if(name.equals("false"))return new double[]{0};
-                if(!take('('))throw new Failure("unsupported initializer identifier "+name);
-                List<Double> values=new ArrayList<>();do{for(double v:expression())values.add(v);}while(take(','));if(!take(')'))throw new Failure("initializer constructor");
-                int components=components(name);if(values.size()==1&&components>1){double[] v=new double[components];if(dimension(name)>0){int dim=dimension(name);for(int i=0;i<dim;i++)v[i*dim+i]=values.get(0);}else Arrays.fill(v,values.get(0));return v;}
-                return values.stream().mapToDouble(Double::doubleValue).toArray();}
-            Matcher number=Pattern.compile("(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?[fFuU]?").matcher(text);number.region(index,text.length());if(!number.lookingAt())throw new Failure("unsupported initializer "+text);
-            String raw=number.group();index=number.end();return new double[]{Double.parseDouble(raw.replaceAll("[fFuU]$",""))};}
-        double[] op(double[] a,double[] b,char op){int n=Math.max(a.length,b.length);if(a.length!=b.length&&a.length!=1&&b.length!=1)throw new Failure("initializer arithmetic size mismatch");double[] r=new double[n];for(int i=0;i<n;i++){double x=a[a.length==1?0:i],y=b[b.length==1?0:i];r[i]=switch(op){case '+'->x+y;case '-'->x-y;case '*'->x*y;default->x/y;};}return r;}
+    private static String canonicalType(String type){return type.matches("mat([234])x\\1")?type.substring(0,4):type;}
+    private static double[] decodeDefaults(String type,int[] bits) {
+        double[] result=new double[bits.length];boolean unsigned=type.equals("uint")||type.startsWith("uvec");
+        boolean signed=integer(type);
+        for(int i=0;i<bits.length;i++)result[i]=unsigned?Integer.toUnsignedLong(bits[i]):signed?bits[i]:Float.intBitsToFloat(bits[i]);
+        return result;
+    }
+    private record Reflected(List<GlShaderProgramStore.UniformBlock> blocks,List<Integer> bindings,GlProgramReflection.Result reflection) { }
+    private static Reflected reflectLinked(LinkedHashMap<String,Uniform> uniforms,List<GlShaderProgramStore.Sampler> samplers,
+            List<GlShaderProgramStore.UniformBlock> planned,List<Integer> bindings,Map<String,GlUniformBlocks.Block> declarations,
+            byte[] vertexLayout,byte[] fragmentLayout,byte[] vertex,byte[] fragment) {
+        var vl=GlProgramReflection.nativeBlocks(vertexLayout);var fl=GlProgramReflection.nativeBlocks(fragmentLayout);
+        Map<Integer,Integer> va=GlProgramReflection.activeCounts(vertex,0),fa=GlProgramReflection.activeCounts(fragment,0);
+        List<GlProgramReflection.ActiveUniform> reflected=new ArrayList<>();
+        Map<String,GlShaderProgramStore.Sampler> samplerByName=new HashMap<>();for(var sampler:samplers)samplerByName.put(sampler.name(),sampler);
+        for(var iterator=uniforms.entrySet().iterator();iterator.hasNext();) {
+            var entry=iterator.next();Uniform u=entry.getValue();int stages;
+            if(u.sampler()) {var sampler=samplerByName.get(u.name());stages=sampler==null?0:sampler.stages();}
+            else {
+                stages=(va.containsKey(u.offset())?1:0)|(fa.containsKey(u.offset())?16:0);
+                var vm=memberAt(vl.get(0),u.offset());var fm=memberAt(fl.get(0),u.offset());
+                if((stages&1)!=0&&vm==null||(stages&16)!=0&&fm==null)throw new Failure("native synthetic uniform layout missing: "+u.name());
+                if(vm!=null)verifyMember(vm,u.type(),u.count(),u.array(),u.offset(),u.stride(),u.columns()>0?16:0);
+                if(fm!=null)verifyMember(fm,u.type(),u.count(),u.array(),u.offset(),u.stride(),u.columns()>0?16:0);
+            }
+            if(stages==0){iterator.remove();continue;}
+            int activeCount=u.array()?Math.max(va.getOrDefault(u.offset(),0),fa.getOrDefault(u.offset(),0)):u.count();
+            if(activeCount<1||activeCount>u.count())throw new Failure("native active uniform array length mismatch: "+u.name());
+            u=new Uniform(u.name(),u.type(),activeCount,u.offset(),u.stride(),u.components(),u.dimension(),u.integer(),u.sampler(),
+                    Arrays.copyOf(u.defaults(),activeCount*u.components()),u.array(),u.columns(),u.rows(),u.matrixStride(),u.rowMajor(),u.glType(),stages,
+                    Arrays.copyOf(u.defaultBits(),activeCount*u.components()));entry.setValue(u);
+            reflected.add(new GlProgramReflection.ActiveUniform(u.array()?u.name()+"[0]":u.name(),u.type(),u.glType(),u.count(),u.array(),-1,-1,-1,-1,false,stages));
+        }
+        List<GlShaderProgramStore.UniformBlock> activeBlocks=new ArrayList<>();List<Integer> activeBindings=new ArrayList<>();
+        List<GlProgramReflection.Block> reflectedBlocks=new ArrayList<>();
+        for(var block:planned) {
+            // std140 guarantees all block members remain active. The unoptimized native Block variables
+            // prove stage presence and layout even where the executable optimizer removed every read.
+            int stages=(vl.containsKey(block.binding())?1:0)|(fl.containsKey(block.binding())?16:0);
+            var layout=vl.get(block.binding());if(layout==null)layout=fl.get(block.binding());
+            if(layout==null||layout.size()!=block.size())throw new Failure("native external uniform block size mismatch: "+block.name());
+            var expected=declarations.get(block.name());int index=activeBlocks.size();List<Integer> indices=new ArrayList<>();
+            for(var declared:expected.members()) {
+                var actual=memberAt(layout,declared.offset());if(actual==null)throw new Failure("native external member missing: "+declared.name());
+                int matrix=columns(declared.type())>0?16:0;
+                verifyMember(actual,declared.type(),declared.count(),declared.array(),declared.offset(),declared.stride(),matrix);
+                var other=vl.get(block.binding())!=null&&fl.get(block.binding())!=null?memberAt(fl.get(block.binding()),declared.offset()):null;
+                if(other!=null)verifyMember(other,declared.type(),declared.count(),declared.array(),declared.offset(),declared.stride(),matrix);
+                // Explicit std140 retains every declared member when the block is active, including unused members.
+                String name=block.name()+"."+actual.name()+(actual.shape().array()?"[0]":"");indices.add(reflected.size());
+                reflected.add(new GlProgramReflection.ActiveUniform(name,declared.type(),GlProgramReflection.glType(declared.type()),actual.shape().count(),actual.shape().array(),
+                        index,actual.offset(),actual.arrayStride(),actual.matrixStride(),actual.rowMajor(),stages));
+            }
+            activeBlocks.add(new GlShaderProgramStore.UniformBlock(index,block.name(),layout.size(),block.binding(),block.members()));
+            activeBindings.add(bindings.get(block.index()));
+            reflectedBlocks.add(new GlProgramReflection.Block(index,block.name(),layout.size(),block.binding(),stages,indices));
+        }
+        return new Reflected(List.copyOf(activeBlocks),List.copyOf(activeBindings),new GlProgramReflection.Result(reflected,reflectedBlocks));
+    }
+    private static GlProgramReflection.Member memberAt(GlProgramReflection.NativeBlock block,int offset) {
+        if(block==null)return null;return block.members().stream().filter(m->m.offset()==offset).findFirst().orElse(null);
+    }
+    private static void verifyMember(GlProgramReflection.Member actual,String type,int count,boolean array,int offset,int stride,int matrixStride) {
+        if(!GlProgramReflection.equivalent(actual.shape(),GlProgramReflection.declaredShape(type,count,array))||actual.offset()!=offset||
+                array&&actual.arrayStride()!=stride||actual.matrixStride()!=matrixStride||actual.rowMajor())
+            throw new Failure("native std140 member layout/type mismatch: "+actual.name());
     }
     @Override public void close(){if(compiler!=0){shaderc_compiler_release(compiler);compiler=0;}}
 }

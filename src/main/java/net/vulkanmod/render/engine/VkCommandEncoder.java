@@ -64,7 +64,7 @@ public class VkCommandEncoder implements CommandEncoder {
     @Nullable
     private EGlProgram lastProgram;
 
-    private int framebufferId = VkGlFramebuffer.genFramebufferId();
+    private int framebufferId = VkGlFramebuffer.genInternalFramebufferId();
 
     protected VkCommandEncoder(VkGpuDevice glDevice) {
         this.device = glDevice;
@@ -801,7 +801,7 @@ public class VkCommandEncoder implements CommandEncoder {
                 VK11.vkCmdBindIndexBuffer(vkCommandBuffer, indexBuffer.buffer.getId(), 0, vkIndexType);
                 net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.DRAWS);
                 { net.vulkanmod.dev.PerformanceProbe.Cpu phase4DrawScope = net.vulkanmod.dev.PerformanceProbe.drawScope(); long commandStart = net.vulkanmod.dev.PerformanceProbe.start(phase4DrawScope);
-                try { VK11.vkCmdDrawIndexed(vkCommandBuffer, vertexCount, instanceCount, firstIndex, vertexOffset, 0); }
+                try { if (Renderer.isDrawReady()) VK11.vkCmdDrawIndexed(vkCommandBuffer, vertexCount, instanceCount, firstIndex, vertexOffset, 0); }
                 finally { net.vulkanmod.dev.PerformanceProbe.stop(phase4DrawScope, commandStart); } }
             }
             else {
@@ -811,13 +811,13 @@ public class VkCommandEncoder implements CommandEncoder {
                     VK11.vkCmdBindIndexBuffer(vkCommandBuffer, autoIndexBuffer.getIndexBuffer().getId(), 0, autoIndexBuffer.getIndexBuffer().indexType.value);
                     net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.DRAWS);
                     { net.vulkanmod.dev.PerformanceProbe.Cpu phase4DrawScope = net.vulkanmod.dev.PerformanceProbe.drawScope(); long commandStart = net.vulkanmod.dev.PerformanceProbe.start(phase4DrawScope);
-                    try { VK11.vkCmdDrawIndexed(vkCommandBuffer, indexCount, instanceCount, firstIndex, vertexOffset, 0); }
+                    try { if (Renderer.isDrawReady()) VK11.vkCmdDrawIndexed(vkCommandBuffer, indexCount, instanceCount, firstIndex, vertexOffset, 0); }
                     finally { net.vulkanmod.dev.PerformanceProbe.stop(phase4DrawScope, commandStart); } }
                 }
                 else {
                     net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.DRAWS);
                     { net.vulkanmod.dev.PerformanceProbe.Cpu phase4DrawScope = net.vulkanmod.dev.PerformanceProbe.drawScope(); long commandStart = net.vulkanmod.dev.PerformanceProbe.start(phase4DrawScope);
-                    try { VK11.vkCmdDraw(vkCommandBuffer, vertexCount, instanceCount, vertexOffset, 0); }
+                    try { if (Renderer.isDrawReady()) VK11.vkCmdDraw(vkCommandBuffer, vertexCount, instanceCount, vertexOffset, 0); }
                     finally { net.vulkanmod.dev.PerformanceProbe.stop(phase4DrawScope, commandStart); } }
                 }
             }

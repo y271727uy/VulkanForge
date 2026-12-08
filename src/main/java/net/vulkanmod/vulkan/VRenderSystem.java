@@ -261,7 +261,8 @@ public abstract class VRenderSystem {
             case GL11.GL_DEPTH_TEST -> enableDepthBackend();
             case GL11.GL_STENCIL_TEST -> { }
             case GL11.GL_CULL_FACE -> enableCullBackend();
-            case GL11.GL_SCISSOR_TEST -> { }
+            case GL11.GL_SCISSOR_TEST -> applyScissorBox();
+            case 0x884F, 0x80A0, 0x8E51, 0x809D, 0x8F9D -> { } // sampler-dependent cube seamless state
             case GL11.GL_POLYGON_OFFSET_FILL -> enablePolygonOffsetBackend();
             case GL11.GL_COLOR_LOGIC_OP -> enableColorLogicOpBackend();
             default -> { return false; }
@@ -278,7 +279,8 @@ public abstract class VRenderSystem {
             case GL11.GL_DEPTH_TEST -> disableDepthBackend();
             case GL11.GL_STENCIL_TEST -> { }
             case GL11.GL_CULL_FACE -> disableCullBackend();
-            case GL11.GL_SCISSOR_TEST -> { }
+            case GL11.GL_SCISSOR_TEST -> Renderer.resetScissor();
+            case 0x884F, 0x80A0, 0x8E51, 0x809D, 0x8F9D -> { } // sampler-dependent cube seamless state
             case GL11.GL_POLYGON_OFFSET_FILL -> disablePolygonOffsetBackend();
             case GL11.GL_COLOR_LOGIC_OP -> disableColorLogicOpBackend();
             default -> { return false; }
@@ -312,6 +314,8 @@ public abstract class VRenderSystem {
     }
 
     public static void setPolygonModeGL(final int mode) {
+        int error=net.vulkanmod.integration.opengl.GlSmallStateDescription.polygonError(GL11.GL_FRONT_AND_BACK,mode,DeviceManager.fillModeNonSolidEnabled());
+        if (error != 0) { COMPAT_STATE.errors().record(error); return; }
         if (!COMPAT_STATE.setPolygonMode(mode)) {
             return;
         }
@@ -323,6 +327,32 @@ public abstract class VRenderSystem {
         };
     }
 
+    public static net.vulkanmod.integration.opengl.GlSmallState.Snapshot captureSmallState() {
+        return COMPAT_STATE.smallState().capture();
+    }
+    /** Scope restoration replays dynamic blend/depth state; static sample state is captured on the next real pipeline bind. */
+    public static void restoreSmallState(net.vulkanmod.integration.opengl.GlSmallState.Snapshot snapshot) {
+        COMPAT_STATE.smallState().restore(snapshot);
+        Renderer.refreshSmallStateDynamic();
+    }
+
+    public static void blendColor(float r,float g,float b,float a) {
+        if (COMPAT_STATE.smallState().setBlendColor(r,g,b,a)) Renderer.refreshSmallStateDynamic();
+    }
+    public static void depthRange(double near,double far) {
+        if (COMPAT_STATE.smallState().setDepthRange(near,far)) Renderer.refreshSmallStateDynamic();
+    }
+    public static void polygonMode(int face,int mode) {
+        if (face != GL11.GL_FRONT_AND_BACK) { COMPAT_STATE.errors().record(0x500); return; }
+        setPolygonModeGL(mode);
+    }
+    public static void pointSize(float size) { COMPAT_STATE.smallState().setPointSize(size); }
+    public static void sampleCoverage(float value,boolean invert) { COMPAT_STATE.smallState().setSampleCoverage(value,invert); }
+    public static void sampleMaski(int word,int mask) { COMPAT_STATE.smallState().setSampleMask(word,mask); }
+    public static void provokingVertex(int mode) { COMPAT_STATE.smallState().setProvokingVertex(mode); }
+    public static void primitiveRestartIndex(int index) { COMPAT_STATE.smallState().setPrimitiveRestartIndex(index); }
+    public static void clampColor(int target,int clamp) { COMPAT_STATE.smallState().setClampColor(target,clamp); }
+
     public static void setLineWidth(final float width) {
         if (canSetLineWidth) {
             Renderer.setLineWidth(width);
@@ -332,6 +362,32 @@ public abstract class VRenderSystem {
     public static void colorMask(boolean b, boolean b1, boolean b2, boolean b3) {
         colorMask = PipelineState.ColorMask.getColorMask(b, b1, b2, b3);
         COMPAT_STATE.setColorMask(b, b1, b2, b3);
+    }
+
+    public static boolean colorMaskIndexed(int index, boolean red, boolean green, boolean blue, boolean alpha) {
+        if (!COMPAT_STATE.setIndexedColorMask(index, red, green, blue, alpha)) return false;
+        if (index == 0) colorMask = COMPAT_STATE.indexedColorMask(0);
+        return true;
+    }
+
+    public static boolean enableCapabilityIndexed(int cap, int index) {
+        return setCapabilityIndexed(cap, index, true);
+    }
+
+    public static boolean disableCapabilityIndexed(int cap, int index) {
+        return setCapabilityIndexed(cap, index, false);
+    }
+
+    private static boolean setCapabilityIndexed(int cap, int index, boolean enabled) {
+        if (!COMPAT_STATE.setIndexedCapability(cap, index, enabled)) return false;
+        if (index == 0) PipelineState.blendInfo.enabled = enabled;
+        return true;
+    }
+
+    public static void restoreIndexedColorState(GlCompatState.IndexedColorState saved) {
+        COMPAT_STATE.restoreIndexedColorState(saved);
+        PipelineState.blendInfo.enabled = COMPAT_STATE.blendEnabled();
+        colorMask = COMPAT_STATE.indexedColorMask(0);
     }
 
     public static int getColorMask() {
@@ -408,18 +464,24 @@ public abstract class VRenderSystem {
         Renderer.setViewport(x, y, width, height);
     }
 
+    /** GL semantics: the box is state; it clips only while GL_SCISSOR_TEST is enabled. */
     public static void setScissorBox(int x, int y, int width, int height) {
         COMPAT_STATE.setScissorBox(x, y, width, height);
-        Renderer.setScissor(x, y, width, height);
+        if (COMPAT_STATE.scissorEnabled()) applyScissorBox();
+    }
+
+    private static void applyScissorBox() {
+        Renderer.setScissor(COMPAT_STATE.scissorX(), COMPAT_STATE.scissorY(),
+                COMPAT_STATE.scissorWidth(), COMPAT_STATE.scissorHeight());
     }
 
     public static void enableScissor() {
         enableCapability(GL11.GL_SCISSOR_TEST);
     }
 
+    /** Disabling the test restores the full-framebuffer scissor (see {@link #disableCapability}). */
     public static void disableScissor() {
         disableCapability(GL11.GL_SCISSOR_TEST);
-        Renderer.resetScissor();
     }
 
     public static void enableColorLogicOp() {

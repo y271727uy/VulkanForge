@@ -1,274 +1,142 @@
 package net.vulkanmod.gl;
 
 import it.unimi.dsi.fastutil.ints.Int2ReferenceOpenHashMap;
-import net.vulkanmod.vulkan.texture.ImageUtil;
-import net.vulkanmod.vulkan.texture.SamplerManager;
-import net.vulkanmod.vulkan.texture.VTextureSelector;
-import net.vulkanmod.vulkan.texture.VulkanImage;
+import net.vulkanmod.integration.opengl.GlFrameSync;
 import net.vulkanmod.vulkan.VRenderSystem;
-import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL30;
+import net.vulkanmod.vulkan.texture.VulkanImage;
 import org.lwjgl.system.MemoryUtil;
-
-import java.nio.ByteBuffer;
-
+import java.nio.IntBuffer;
 import static org.lwjgl.vulkan.VK10.*;
 
-@SuppressWarnings("all")
+/** Context-owned renderbuffer names and actual Vulkan storage. Renderbuffers never bind texture selectors. */
 public class VkGlRenderbuffer {
-    private static int ID_COUNTER = 1;
-    private static final Int2ReferenceOpenHashMap<VkGlRenderbuffer> map = new Int2ReferenceOpenHashMap<>();
-    private static int boundId = 0;
+    private static int next=1;
+    private static final Int2ReferenceOpenHashMap<VkGlRenderbuffer> map=new Int2ReferenceOpenHashMap<>();
     private static VkGlRenderbuffer bound;
-
-    public static int genId() {
-        int id = ID_COUNTER;
-        map.put(id, new VkGlRenderbuffer(id));
-        ID_COUNTER++;
-        return id;
+    private static void error(int value){VRenderSystem.getCompatState().errors().record(value);}
+    public static int genId(){
+        while(next!=0&&map.containsKey(next))next++;
+        if(next==0){error(0x505);return 0;}
+        int id=next++;map.put(id,new VkGlRenderbuffer(id));return id;
     }
-
-    public static void bindRenderbuffer(int target, int id) {
-        boundId = id;
-        bound = map.get(id);
+    public static boolean isRenderbuffer(int id){var r=map.get(id);return r!=null&&r.created;}
+    public static void genRenderbuffers(int count,long out){
+        if(count<0||count>0&&out==0){error(0x501);return;}
+        for(int i=0;i<count;i++)MemoryUtil.memPutInt(out+4L*i,genId());
+    }
+    public static void bindRenderbuffer(int target,int id){
+        if(target!=0x8D41){error(0x500);return;}
+        VkGlRenderbuffer r=id==0?null:map.get(id);
+        if(id!=0&&r==null){error(0x502);return;}
+        bound=r;if(r!=null)r.created=true;
         VRenderSystem.getCompatState().bindRenderbuffer(id);
-
-        if (id <= 0)
-            return;
-
-        if (bound == null)
-            throw new NullPointerException("bound texture is null");
-
-        VulkanImage vulkanImage = bound.vulkanImage;
-        if (vulkanImage != null)
-            VTextureSelector.bindTexture(vulkanImage);
     }
-
-    public static void deleteRenderbuffer(int i) {
-        VkGlRenderbuffer renderbuffer = map.remove(i);
-        if (renderbuffer != null && renderbuffer.vulkanImage != null) {
-            VkGlFramebuffer.onGlObjectDeleted(renderbuffer.vulkanImage);
-        }
+    public static void deleteRenderbuffer(int id){
+        VkGlRenderbuffer r=map.get(id);if(r==null)return;
+        var state=VRenderSystem.getCompatState();int drawId=state.drawFramebuffer(),readId=state.readFramebuffer();
+        Runnable delete=()->{
+            map.remove(id);
+            if(bound==r){bound=null;VRenderSystem.getCompatState().bindRenderbuffer(0);}
+            VkGlFramebuffer.onGlNamedObjectDeleted(0x8D41,id,r,r.vulkanImage,true,drawId,readId);
+        };
+        if(r.vulkanImage==null){delete.run();return;}
+        complete(delete);
     }
-
-    public static VkGlRenderbuffer getRenderbuffer(int id) {
-        return map.get(id);
+    public static void deleteRenderbuffers(int count,long names){
+        if(count<0||count>0&&names==0){error(0x501);return;}
+        for(int i=0;i<count;i++)deleteRenderbuffer(MemoryUtil.memGetInt(names+4L*i));
     }
-
-    public static void renderbufferStorage(int target, int internalFormat, int width, int height) {
-        if (width == 0 || height == 0)
-            return;
-
-        bound.internalFormat = internalFormat;
-
-        bound.allocateIfNeeded(width, height, internalFormat);
+    public static VkGlRenderbuffer getRenderbuffer(int id){return map.get(id);}
+    public static VkGlRenderbuffer getBound(){return bound;}
+    public static void renderbufferStorage(int target,int internalFormat,int width,int height){renderbufferStorageMultisample(target,0,internalFormat,width,height);}
+    public static void renderbufferStorageMultisample(int target,int samples,int internalFormat,int width,int height){
+        if(target!=0x8D41){error(0x500);return;}
+        if(samples<0||width<0||height<0){error(0x501);return;}
+        VkGlRenderbuffer r=bound;if(r==null){error(0x502);return;}
+        int maximum=maxRenderbufferSize();if(maximum==0)return;
+        if(width>maximum||height>maximum){error(0x501);return;}
+        int format;
+        try{format=storageFormat(internalFormat);}catch(IllegalArgumentException|IllegalStateException bad){error(0x500);return;}
+        int usage=VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|
+                (VulkanImage.isDepthOrStencilFormat(format)?VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT:VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+        int selected=VulkanImage.chooseSupportedSampleCount(samples,VulkanImage.supportedSampleCounts(format,VK_IMAGE_VIEW_TYPE_2D,usage,Math.max(1,width),Math.max(1,height),1,1,1));
+        if(selected==0){error(0x501);return;}
+        complete(()->{
+            VulkanImage replacement=width==0||height==0?null:new VulkanImage.Builder(width,height).setFormat(format).setSamples(selected).setMipLevels(1).setUsage(usage).setName("GlRenderbuffer "+r.id).createVulkanImage();
+            VulkanImage old=r.vulkanImage;
+            r.vulkanImage=replacement;r.internalFormat=internalFormat;r.width=width;r.height=height;r.samples=samples==0?0:selected;
+            VkGlFramebuffer.onImageReplaced(old,replacement);
+        });
     }
-
-    public static void texParameteri(int target, int pName, int param) {
-        if (target != GL11.GL_TEXTURE_2D)
-            throw new UnsupportedOperationException();
-
-        switch (pName) {
-            case GL30.GL_TEXTURE_MAX_LEVEL -> bound.setMaxLevel(param);
-            case GL30.GL_TEXTURE_MAX_LOD -> bound.setMaxLod(param);
-            case GL30.GL_TEXTURE_MIN_LOD -> {}
-            case GL30.GL_TEXTURE_LOD_BIAS -> {}
-
-            case GL11.GL_TEXTURE_MAG_FILTER -> bound.setMagFilter(param);
-            case GL11.GL_TEXTURE_MIN_FILTER -> bound.setMinFilter(param);
-
-            default -> {
-            }
-        }
-
-        // NOTE: renderbuffer parity work is still pending
-    }
-
-    public static int getTexLevelParameter(int target, int level, int pName) {
-        if (bound == null || target == GL11.GL_TEXTURE_2D)
-            return -1;
-
-        return switch (pName) {
-            case GL11.GL_TEXTURE_INTERNAL_FORMAT -> GlUtil.getGlFormat(bound.vulkanImage.format);
-            case GL11.GL_TEXTURE_WIDTH -> bound.vulkanImage.width;
-            case GL11.GL_TEXTURE_HEIGHT -> bound.vulkanImage.height;
-
-            default -> -1;
+    private static int storageFormat(int internal){
+        return switch(internal){
+            case 0x8058->VK_FORMAT_R8G8B8A8_UNORM;case 0x8C43->VK_FORMAT_R8G8B8A8_SRGB;
+            case 0x8229->VK_FORMAT_R8_UNORM;case 0x822B->VK_FORMAT_R8G8_UNORM;
+            case 0x8814->VK_FORMAT_R32G32B32A32_SFLOAT;case 0x881A->VK_FORMAT_R16G16B16A16_SFLOAT;
+            case 0x822E->VK_FORMAT_R32_SFLOAT;case 0x8230->VK_FORMAT_R32G32_SFLOAT;
+            case 0x8D70->VK_FORMAT_R32G32B32A32_UINT;case 0x8D82->VK_FORMAT_R32G32B32A32_SINT;
+            case 0x8D7C->VK_FORMAT_R8G8B8A8_UINT;case 0x8D8E->VK_FORMAT_R8G8B8A8_SINT;
+            case 0x8236->VK_FORMAT_R32_UINT;case 0x8235->VK_FORMAT_R32_SINT;
+            default->GlUtil.vulkanFormat(internal);
         };
     }
-
-    public static void generateMipmap(int target) {
-        if (target != GL11.GL_TEXTURE_2D)
-            throw new UnsupportedOperationException();
-
-        bound.generateMipmaps();
+    /** Device-backed global upper bound over formats this renderbuffer implementation can allocate. */
+    public static int maxSamples(){
+        int mask=0;
+        for(int format:new int[]{VK_FORMAT_R8G8B8A8_UNORM,VK_FORMAT_R32G32B32A32_SFLOAT,VK_FORMAT_R32G32B32A32_UINT,VK_FORMAT_D16_UNORM,VK_FORMAT_D24_UNORM_S8_UINT,VK_FORMAT_D32_SFLOAT,VK_FORMAT_S8_UINT}){
+            int usage=VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|(VulkanImage.isDepthOrStencilFormat(format)?VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT:VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+            mask|=VulkanImage.supportedSampleCounts(format,VK_IMAGE_VIEW_TYPE_2D,usage,1,1,1,1,1);
+        }
+        if(mask==0){error(0x502);return 0;}return Integer.highestOneBit(mask);
+    }
+    public static int maxRenderbufferSize(){
+        var properties=net.vulkanmod.vulkan.device.DeviceManager.deviceProperties;
+        if(properties==null){error(0x502);return 0;}
+        var limits=properties.limits();return Math.min(limits.maxImageDimension2D(),Math.min(limits.maxFramebufferWidth(),limits.maxFramebufferHeight()));
     }
 
-    public static void setVulkanImage(int id, VulkanImage vulkanImage) {
-        VkGlRenderbuffer texture = map.get(id);
-        texture.setVulkanImage(vulkanImage);
+    private static void complete(Runnable op){
+        try{GlFrameSync.submitAndWait(()->{op.run();return null;});}
+        catch(IllegalArgumentException|IllegalStateException failure){error(0x502);}
+        catch(OutOfMemoryError failure){error(0x505);}
     }
-
-    public static VkGlRenderbuffer getBound() {
-        return bound;
+    public static Integer parameterValue(int target,int pname){
+        if(target!=0x8D41){error(0x500);return null;}
+        if(bound==null){error(0x502);return null;}
+        return switch(pname){
+            case 0x8D42->bound.width;case 0x8D43->bound.height;case 0x8D44->bound.internalFormat;case 0x8CAB->bound.samples;
+            case 0x8D50->componentBits(bound.vulkanImage,0);case 0x8D51->componentBits(bound.vulkanImage,1);
+            case 0x8D52->componentBits(bound.vulkanImage,2);case 0x8D53->componentBits(bound.vulkanImage,3);
+            case 0x8D54->depthBits(bound.vulkanImage);case 0x8D55->stencilBits(bound.vulkanImage);
+            default->{error(0x500);yield null;}
+        };
     }
-
-    final int id;
+    public static int getRenderbufferParameteri(int target,int pname){Integer v=parameterValue(target,pname);return v==null?0:v;}
+    public static boolean getRenderbufferParameteriv(int target,int pname,long out){Integer v=parameterValue(target,pname);if(v==null)return false;if(out==0){error(0x501);return false;}MemoryUtil.memPutInt(out,v);return true;}
+    public static boolean getRenderbufferParameteriv(int target,int pname,int[] out){Integer v=parameterValue(target,pname);if(v==null)return false;if(out==null||out.length==0){error(0x501);return false;}out[0]=v;return true;}
+    public static boolean getRenderbufferParameteriv(int target,int pname,IntBuffer out){Integer v=parameterValue(target,pname);if(v==null)return false;if(out==null||out.isReadOnly()||!out.hasRemaining()){error(0x501);return false;}out.put(out.position(),v);return true;}
+    static int componentBits(VulkanImage image,int component){
+        if(image==null||VulkanImage.isDepthOrStencilFormat(image.format))return 0;
+        int channels=switch(image.format){case VK_FORMAT_R8_UNORM,VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32_UINT,VK_FORMAT_R32_SINT->1;case VK_FORMAT_R8G8_UNORM,VK_FORMAT_R32G32_SFLOAT->2;case VK_FORMAT_R8G8B8_UNORM,VK_FORMAT_R8G8B8_SRGB,VK_FORMAT_B8G8R8_UNORM,VK_FORMAT_B8G8R8_SRGB->3;default->4;};
+        if(component>=channels)return 0;
+        return switch(image.format){case VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32G32_SFLOAT,VK_FORMAT_R32G32B32A32_SFLOAT,VK_FORMAT_R32_UINT,VK_FORMAT_R32_SINT,VK_FORMAT_R32G32B32A32_UINT,VK_FORMAT_R32G32B32A32_SINT->32;case VK_FORMAT_R16G16B16A16_SFLOAT->16;default->8;};
+    }
+    static int depthBits(VulkanImage image){if(image==null)return 0;return switch(image.format){case VK_FORMAT_D16_UNORM,VK_FORMAT_D16_UNORM_S8_UINT->16;case VK_FORMAT_X8_D24_UNORM_PACK32,VK_FORMAT_D24_UNORM_S8_UINT->24;case VK_FORMAT_D32_SFLOAT,VK_FORMAT_D32_SFLOAT_S8_UINT->32;default->0;};}
+    static int stencilBits(VulkanImage image){return image!=null&&VulkanImage.isStencilFormat(image.format)?8:0;}
+    public final int id;
     VulkanImage vulkanImage;
-    int internalFormat;
-
-    boolean needsUpdate = false;
-    int maxLevel = 0;
-    int maxLod = 0;
-    int minFilter = GL11.GL_LINEAR, magFilter = GL11.GL_LINEAR;
-
-    public VkGlRenderbuffer(int id) {
-        this.id = id;
+    int internalFormat=0x1908;
+    private boolean created;
+    private int width,height,samples;
+    public VkGlRenderbuffer(int id){this.id=id;}
+    public VulkanImage getVulkanImage(){return vulkanImage;}
+    public int width(){return width;}public int height(){return height;}public int samples(){return samples;}
+    public static void setVulkanImage(int id,VulkanImage image){var r=map.get(id);if(r==null){error(0x502);return;}r.setVulkanImage(image);}
+    public void setVulkanImage(VulkanImage image){
+        complete(()->{VulkanImage old=vulkanImage;vulkanImage=image;created=true;width=image==null?0:image.width;height=image==null?0:image.height;samples=image==null||image.samples==1?0:image.samples;VkGlFramebuffer.onImageReplaced(old,image);});
     }
-
-    void allocateIfNeeded(int width, int height, int format) {
-        int vkFormat = GlUtil.vulkanFormat(format);
-
-        needsUpdate |= vulkanImage == null ||
-                vulkanImage.width != width || vulkanImage.height != height ||
-                vkFormat != vulkanImage.format;
-
-        if (needsUpdate) {
-            allocateImage(width, height, vkFormat);
-            updateSampler();
-
-            needsUpdate = false;
-        }
-    }
-
-    void allocateImage(int width, int height, int vkFormat) {
-        VulkanImage oldImage = this.vulkanImage;
-        VulkanImage newImage;
-
-        if (VulkanImage.isDepthOrStencilFormat(vkFormat))
-            newImage = VulkanImage.createDepthImage(vkFormat,
-                    width, height,
-                    VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
-                            | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-                    false, true);
-        else
-            newImage = new VulkanImage.Builder(width, height)
-                    .setMipLevels(maxLevel + 1)
-                    .setFormat(vkFormat)
-                    .addUsage(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
-                    .createVulkanImage();
-
-        this.vulkanImage = newImage;
-        VkGlFramebuffer.onImageReplaced(oldImage, newImage);
-
-        VTextureSelector.bindTexture(this.vulkanImage);
-    }
-
-    void updateSampler() {
-        if (vulkanImage == null)
-            return;
-
-        int addressMode = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-        int vkMagFilter, vkMinFilter, mipmapMode;
-
-        switch (minFilter) {
-            case GL11.GL_LINEAR_MIPMAP_LINEAR, GL11.GL_LINEAR -> {
-                vkMinFilter = VK_FILTER_LINEAR; mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
-            }
-            case GL11.GL_LINEAR_MIPMAP_NEAREST -> {
-                vkMinFilter = VK_FILTER_LINEAR; mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
-            }
-            case GL11.GL_NEAREST_MIPMAP_NEAREST, GL11.GL_NEAREST -> {
-                vkMinFilter = VK_FILTER_NEAREST; mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
-            }
-            case GL11.GL_NEAREST_MIPMAP_LINEAR -> {
-                vkMinFilter = VK_FILTER_NEAREST; mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
-            }
-            default -> throw new IllegalStateException("Unexpected min filter value: %d".formatted(minFilter));
-        }
-
-        vkMagFilter = switch (magFilter) {
-            case GL11.GL_LINEAR -> VK_FILTER_LINEAR;
-            case GL11.GL_NEAREST -> VK_FILTER_NEAREST;
-            default -> throw new IllegalStateException("Unexpected mag filter value: %d".formatted(magFilter));
-        };
-
-        long sampler = SamplerManager.getSampler(addressMode, addressMode, vkMinFilter, vkMagFilter, mipmapMode, maxLod, false, 0, -1);
-
-        vulkanImage.setSampler(sampler);
-    }
-
-    private void uploadImage(ByteBuffer pixels) {
-        int width = this.vulkanImage.width;
-        int height = this.vulkanImage.height;
-
-        if (internalFormat == GL11.GL_RGB && vulkanImage.format == VK_FORMAT_R8G8B8A8_UNORM) {
-            ByteBuffer RGBA_buffer = GlUtil.RGBtoRGBA_buffer(pixels);
-            this.vulkanImage.uploadSubTextureAsync(0, width, height, 0, 0, 0, 0, 0, RGBA_buffer);
-            MemoryUtil.memFree(RGBA_buffer);
-        } else
-            this.vulkanImage.uploadSubTextureAsync(0, width, height, 0, 0, 0, 0, 0, pixels);
-
-    }
-
-    void generateMipmaps() {
-        // NOTE: this path still needs targeted coverage
-        ImageUtil.generateMipmaps(vulkanImage);
-    }
-
-    void setMaxLevel(int l) {
-        if (l < 0)
-            throw new IllegalStateException("max level cannot be < 0.");
-
-        if (maxLevel != l) {
-            maxLevel = l;
-            needsUpdate = true;
-        }
-    }
-
-    void setMaxLod(int l) {
-        if (l < 0)
-            throw new IllegalStateException("max level cannot be < 0.");
-
-        if (maxLod != l) {
-            maxLod = l;
-            updateSampler();
-        }
-    }
-
-    void setMagFilter(int v) {
-        switch (v) {
-            case GL11.GL_LINEAR, GL11.GL_NEAREST -> {
-            }
-
-            default -> throw new IllegalArgumentException("illegal mag filter value: " + v);
-        }
-
-        this.magFilter = v;
-        updateSampler();
-    }
-
-    void setMinFilter(int v) {
-        switch (v) {
-            case GL11.GL_LINEAR, GL11.GL_NEAREST,
-                 GL11.GL_LINEAR_MIPMAP_LINEAR, GL11.GL_NEAREST_MIPMAP_LINEAR,
-                 GL11.GL_LINEAR_MIPMAP_NEAREST, GL11.GL_NEAREST_MIPMAP_NEAREST -> {
-            }
-
-            default -> throw new IllegalArgumentException("illegal min filter value: " + v);
-        }
-
-        this.minFilter = v;
-        updateSampler();
-    }
-
-    public VulkanImage getVulkanImage() {
-        return vulkanImage;
-    }
-
-    public void setVulkanImage(VulkanImage vulkanImage) {
-        this.vulkanImage = vulkanImage;
-        this.maxLevel = Math.max(vulkanImage.mipLevels - 1, 0);
-        this.updateSampler();
-    }
+    /** These obsolete internal texture-like entry points have no renderbuffer counterpart in GL core. */
+    public static void texParameteri(int target,int pname,int value){error(0x500);}
+    public static int getTexLevelParameter(int target,int level,int pname){error(0x500);return 0;}
+    public static void generateMipmap(int target){error(0x500);}
 }

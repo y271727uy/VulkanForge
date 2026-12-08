@@ -28,6 +28,15 @@ public class ImageDescriptor implements Descriptor {
     private int layout;
     private int mipLevel = -1;
     private ImageDescriptor[] storagePeers;
+    private net.vulkanmod.integration.opengl.GlSamplerParameters compatibilityTextureParameters;
+    private boolean compatibilityIdentitySwizzle = true;
+
+    /** Prepared only by the GL program owner; MC's legacy zero-sampler path stays unchanged. */
+    public void setCompatibilityTextureParameters(net.vulkanmod.integration.opengl.GlSamplerParameters parameters,
+                                                   boolean identitySwizzle) {
+        this.compatibilityTextureParameters = parameters;
+        this.compatibilityIdentitySwizzle = identitySwizzle;
+    }
 
     public ImageDescriptor(int binding, String type, String name, int imageIdx) {
         this(binding, type, name, imageIdx, false);
@@ -147,20 +156,65 @@ public class ImageDescriptor implements Descriptor {
     }
 
     public long getSampler(VulkanImage image) {
+        if (!useSampler) return 0L;
+        return net.vulkanmod.integration.opengl.GlSamplerBindings.require(tryResolveSampler(image));
+    }
+
+    /** Returns zero after recording a GL error; custom prepare can preflight without throwing. */
+    public long tryResolveSampler(VulkanImage image) {
         long perfStart = PerformanceProbe.start(PerformanceProbe.Cpu.SAMPLERS);
         try {
-
-        VTextureSelector.SampledView sampledView = this.getSampledView();
-        if (sampledView != null) {
-            return sampledView.sampler();
-        }
-        return "sampler2DShadow".equals(this.qualifier) && VulkanImage.isDepthOrStencilFormat(image.format)
-                ? image.getDepthCompareSampler() : image.getSampler();
-    
+            var selectedView = getSampledView();
+            long legacy = selectedView != null ? selectedView.sampler()
+                    : this.qualifier.endsWith("Shadow") && VulkanImage.isDepthOrStencilFormat(image.format)
+                    ? image.getDepthCompareSampler() : image.getSampler();
+            var state = net.vulkanmod.vulkan.VRenderSystem.getCompatState();
+            var source = VTextureSelector.getSamplingSource(this.imageIdx);
+            int unit = source.glUnit();
+            var objects = state.samplers();
+            // Preserve legacy MC behavior exactly while no GL sampler overrides
+            // this source unit; no device query or new sampler creation needed.
+            if (!source.compatibilityProgram() && (unit == -1 || unit >= 0 && unit < objects.unitCount() && objects.binding(unit) == 0)) {
+                return net.vulkanmod.integration.opengl.GlSamplerBindings.resolve(objects, unit, qualifier,
+                        null, legacy, (parameters, info) -> 0L, state.errors()::record);
+            }
+            if (unit < 0 || unit >= objects.unitCount()) {
+                state.errors().record(net.vulkanmod.integration.opengl.GlCompatErrors.GL_INVALID_OPERATION);
+                return 0L;
+            }
+            var device = net.vulkanmod.vulkan.device.DeviceManager.physicalDevice;
+            var properties = net.vulkanmod.vulkan.device.DeviceManager.deviceProperties;
+            if (device == null || properties == null) {
+                state.errors().record(net.vulkanmod.integration.opengl.GlCompatErrors.GL_INVALID_OPERATION);
+                return 0L;
+            }
+            try (org.lwjgl.system.MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) {
+                var format = org.lwjgl.vulkan.VkFormatProperties.calloc(stack);
+                vkGetPhysicalDeviceFormatProperties(device, image.format, format);
+                int count = selectedView != null ? selectedView.mipLevelCount()
+                        : mipLevel == -1 ? image.mipLevels : 1;
+                var info = new net.vulkanmod.integration.opengl.GlSamplerBindings.ImageInfo(
+                        image.format, image.viewType, count, format.optimalTilingFeatures(),
+                        !source.compatibilityProgram() || compatibilityIdentitySwizzle,
+                        image.arrayLayers,image.depth,state.cubeMapSeamless());
+                float biasLimit = properties.limits().maxSamplerLodBias();
+                net.vulkanmod.integration.opengl.GlSamplerBindings.SamplerFactory factory = (parameters, imageInfo) ->
+                        net.vulkanmod.vulkan.texture.SamplerManager.getCompatSampler(parameters,
+                                imageInfo.format(), imageInfo.mipLevels(),
+                                net.vulkanmod.integration.opengl.GlSamplerBindings.isIntegerFormat(imageInfo.format()),
+                                biasLimit, biasLimit, state.errors()::record);
+                if (source.compatibilityProgram() && objects.binding(unit) == 0) {
+                    return net.vulkanmod.integration.opengl.GlSamplerBindings.resolveParameters(
+                            compatibilityTextureParameters,qualifier,info,factory,state.errors()::record);
+                }
+                return net.vulkanmod.integration.opengl.GlSamplerBindings.resolve(objects, unit, qualifier,
+                        info, legacy, factory, state.errors()::record);
+            }
         } finally {
             PerformanceProbe.stop(PerformanceProbe.Cpu.SAMPLERS, perfStart);
         }
     }
+
 
     @org.jetbrains.annotations.Nullable
     public VTextureSelector.SampledView getSampledView() {

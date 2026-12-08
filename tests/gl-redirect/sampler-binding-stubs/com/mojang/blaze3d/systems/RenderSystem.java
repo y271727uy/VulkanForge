@@ -1,0 +1,1 @@
+package com.mojang.blaze3d.systems; public final class RenderSystem {private static final int[] ids=new int[96]; public static int getShaderTexture(int i){return ids[i];} public static void setShaderTexture(int i,int id){ids[i]=id;} }

@@ -33,6 +33,49 @@ public abstract class SamplerManager {
     static final float MIP_BIAS = -0.5f;
 
     static final Object2LongMap<SamplerInfo> SAMPLERS = new Object2LongOpenHashMap<>();
+    private static final java.util.Map<net.vulkanmod.integration.opengl.GlSamplerDescription, Long> COMPAT_SAMPLERS = new java.util.HashMap<>();
+
+    /** GL-specific cache. A zero return is a rejected draw, never a legacy sampler fallback. */
+    public static long getCompatSampler(net.vulkanmod.integration.opengl.GlSamplerParameters parameters,
+            int imageFormat, int viewMipLevels, boolean integerImage,
+            float glMaxLodBias, float vkMaxLodBias) {
+        return getCompatSampler(parameters, imageFormat, viewMipLevels, integerImage,
+                glMaxLodBias, vkMaxLodBias,
+                error -> net.vulkanmod.vulkan.VRenderSystem.getCompatState().errors().record(error));
+    }
+
+    public static long getCompatSampler(net.vulkanmod.integration.opengl.GlSamplerParameters parameters,
+            int imageFormat, int viewMipLevels, boolean integerImage,
+            float glMaxLodBias, float vkMaxLodBias, java.util.function.IntConsumer errors) {
+        var description = net.vulkanmod.integration.opengl.GlSamplerDescription.describe(parameters,
+                imageFormat, viewMipLevels, integerImage, glMaxLodBias, vkMaxLodBias, errors);
+        if (description == null) return 0L;
+        Long cached = COMPAT_SAMPLERS.get(description);
+        if (cached != null) return cached;
+        if (DeviceManager.deviceProperties == null || getVkDevice() == null) {
+            errors.accept(0x502); return 0L;
+        }
+        // Both caches allocate the same device resource. Do not exceed Vulkan's
+        // hard allocation limit and rely on a driver failure to detect it.
+        long maxSamplers = Integer.toUnsignedLong(DeviceManager.deviceProperties.limits().maxSamplerAllocationCount());
+        if ((long) SAMPLERS.size() + COMPAT_SAMPLERS.size() >= maxSamplers) {
+            errors.accept(0x505); return 0L;
+        }
+        try (MemoryStack stack = stackPush()) {
+            VkSamplerCreateInfo info = description.createInfo(stack);
+            LongBuffer handle = stack.mallocLong(1);
+            net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.SAMPLER_CREATE);
+            int result = vkCreateSampler(getVkDevice(), info, null, handle);
+            if (result != VK_SUCCESS) {
+                errors.accept(result == VK_ERROR_OUT_OF_HOST_MEMORY || result == VK_ERROR_OUT_OF_DEVICE_MEMORY ? 0x505 : 0x502);
+                return 0L;
+            }
+            long sampler = handle.get(0);
+            COMPAT_SAMPLERS.put(description, sampler);
+            return sampler;
+        }
+    }
+
 
     public static long getSampler(boolean clamp, boolean linearFiltering, int maxLod) {
         return getSampler(clamp, linearFiltering, maxLod, false, 0);
@@ -159,6 +202,10 @@ public abstract class SamplerManager {
         for (long id : SAMPLERS.values()) {
             vkDestroySampler(DeviceManager.vkDevice, id, null);
         }
+        for (long id : COMPAT_SAMPLERS.values()) {
+            vkDestroySampler(DeviceManager.vkDevice, id, null);
+        }
+        COMPAT_SAMPLERS.clear();
     }
 
     public static class SamplerInfo {

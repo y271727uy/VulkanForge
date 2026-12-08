@@ -9,7 +9,19 @@ public final class VRenderSystem {
     public static void setPrimitiveTopologyGL(int mode){topology=mode;}
     public static final class CompatState {
         private final GlCompatErrors errors=new GlCompatErrors();
+        private final net.vulkanmod.integration.opengl.GlVertexAttributeConstants vertexAttributes=new net.vulkanmod.integration.opengl.GlVertexAttributeConstants(errors::record);
+        public net.vulkanmod.integration.opengl.GlVertexAttributeConstants vertexAttributes(){return vertexAttributes;}
+        private long drawStateVersion;
+        public void markDrawStateChanged(){drawStateVersion++;}
+        public long drawStateVersion(){return drawStateVersion;}
         private int arrayBuffer,elementArrayBuffer,vertexArray,program;
+        public int provokingConvention=0x8E4E;
+        public int provokingVertex(){return provokingConvention;}
+        public boolean restartEnabled;
+        public int restartIndex;
+        public boolean primitiveRestartEnabled(){return restartEnabled;}
+        public int primitiveRestartIndex(){return restartIndex;}
+        public int maxDrawBuffers(){return 8;}
         public GlCompatErrors errors(){return errors;}
         public void bindArrayBuffer(int value){arrayBuffer=value;}
         public int arrayBuffer(){return arrayBuffer;}
