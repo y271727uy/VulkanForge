@@ -227,7 +227,7 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
             }
 
             if (!Renderer.isRecording()) {
-                Renderer.getInstance().beginFrame();
+                Renderer.getInstance().beginFrameOnDemand();
             }
             Renderer.getInstance().getMainPass().rebindMainTarget();
             Renderer.resetViewport();
@@ -236,7 +236,7 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
             // beginFrame may recreate the swapchain and resize this post target recursively.
             // Resolve frameBufferId only after that lifecycle work has finished.
             if (!Renderer.isRecording() && !Renderer.getInstance().isRecreatingSwapChain()) {
-                Renderer.getInstance().beginFrame();
+                Renderer.getInstance().beginFrameOnDemand();
             }
             VkGlFramebuffer.bindFramebuffer(GL30.GL_FRAMEBUFFER, this.frameBufferId);
         }

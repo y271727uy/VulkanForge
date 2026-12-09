@@ -434,9 +434,30 @@ public class Renderer {
         }
     }
 
+    /**
+     * True while the recording frame was opened on demand ({@link #beginFrameOnDemand}) by work before Minecraft's own
+     * frame start, e.g. a screen binding a render target during the client tick.
+     */
+    private boolean frameOpenedOnDemand;
+
+    /** Opens a frame for GPU work issued before Minecraft's own frame start (render target binds, render passes). */
+    public void beginFrameOnDemand() {
+        beginFrame();
+        if (this.recordingCmds) this.frameOpenedOnDemand = true;
+    }
+
     public void beginFrame() {
         if (Vulkan.isShuttingDown()) {
             skipRendering = true;
+            return;
+        }
+
+        // Minecraft's frame start while an on-demand frame is still open: keep recording into it. Ending it here
+        // (the recursion path below) presented a frame that held only the begin-of-frame clear, since the GUI had
+        // not been drawn yet: a full-screen white (menus) / black (world) flash whenever a new screen bound a
+        // render target during its init, lasting as long as that screen's slow first frame.
+        if (this.frameOpenedOnDemand && this.recordingCmds && this.recursion == 1) {
+            this.frameOpenedOnDemand = false;
             return;
         }
 
@@ -564,6 +585,7 @@ public class Renderer {
             return;
         }
         this.recursion--;
+        this.frameOpenedOnDemand = false;
 
         Profiler p = Profiler.getMainProfiler();
         p.push("End_rendering");
@@ -937,8 +959,10 @@ public class Renderer {
             }
             MemoryManager.getInstance().drainCompletedSubmission(frameSerial);
 
-            if (beginMainPass) this.beginMainRenderPass(stack);
-            else this.beginRecordingCommands(stack);
+            this.beginRecordingCommands(stack);
+            if (beginMainPass) {
+                mainPass.resume(currentCmdBuffer, stack);
+            }
         }
     }
 
@@ -993,7 +1017,7 @@ public class Renderer {
             return false;
 
         if (!recordingCmds) {
-            this.beginFrame();
+            this.beginFrameOnDemand();
 
             if (!acquiredImageState.isUsable(swapChain.getGeneration(), swapChain.getImagesNum())) {
                 return false;

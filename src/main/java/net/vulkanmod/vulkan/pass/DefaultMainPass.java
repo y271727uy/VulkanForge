@@ -80,6 +80,18 @@ public class DefaultMainPass implements MainPass {
     }
 
     @Override
+    public void resume(VkCommandBuffer commandBuffer, MemoryStack stack) {
+        // Same as begin(), but with the LOAD pass: begin() clears colour and depth, so resuming with it after a
+        // mid-frame flush (screenshot, texture readback, fence) wiped everything drawn so far and presented only
+        // the clear colour: a full-screen white/black flash when screens that read back textures open.
+        SwapChain framebuffer = Renderer.getInstance().getSwapChain();
+        framebuffer.getColorAttachment().transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        Renderer.getInstance().beginRenderPass(this.auxRenderPass, framebuffer);
+        Renderer.setViewport(0, 0, framebuffer.getWidth(), framebuffer.getHeight(), stack);
+        Renderer.resetScissor();
+    }
+
+    @Override
     public void end(VkCommandBuffer commandBuffer) {
         Renderer.getInstance().endRenderPass(commandBuffer);
         Renderer.getInstance().recordSafeDevCaptureBeforePresent(commandBuffer);

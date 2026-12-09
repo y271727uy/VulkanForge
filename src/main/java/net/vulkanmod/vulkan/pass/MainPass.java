@@ -11,6 +11,14 @@ public interface MainPass {
 
     void end(VkCommandBuffer commandBuffer);
 
+    /**
+     * Re-opens the main pass after a mid-frame submit ({@code Renderer.flushCmds}), keeping what the frame already drew.
+     * {@link #begin} clears, so it is only right at the start of a frame.
+     */
+    default void resume(VkCommandBuffer commandBuffer, MemoryStack stack) {
+        begin(commandBuffer, stack);
+    }
+
     void cleanUp();
 
     void onResize();
