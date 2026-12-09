@@ -20,6 +20,9 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.mojang.blaze3d.vertex.BufferBuilder;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.util.Optional;
@@ -62,8 +65,51 @@ public abstract class ForgeLoadingOverlayM {
 
     @Inject(method = {"render", "m_88315_"}, at = @At("HEAD"), cancellable = true, remap = false)
     private void vulkanmod$renderWithoutEarlyDisplayGl(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick, CallbackInfo ci) {
+        if (this.fadeOutStart == -1L && this.reload.isDone()) {
+            // Loading just finished: Forge's own body runs this frame, so onFinish and the screen.init that lays
+            // the initial screen out happen at their original call sites, where other mods hook them (FancyMenu
+            // applies its menu layouts by wrapping that init). The early-window GL calls it makes are skipped by
+            // the wrappers below; with fadeOutStart still -1 it draws nothing else Vulkan cannot.
+            return;
+        }
         ci.cancel();
         this.vulkanmod$render(guiGraphics, partialTick);
+    }
+
+    // The original body only runs on the frame loading finishes (see above). These calls draw Forge's early window
+    // with raw GL on the render thread, which has no GL context under Vulkan; the early window keeps showing the
+    // loading screen itself (EarlyDisplayBridge) until vulkanmod$render takes over.
+
+    @WrapOperation(method = {"render", "m_88315_"}, remap = false, at = @At(value = "INVOKE", remap = false,
+            target = "Lcom/mojang/blaze3d/platform/GlStateManager;_clear(IZ)V"))
+    private void vulkanmod$skipEarlyClear(int mask, boolean checkError, Operation<Void> original) {
+    }
+
+    @WrapOperation(method = {"render", "m_88315_"}, remap = false, at = @At(value = "INVOKE", remap = false,
+            target = "Lnet/minecraftforge/fml/earlydisplay/DisplayWindow;render(I)V"))
+    private void vulkanmod$skipEarlyWindowRender(DisplayWindow window, int alpha, Operation<Void> original) {
+    }
+
+    @WrapOperation(method = {"render", "m_88315_"}, remap = false, at = @At(value = "INVOKE", remap = false,
+            target = "Lcom/mojang/blaze3d/platform/GlStateManager;glActiveTexture(I)V"))
+    private void vulkanmod$skipEarlyActiveTexture(int texture, Operation<Void> original) {
+        // Unlike the underscore GlStateManager calls, this one goes straight to GL13 and is not routed to Vulkan.
+    }
+
+    @WrapOperation(method = {"render", "m_88315_"}, remap = false, at = @At(value = "INVOKE", remap = false,
+            target = "Lorg/lwjgl/opengl/GL30C;glViewport(IIII)V"))
+    private void vulkanmod$skipEarlyViewport(int x, int y, int width, int height, Operation<Void> original) {
+    }
+
+    @WrapOperation(method = {"render", "m_88315_"}, remap = false, at = @At(value = "INVOKE", remap = false,
+            target = "Lorg/lwjgl/opengl/GL30C;glTexParameterIi(III)V"))
+    private void vulkanmod$skipEarlyTexParameter(int target, int pname, int param, Operation<Void> original) {
+    }
+
+    @WrapOperation(method = {"render", "m_88315_"}, remap = false, at = @At(value = "INVOKE", remap = true,
+            target = "Lcom/mojang/blaze3d/vertex/BufferUploader;drawWithShader(Lcom/mojang/blaze3d/vertex/BufferBuilder$RenderedBuffer;)V"))
+    private void vulkanmod$skipEarlyFramebufferDraw(BufferBuilder.RenderedBuffer buffer, Operation<Void> original) {
+        buffer.release();
     }
 
     @Unique
@@ -71,9 +117,6 @@ public abstract class ForgeLoadingOverlayM {
         // Feeds the "Minecraft Progress" bar drawn by the early window.
         this.progress.setAbsolute(Mth.clamp((int)(this.reload.getActualProgress() * 100.0F), 0, 100));
 
-        if (this.fadeOutStart == -1L && this.reload.isDone()) {
-            this.vulkanmod$finishReload(guiGraphics);
-        }
         if (this.fadeOutStart == -1L) {
             return;
         }
@@ -113,23 +156,6 @@ public abstract class ForgeLoadingOverlayM {
                 this.minecraft.getTextureManager().release(VULKANMOD$SNAPSHOT);
                 this.vulkanmod$snapshot = null;
             }
-        }
-    }
-
-    @Unique
-    private void vulkanmod$finishReload(GuiGraphics guiGraphics) {
-        this.progress.complete();
-        this.fadeOutStart = Util.getMillis();
-        try {
-            this.reload.checkExceptions();
-            this.onFinish.accept(Optional.empty());
-        } catch (Throwable throwable) {
-            this.onFinish.accept(Optional.of(throwable));
-        }
-
-        // Vanilla has already chosen the initial screen; like Forge, only lay it out for the current size.
-        if (this.minecraft.screen != null) {
-            this.minecraft.screen.init(this.minecraft, guiGraphics.guiWidth(), guiGraphics.guiHeight());
         }
     }
 

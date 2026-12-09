@@ -19,6 +19,8 @@ public class GlslConverter {
     private UniformParser uniformParser;
     private InputOutputParser inOutParser;
 
+    private java.util.List<String> vertexAttributeNames;
+
     private String vshConverted;
     private String fshConverted;
     private String fragCoordTransformName;
@@ -26,6 +28,12 @@ public class GlslConverter {
             "(?m)^[\\t ]*#\\s*(?:if|ifdef|ifndef|elif)\\b(?:\\\\\\r?\\n|[^\\r\\n])*|\"(?:\\\\.|[^\"\\\\])*\"|\\bgl_FragCoord\\b");
     private static final Pattern FRAGMENT_COORDINATE_DECLARATION = Pattern.compile(
             "\\bin\\s+(?:(?:highp|mediump|lowp)\\s+)?vec4\\s+gl_FragCoord\\s*;");
+
+    /** Numbers vertex inputs by these names (pipeline location order) instead of declaration order. */
+    public GlslConverter withVertexAttributes(java.util.List<String> names) {
+        this.vertexAttributeNames = names;
+        return this;
+    }
 
     /** Preserves the lower-left fragment-coordinate contract of legacy OpenGL ShaderInstance sources. */
     public void processLegacy(String vertShader, String fragShader) {
@@ -74,7 +82,7 @@ public class GlslConverter {
         collectIntegerConstants(vertShader, constants);
         collectIntegerConstants(fragShader, constants);
         this.uniformParser = new UniformParser(samplerSlots, constants);
-        this.inOutParser = new InputOutputParser(this);
+        this.inOutParser = new InputOutputParser(this, this.vertexAttributeNames);
 
         StringBuilder vshOut = new StringBuilder();
         StringBuilder fshOut = new StringBuilder();

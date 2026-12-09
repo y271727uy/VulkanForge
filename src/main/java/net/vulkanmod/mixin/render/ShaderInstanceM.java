@@ -246,7 +246,7 @@ public abstract class ShaderInstanceM implements ShaderMixed {
         String vertexSource = this.vulkanmod$readShaderSource(resourceProvider, vertexName, ".vsh");
         String fragmentSource = this.vulkanmod$readShaderSource(resourceProvider, fragmentName, ".fsh");
 
-        GlslConverter converter = new GlslConverter();
+        GlslConverter converter = new GlslConverter().withVertexAttributes(vulkanmod$vertexInputNames(this.vertexFormat));
         converter.processLegacy(vertexSource, fragmentSource);
 
         UBO ubo = converter.getUBO();
@@ -256,6 +256,18 @@ public abstract class ShaderInstanceM implements ShaderMixed {
         builder.setUniforms(ubo == null ? java.util.List.of() : Collections.singletonList(ubo), converter.getSamplerList());
         builder.compileShaders(this.name, converter.getVshConverted(), converter.getFshConverted());
         return builder.createGraphicsPipeline();
+    }
+
+    /** Attribute names of a vertex format in Vulkan pipeline location order: its elements without padding. */
+    @Unique
+    private static java.util.List<String> vulkanmod$vertexInputNames(com.mojang.blaze3d.vertex.VertexFormat format) {
+        var names = format.getElementAttributeNames();
+        var elements = format.getElements();
+        java.util.List<String> inputs = new java.util.ArrayList<>(elements.size());
+        for (int i = 0; i < elements.size(); i++) {
+            if (elements.get(i).getUsage() != com.mojang.blaze3d.vertex.VertexFormatElement.Usage.PADDING) inputs.add(names.get(i));
+        }
+        return inputs;
     }
 
     @Unique

@@ -25,7 +25,7 @@ public final class GlslConverterRegressionTest {
  public static void main(String[] args)throws Exception {
   if(args.length!=2)throw new IllegalArgumentException("FancyMenu jar and output directory required");
   Path output=Path.of(args[1]);Files.createDirectories(output);
-  comments(); declarations(); imports(); legacyFragCoord(output); legacyFragCoordDeclarationsAndDirectives(output); fragmentOutputs(output); fancy(Path.of(args[0]),output);
+  comments(); declarations(); imports(); legacyFragCoord(output); legacyFragCoordDeclarationsAndDirectives(output); fragmentOutputs(output); vertexInputLocations(output); fancy(Path.of(args[0]),output);
   System.out.println("PASS GLSL converter/source regression: assertions="+assertions+" realShadercStages="+compiled+"; GPU layout NOT tested (AlignedStruct/UBO stubs)");
  }
  private static void comments()throws Exception {
@@ -201,6 +201,22 @@ public final class GlslConverterRegressionTest {
   compile(c.getFshConverted(),Shaderc.shaderc_glsl_fragment_shader,"mrt-named.fsh",output.resolve("mrt-named.frag.spv"));
   String after="#version 150\nout vec4 bloom[2];\nout vec4 extra;\nvoid main() { bloom[0]=vec4(1.0); bloom[1]=vec4(1.0); extra=vec4(0.0); }\n";
   check(convert(V,after).getFshConverted().contains("layout(location = 2) out vec4 extra;"),"output after an array skips its locations");
+ }
+ private static void vertexInputLocations(Path output)throws Exception {
+  // FancyMenu's gui alpha texture shader declares Color before UV0 for POSITION_TEX_COLOR. GL binds inputs by name,
+  // so with the format's names each input must take its element's location, not its declaration index.
+  String vsh="#version 150\nin vec3 Position;\nin vec4 Color;\nin vec2 UV0;\nin vec3 Extra;\nout vec4 vertexColor;\nout vec2 texCoord0;\n"
+    +"void main() { gl_Position=vec4(Position+Extra,1.0); vertexColor=Color; texCoord0=UV0; }\n";
+  String fsh="#version 150\nin vec4 vertexColor;\nin vec2 texCoord0;\nout vec4 fragColor;\nvoid main() { fragColor=vertexColor*texCoord0.x; }\n";
+  var c=new GlslConverter().withVertexAttributes(List.of("Position","UV0","Color"));c.process(vsh,fsh);
+  String v=c.getVshConverted();
+  check(v.contains("layout(location = 0) in vec3 Position;"),"Position takes format location 0");
+  check(v.contains("layout(location = 1) in vec2 UV0;"),"UV0 takes its format location although declared last");
+  check(v.contains("layout(location = 2) in vec4 Color;"),"Color takes its format location although declared before UV0");
+  check(v.contains("layout(location = 3) in vec3 Extra;"),"input missing from the format follows the format locations");
+  compile(v,Shaderc.shaderc_glsl_vertex_shader,"vertex-input-names.vsh",output.resolve("vertex-input-names.vert.spv"));
+  var legacy=convert(vsh,fsh).getVshConverted();
+  check(legacy.contains("layout(location = 1) in vec4 Color;"),"without format names inputs keep declaration order");
  }
  private static void equalSource(GlslConverter expected,GlslConverter actual,String message){check(expected.getVshConverted().equals(actual.getVshConverted())&&expected.getFshConverted().equals(actual.getFshConverted()),message);}
  private static ResourceLocation id(String s){return Objects.requireNonNull(ResourceLocation.tryParse(s));}

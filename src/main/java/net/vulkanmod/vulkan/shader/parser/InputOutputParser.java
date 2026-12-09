@@ -19,7 +19,33 @@ public class InputOutputParser {
     private String type;
     private String name;
 
+    /** Vertex format attribute names in pipeline location order, or null to number inputs by declaration. */
+    private final List<String> vertexAttributeNames;
+    private int nextUnboundVertexLocation;
+
     public InputOutputParser(GlslConverter converterInstance) {
+        this(converterInstance, null);
+    }
+
+    /**
+     * GL binds a ShaderInstance's vertex inputs by name ({@code glBindAttribLocation} in vertex format order), so
+     * the order a shader declares them in is irrelevant there. The Vulkan pipeline gives format element i location
+     * i: each named input takes its element's location, otherwise a shader declaring {@code Color} before
+     * {@code UV0} would read texture coordinates as colour. Inputs the format lacks follow its locations.
+     */
+    public InputOutputParser(GlslConverter converterInstance, List<String> vertexAttributeNames) {
+        this.vertexAttributeNames = vertexAttributeNames == null ? null : List.copyOf(vertexAttributeNames);
+        this.nextUnboundVertexLocation = this.vertexAttributeNames == null ? 0 : this.vertexAttributeNames.size();
+    }
+
+    private void addVertexInput(String type, String name) {
+        if (this.vertexAttributeNames == null) {
+            this.vertInAttributes.add(type, name);
+            return;
+        }
+        int location = this.vertexAttributeNames.indexOf(name);
+        if (location < 0) location = this.nextUnboundVertexLocation++;
+        this.vertInAttributes.attributes.add(new Attribute(location, type, name));
     }
 
     public boolean parseToken(String token) {
@@ -32,7 +58,7 @@ public class InputOutputParser {
 
             if (this.shaderStage == GlslConverter.ShaderStage.Vertex) {
                 switch (this.ioType) {
-                    case "in" -> this.vertInAttributes.add(this.type, this.name);
+                    case "in" -> this.addVertexInput(this.type, this.name);
                     case "out" -> this.vertOutAttributes.add(this.type, this.name);
                 }
             } else {
