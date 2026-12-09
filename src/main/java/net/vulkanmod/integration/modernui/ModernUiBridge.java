@@ -44,9 +44,23 @@ public final class ModernUiBridge {
     private ModernUiBridge() {
     }
 
+    /**
+     * Creates the offscreen context and its native capabilities while LWJGL still uses its native function
+     * provider. Must run before the semantic GL provider replaces that provider: afterwards
+     * {@link GL#createCapabilities()} would resolve Modern UI's functions through the semantic provider.
+     */
+    public static void prepareNativeContext() {
+        if (caps != null) return;
+        try (var ignored = useOpenGl()) {
+            // useOpenGl() created the window and captured the native capabilities.
+        }
+    }
+
     public static GlScope useOpenGl() {
         long previousWindow = GLFW.glfwGetCurrentContext();
-        GLCapabilities previousCaps = previousWindow == 0L ? null : GL.getCapabilities();
+        // Under Vulkan no context is current, but the render thread still holds the semantic provider's
+        // capabilities; they must come back when the scope closes.
+        GLCapabilities previousCaps = currentCapabilities();
         var scope = new GlScope(previousWindow, previousCaps);
         try {
             if (window == 0L) {
@@ -68,6 +82,10 @@ public final class ModernUiBridge {
                 throw new IllegalStateException("Could not make the Modern UI OpenGL context current");
             }
             if (caps == null) {
+                if (net.vulkanmod.integration.opengl.GlCompatRuntime.isInstalled()) {
+                    throw new IllegalStateException("Modern UI OpenGL context requested after the semantic GL provider "
+                            + "was installed; its native capabilities must be prepared first");
+                }
                 caps = GL.createCapabilities();
                 Initializer.LOGGER.info("Modern UI offscreen context: {}", GL11C.glGetString(GL11C.GL_VERSION));
             } else {
@@ -77,6 +95,14 @@ public final class ModernUiBridge {
         } catch (RuntimeException | Error failure) {
             scope.close();
             throw failure;
+        }
+    }
+
+    private static GLCapabilities currentCapabilities() {
+        try {
+            return GL.getCapabilities();
+        } catch (IllegalStateException none) {
+            return null;
         }
     }
 

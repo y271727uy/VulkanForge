@@ -41,10 +41,18 @@ public final class GlCompatRuntime {
     public static void installAccordingToPolicy() {
         if (!BackendSelection.isVulkan()) return;
         if (ModernUiCompatibility.isEnabled()) {
-            // LWJGL creates Modern UI's hardware capabilities through its native function provider.
-            activationMode = GlProviderActivationMode.OFF;
-            Initializer.LOGGER.info("Modern UI bridge selected: retaining LWJGL's native GL function provider");
-            return;
+            // Modern UI needs native capabilities for its offscreen context. Create them while LWJGL still uses
+            // its native function provider; the bridge swaps them in per scope, so the semantic provider can
+            // serve every other raw GL caller (mods not covered by the GL redirect) at the same time.
+            try {
+                net.vulkanmod.integration.modernui.ModernUiBridge.prepareNativeContext();
+                Initializer.LOGGER.info("Modern UI bridge: native offscreen context prepared; semantic GL provider stays enabled");
+            } catch (Throwable failure) {
+                activationMode = GlProviderActivationMode.OFF;
+                Initializer.LOGGER.error("Modern UI native context could not be prepared; retaining LWJGL's native GL "
+                        + "function provider (raw GL calls outside the GL redirect will fail)", failure);
+                return;
+            }
         }
         String configured = System.getProperty(PROVIDER_PROPERTY);
         boolean developmentProbe = Boolean.getBoolean(PROBE_PROPERTY);
@@ -135,7 +143,11 @@ public final class GlCompatRuntime {
         SemanticGlFunctionProvider candidate = new SemanticGlFunctionProvider();
         try {
             GL.create(candidate);
-            capabilities = GL.createCapabilities();
+            // Forward-compatible: LWJGL checks a version's deprecated entry points before its core ones with a
+            // short-circuit (fc || deprecated) && core, so a missing glBegin left every core GL11..GL30 address
+            // (glGetError, glBindTexture, ...) at 0 and raw calls aborted the JVM. The layer emulates no deprecated
+            // fixed-function entry point, so skipping them describes it honestly.
+            capabilities = GL.createCapabilities(true);
             provider = candidate;
             installCount++;
             generation++;

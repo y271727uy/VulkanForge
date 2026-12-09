@@ -829,8 +829,14 @@ public final class GlFunctionRegistry {
                         GlNativeCall.intArg(args, 1), GlNativeCall.pointerArg(args, 2)));
         registerUnsupported("glMultiDrawElementsIndirect", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32,
                 GlNativeKind.POINTER, GlNativeKind.SINT32, GlNativeKind.SINT32));
-        registerUnsupported("glFinish", GlNativeSignature.of(GlNativeKind.VOID));
-        registerUnsupported("glHint", voidTwoInt);
+        // Same implementations as the call-site dispatch path (GlCoreFunctions); unregistered names stay at
+        // address 0 in LWJGL's capabilities and abort the JVM when a mod outside the GL redirect calls them.
+        add("glFinish", GlNativeSignature.of(GlNativeKind.VOID), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlCoreFunctions.glFinish());
+        add("glFlush", GlNativeSignature.of(GlNativeKind.VOID), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlCoreFunctions.glFlush());
+        add("glHint", voidTwoInt, GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlCoreFunctions.glHint(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1)));
     }
 
     private void registerUnsupported(String name, GlNativeSignature signature) {
