@@ -74,11 +74,35 @@ public final class EarlyDisplayBridge {
         try {
             Field providerField = ImmediateWindowHandler.class.getDeclaredField("provider");
             providerField.setAccessible(true);
-            return providerField.get(null) instanceof DisplayWindow displayWindow ? displayWindow : null;
+            return unwrapDisplayWindow(providerField.get(null));
         } catch (ReflectiveOperationException | RuntimeException e) {
             LOGGER.warn("Unable to query Forge early display provider; assuming it is inactive", e);
             return null;
         }
+    }
+
+    /**
+     * Newer Forge builds (47.4.2x) wrap the provider ({@code ImmediateWindowHandler$Wrapper}, field {@code delegate}).
+     * Follows any field holding another {@link ImmediateWindowProvider} rather than a specific wrapper class, so
+     * both older and newer Forge (and further wrapping) resolve to the real {@code DisplayWindow}.
+     */
+    private static DisplayWindow unwrapDisplayWindow(Object provider) throws IllegalAccessException {
+        for (int depth = 0; depth < 4 && provider != null; depth++) {
+            if (provider instanceof DisplayWindow displayWindow) {
+                return displayWindow;
+            }
+            Object inner = null;
+            for (Field field : provider.getClass().getDeclaredFields()) {
+                if (!java.lang.reflect.Modifier.isStatic(field.getModifiers())
+                        && net.minecraftforge.fml.loading.ImmediateWindowProvider.class.isAssignableFrom(field.getType())) {
+                    field.setAccessible(true);
+                    inner = field.get(provider);
+                    break;
+                }
+            }
+            provider = inner;
+        }
+        return null;
     }
 
     /**
