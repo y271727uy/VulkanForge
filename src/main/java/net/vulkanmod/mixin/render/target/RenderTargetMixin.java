@@ -108,7 +108,9 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
         this.viewWidth = width;
         this.viewHeight = height;
         this.filterMode = GL11.GL_NEAREST;
-        this.frameBufferId = -1;
+        // The swapchain target is the GL default framebuffer: mods that bind its frameBufferId
+        // (glBindFramebuffer(GL_FRAMEBUFFER, main.frameBufferId)) land on the main pass.
+        this.frameBufferId = 0;
         this.colorTextureId = -1;
         this.depthBufferId = -1;
         ci.cancel();
@@ -356,6 +358,8 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
     public int getColorTextureId() {
         if (this.vulkanmod$primaryMain) {
             MainPass mainPass = Renderer.getInstance().getMainPass();
+            int stable = mainPass.stableColorTextureId();
+            if (stable > 0) return stable;
             var attachment = mainPass.getColorAttachment();
             if (attachment instanceof VkGpuTexture vkGpuTexture) {
                 return vkGpuTexture.glId();

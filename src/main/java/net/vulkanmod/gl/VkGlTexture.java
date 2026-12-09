@@ -76,6 +76,17 @@ public class VkGlTexture {
         map.get(id).setVulkanImage(image, true);
     }
 
+    /**
+     * Repoints a borrowed alias name at another externally owned image (the main color alias follows the
+     * acquired swapchain image). No GL transfer can be pending on such an alias, so no completion wait;
+     * framebuffers that attach it are rebuilt through onImageReplaced.
+     */
+    public static void retargetBorrowed(int id, VulkanImage image) {
+        VkGlTexture texture = map.get(id);
+        if (texture == null || image == null || texture.vulkanImage == image) return;
+        texture.setVulkanImageAfterCompletion(image, true);
+    }
+
     public static int genTextureId() {
         while (ID_COUNTER != 0 && map.containsKey(ID_COUNTER)) ID_COUNTER++;
         if(ID_COUNTER==0) { compatError(0x505); return 0; }

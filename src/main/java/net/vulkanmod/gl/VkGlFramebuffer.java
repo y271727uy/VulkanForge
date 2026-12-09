@@ -232,6 +232,18 @@ public class VkGlFramebuffer {
         return true;
     }
 
+    /** Diagnostic for throttled draw-reject logs: the plan status and why each attachment does or does not qualify. */
+    public static String describeDrawFramebuffer(){
+        VkGlFramebuffer f=boundFramebuffer;if(f==null)return "[default]";
+        var build=f.plan(false);StringBuilder b=new StringBuilder("[status=0x").append(Integer.toHexString(build.status())).append(" needsUpdate=").append(f.needsUpdate).append(" vkFramebuffer=").append(f.framebuffer!=null);
+        b.append(" drawBuffers=").append(java.util.Arrays.toString(f.drawBuffers));
+        String[] slots={"c0","c1","c2","c3","c4","c5","c6","c7","depth","stencil"};
+        for(int i=0;i<f.refs.length;i++){Ref r=f.refs[i];if(r==null)continue;var a=describe(r,false);
+            b.append(' ').append(slots[i]).append("={name=").append(r.name).append(" type=0x").append(Integer.toHexString(r.type)).append(" target=0x").append(Integer.toHexString(r.textureTarget))
+             .append(" owner=").append(r.owner!=null).append(" image=").append(r.image==null?"null":r.image.name+"/"+r.image.width+"x"+r.image.height+"/fmt"+r.image.format+"/usage0x"+Integer.toHexString(r.image.usage))
+             .append(" size=").append(a.width()).append('x').append(a.height()).append(" category=").append(a.category()).append(" renderable=").append(a.renderable()).append(" valid=").append(a.valid()).append('}');}
+        return b.append(']').toString();
+    }
     public static GlFramebufferPlan drawPlan(){return currentPlan(false,true);}
     public static GlFramebufferPlan readPlan(){return currentPlan(true,true);}
     private static GlFramebufferPlan currentPlan(boolean read,boolean views){

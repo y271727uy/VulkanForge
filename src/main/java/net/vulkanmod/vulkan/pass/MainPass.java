@@ -45,4 +45,16 @@ public interface MainPass {
         return null;
     }
 
+    /**
+     * A GL texture name that stays the same across frames for the main color attachment, or -1.
+     * GL code caches MainTarget.getColorTextureId() (e.g. attaching it to its own FBO); swapchain
+     * images rotate per frame, so a per-image name would pin that code to one image.
+     */
+    default int stableColorTextureId() {
+        return -1;
+    }
+
+    /** Called after a swapchain image is acquired, before the main pass begins. */
+    default void onImageAcquired() {}
+
 }

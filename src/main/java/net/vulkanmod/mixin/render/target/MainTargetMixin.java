@@ -37,7 +37,7 @@ public abstract class MainTargetMixin extends RenderTarget {
         this.viewWidth = width;
         this.viewHeight = height;
         this.filterMode = GL11.GL_NEAREST;
-        this.frameBufferId = -1;
+        this.frameBufferId = 0; // default framebuffer = main pass (see RenderTargetMixin.createBuffers)
         this.colorTextureId = -1;
         this.depthBufferId = -1;
     }

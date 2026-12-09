@@ -44,6 +44,8 @@ public class SwapChain extends Framebuffer {
     private long generation;
     public boolean isBGRAformat;
     private boolean transferSourceUsageEnabled;
+    /** Usage the swapchain images were created with; recorded on their VulkanImage wrappers. */
+    private int imageUsage;
     private boolean vsync = false;
 
     public SwapChain() {
@@ -135,6 +137,7 @@ public class SwapChain extends Framebuffer {
                         surfaceProperties.capabilities.supportedUsageFlags());
             }
             createInfo.imageUsage(imageUsage);
+            this.imageUsage = imageUsage;
 
             Queue.QueueFamilyIndices indices = Queue.getQueueFamilies();
 
@@ -178,7 +181,7 @@ public class SwapChain extends Framebuffer {
                 long imageId = pSwapchainImages.get(i);
                 long imageView = VulkanImage.createImageView(imageId, this.format, VK_IMAGE_ASPECT_COLOR_BIT, 1, 1);
 
-                VulkanImage image = new VulkanImage("Swapchain", imageId, this.format, 1, this.width, this.height, 4, 0, imageView);
+                VulkanImage image = new VulkanImage("Swapchain", imageId, this.format, 1, this.width, this.height, 4, this.imageUsage, imageView);
                 Vulkan.setDebugLabel(stack, VK_OBJECT_TYPE_IMAGE, imageId,
                         "SwapchainImage[generation=" + this.generation + ",index=" + i + "]");
                 Vulkan.setDebugLabel(stack, VK_OBJECT_TYPE_IMAGE_VIEW, imageView,

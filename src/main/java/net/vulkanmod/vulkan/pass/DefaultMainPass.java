@@ -31,6 +31,8 @@ public class DefaultMainPass implements MainPass {
     private GpuTexture[] colorAttachmentTextures;
     private GpuTextureView[] colorAttachmentTextureViews;
     private GpuTexture depthAttachmentTexture;
+    /** GL name aliasing the current swapchain image; allocated on first request (0 = none handed out). */
+    private int colorAliasId;
 
     DefaultMainPass() {
         this.mainFramebuffer = Renderer.getInstance().getSwapChain();
@@ -143,6 +145,25 @@ public class DefaultMainPass implements MainPass {
         }
 
         VTextureSelector.bindTexture(swapChain.getColorAttachment());
+    }
+
+    @Override
+    public int stableColorTextureId() {
+        if (this.colorAliasId == 0) {
+            this.colorAliasId = net.vulkanmod.gl.VkGlTexture.genTextureId();
+            this.onImageAcquired();
+        }
+        return this.colorAliasId;
+    }
+
+    @Override
+    public void onImageAcquired() {
+        if (this.colorAliasId == 0 || !Renderer.hasAcquiredSwapchainImage()) return;
+        var images = Renderer.getInstance().getSwapChain().getImages();
+        int index = Renderer.getCurrentImage();
+        if (index >= 0 && index < images.size()) {
+            net.vulkanmod.gl.VkGlTexture.retargetBorrowed(this.colorAliasId, images.get(index));
+        }
     }
 
     @Override
