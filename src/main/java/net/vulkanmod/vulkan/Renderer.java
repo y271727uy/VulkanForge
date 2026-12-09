@@ -135,18 +135,6 @@ public class Renderer {
     /** Logs are bounded independently of the GL error queue: one first message,
      * then at most one message per reason per five seconds, with suppressed count.
      */
-    // TEMP Photon probe: draws that pass the guard while an application FBO is bound.
-    private int probeDraws; private long probeNanos;
-    private void probeFboDraw(int framebufferName) {
-        probeDraws++;
-        long now = System.nanoTime();
-        if (now - probeNanos < 1_000_000_000L) return;
-        var shader = com.mojang.blaze3d.systems.RenderSystem.getShader();
-        Initializer.LOGGER.info("PHOTON_PROBE fboDraws={} framebuffer={} shader={} fb={}", probeDraws, framebufferName,
-                shader == null ? "null" : shader.getName(), VkGlFramebuffer.describeDrawFramebuffer());
-        probeDraws = 0; probeNanos = now;
-    }
-
     private void logDrawRejection(DrawRejection reason, String detail) {
         logDrawRejection(reason, () -> detail);
     }
@@ -207,7 +195,6 @@ public class Renderer {
             renderer.logDrawRejection(DrawRejection.PIPELINE_ZERO, "No valid graphics pipeline variant is bound");
             return false;
         }
-        if (framebufferName != 0) renderer.probeFboDraw(framebufferName); // TEMP Photon probe
         // Unchanged draws perform only primitive/version/identity checks: no full
         // sampler/small-state snapshots, arrays, lambdas or driver queries.
         if (renderer.lastReadyDrawVersion == version && renderer.lastReadyDrawPipeline == renderer.boundPipeline) return true;
