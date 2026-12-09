@@ -3,7 +3,7 @@ allprojects {
     afterEvaluate { project ->
         if (project != project.rootProject || project.extensions.findByName('minecraft') == null) return
         if (!gradle.startParameter.offline) throw new GradleException('UI library acceptance requires --offline; do not download dependencies.')
-        // LDLib targets are the built-in 'ldlib' profile in coremods/vulkanmod_gl_redirect_profiles.json.
+        // LDLib GL call sites are redirected by the GL redirect service (no per-library profile).
         if (project.sourceSets.findByName('coremodActiveProbe') != null) {
             throw new GradleException('Do not combine the old synthetic coremod probe init with this real-library run.')
         }

@@ -22,7 +22,7 @@ for m in re.finditer(r'public static (\w+) (n?gl\w+)\(([^)]*)\)', src):
 names = sorted({f[0] for f in funcs})
 FAMILY = 'org/lwjgl/opengl/GL*'
 DISPATCH = 'net/vulkanmod/integration/opengl/GlCallsiteDispatch'
-mp = root + '/GLRedirectService/src/main/resources/coremods/vulkanmod_gl_redirect_mappings.json'
+mp = root + '/GLRedirectService/src/service/resources/glredirect/vulkanmod_gl_redirect_mappings.json'
 old = json.load(open(mp))['mappings']
 entries, seen = [], set()
 def add(owner, name, desc):
@@ -42,13 +42,6 @@ with open(mp, 'w', newline='\n') as f:
     f.write(',\n'.join('    ' + json.dumps({"source_owner": o, "name": n, "descriptor": d, "target_owner": DISPATCH, "target_name": n})
                        for o, n, d in entries))
     f.write('\n  ]\n}\n')
-# JS audited whitelist
-js = root + '/GLRedirectService/src/main/resources/coremods/vulkanmod_gl_redirect.js'
-s = open(js, encoding='utf-8').read()
-start = s.index('var AUDITED_SIGNATURES = Object.create(null);\n[\n') + len('var AUDITED_SIGNATURES = Object.create(null);\n[\n')
-end = s.index('].forEach(function (signature) {')
-s = s[:start] + ',\n'.join('    ' + json.dumps([o, n, d]) for o, n, d in entries) + '\n' + s[end:]
-open(js, 'w', encoding='utf-8', newline='\n').write(s)
 # dispatch methods + counters
 dp = root + '/GLRedirectService/src/main/java/net/vulkanmod/integration/opengl/GlCallsiteDispatch.java'
 d = open(dp, encoding='utf-8').read()

@@ -225,10 +225,6 @@ configurations {
     runtimeClasspath.extendsFrom(developmentMods)
     bundledLwjglLibraries
     bundledNativeLibraries
-    glRedirectResources {
-        canBeConsumed = false
-        canBeResolved = true
-    }
 }
 
 // SDM Core owns these nested runtime jars; only extract compile interfaces into build output.
@@ -320,7 +316,6 @@ dependencies {
     developmentMods(fg.deobf('localconstancy:constancy-unofficial:0.1.1-1.20.1.forge:dev')) { transitive = false }
     compileOnly sdmImGuiCompileFiles
     compileOnly fg.deobf('blank:sdm-core-forge:2001.3.0')
-    glRedirectResources project(path: ':GLRedirectService', configuration: 'coremodResources')
     if (glRedirectServiceInDev) runtimeOnly project(':GLRedirectService')
     minecraft "net.minecraftforge:forge:${project.minecraft_version}-${project.forge_version}"
 
@@ -455,7 +450,6 @@ dependencies {
 }
 
 tasks.named('processResources', ProcessResources).configure {
-    from(configurations.glRedirectResources)
     var replaceProperties = [
             minecraft_version: project.minecraft_version,
             forge_version    : project.forge_version,
@@ -509,10 +503,13 @@ jar {
 
 tasks.named('jarJar', net.minecraftforge.gradle.userdev.tasks.JarJar).configure {
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-    // JarJar's reobfuscated input contains only classes with remapping work.
-    // Keep the complete main artifact as the fallback so mixins, public API,
-    // and other unmapped stock/addon classes are not silently dropped.
-    from(tasks.named('jar'))
+    // JarJar's reobfuscated input contains only classes with remapping work. Merge the complete main
+    // artifact's contents (mixin refmap, unmapped classes, LICENSE) as the fallback. Unpack it: passing
+    // the jar task itself also dropped the jar file into the root as a nested, never-read copy (~2.7 MB).
+    dependsOn(tasks.named('jar'))
+    from({ zipTree(tasks.named('jar').get().archiveFile) }) {
+        exclude 'META-INF/MANIFEST.MF'
+    }
     from({
         project.configurations.bundledLwjglLibraries.collect { zipTree(it) }
     }) {
@@ -617,10 +614,6 @@ tasks.register('verifyExternalArtifactPackaging') {
 
         def requiredEntries = [
                 'META-INF/mods.toml',
-                'META-INF/coremods.json',
-                'coremods/vulkanmod_gl_redirect.js',
-                'coremods/vulkanmod_gl_redirect_profiles.json',
-                'coremods/vulkanmod_gl_redirect_mappings.json',
                 'net/vulkanmod/integration/opengl/GlCallsiteDispatch.class',
                 'vulkanmod.mixins.json',
                 'vulkanmod.common.mixins.json',
@@ -637,9 +630,10 @@ tasks.register('verifyExternalArtifactPackaging') {
             if (!missing.isEmpty()) {
                 throw new GradleException("External Forge artifact is missing required entries: ${missing.join(', ')}")
             }
-            // Probe-only fixture profiles must never reach a distributable jar.
-            if (entries.contains('coremods/vulkanmod_gl_redirect_profiles.extra.json')) {
-                throw new GradleException('External Forge artifact must not contain coremods/vulkanmod_gl_redirect_profiles.extra.json')
+            // GL redirection lives only in the service jar; the retired JS coremod must not come back.
+            def coremodLeftovers = entries.findAll { it == 'META-INF/coremods.json' || it.startsWith('coremods/') }
+            if (!coremodLeftovers.isEmpty()) {
+                throw new GradleException("External Forge artifact must not contain JS coremod files: ${coremodLeftovers.join(', ')}")
             }
 
             def readText = { String path ->

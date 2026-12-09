@@ -22,8 +22,6 @@ import java.util.Set;
  * shared contract in {@link GlCallRewriter}: all of its GL sites must be covered.
  */
 public final class GlRedirectTransformationService implements ITransformationService {
-    /** Tells the fallback JS coremod that this service owns redirection. */
-    public static final String SERVICE_FLAG = "vulkanmod.glRedirect.service";
     public static final String DISABLED_FLAG = "vulkanmod.glRedirect.disabled";
     private static final Logger LOGGER = LogManager.getLogger("VulkanModGLRedirect");
     private static final Set<String> SKIPPED_MODS = Set.of("minecraft", "forge");
@@ -40,9 +38,6 @@ public final class GlRedirectTransformationService implements ITransformationSer
 
     @Override
     public void onLoad(IEnvironment env, Set<String> otherServices) {
-        if (Boolean.getBoolean(DISABLED_FLAG)) return;
-        // Published before Forge evaluates coremod scripts (they are initialised when transformers are gathered).
-        System.setProperty(SERVICE_FLAG, "true");
     }
 
     @Override

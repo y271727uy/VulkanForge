@@ -10,8 +10,7 @@ import re
 import scan_gl_surface as scanner
 
 REGISTRY = 'src/main/java/net/vulkanmod/integration/opengl/GlFunctionRegistry.java'
-COREMOD = 'GLRedirectService/src/main/resources/coremods/vulkanmod_gl_redirect.js'
-MAPPINGS = 'GLRedirectService/src/main/resources/coremods/vulkanmod_gl_redirect_mappings.json'
+MAPPINGS = 'GLRedirectService/src/service/resources/glredirect/vulkanmod_gl_redirect_mappings.json'
 DISPATCH = 'net/vulkanmod/integration/opengl/GlCallsiteDispatch'
 CARRIERS = ('direct', 'ldc_handle', 'invokedynamic_handle')
 
@@ -131,7 +130,7 @@ def build_assessment(inventory, root):
         match = re.search(r'\b(add|registerUnsupported)\("([^"]+)"', line)
         if match:
             (registered if match[1] == 'add' else unsupported)[match[2]] = number
-    evidence_sources = [REGISTRY, COREMOD, MAPPINGS,
+    evidence_sources = [REGISTRY, MAPPINGS,
         'build.gradle',
         'src/main/java/net/vulkanmod/mixin/MixinPlugin.java',
         'GLRedirectService/src/main/java/net/vulkanmod/integration/opengl/GlRedirectLaunchState.java',

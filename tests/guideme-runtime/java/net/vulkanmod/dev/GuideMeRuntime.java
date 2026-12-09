@@ -15,7 +15,6 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.ModList;
 import net.minecraftforge.fml.common.Mod;
 import net.vulkanmod.backend.BackendSelection;
-import net.vulkanmod.integration.guideme.GuideMeConfigBridge;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.util.ScreenshotUtil;
 import org.apache.logging.log4j.LogManager;
@@ -79,14 +78,12 @@ public final class GuideMeRuntime {
             if(frames==180)screen.reloadPage();
             if(frames<300)return;
             var client=GuideMEClient.instance();
-            // Exercise every original getter after startup, not direct calls to the bridge.
+            // Exercise every original getter after startup (no config redirect: plain Forge config reads).
             RESULT.put("adaptiveScaling",client.isAdaptiveScalingEnabled());
             RESULT.put("fullWidthLayout",client.isFullWidthLayout());
             RESULT.put("ignoreTranslatedGuides",client.isIgnoreTranslatedGuides());
             RESULT.put("hideMissingRecipeErrors",client.isHideMissingRecipeErrors());
             RESULT.put("showDebugGuiOverlays",client.isShowDebugGuiOverlays());
-            RESULT.put("configBridge",GuideMeConfigBridge.diagnostics());
-            require(GuideMeConfigBridge.diagnostics().get("reads")>0,"coremod bridge was never executed");
             try(var image=ScreenshotUtil.takeScreenshot(Renderer.getInstance().getSwapChain())) {image.writeToFile(mc.gameDirectory.toPath().resolve("guideme-page.png"));}
             RESULT.put("frames",frames);RESULT.put("scrollRequests",1);RESULT.put("pageReloadRequests",1);
             RESULT.put("screenshot","guideme-page.png");RESULT.put("pass",true);done=true;save(mc);

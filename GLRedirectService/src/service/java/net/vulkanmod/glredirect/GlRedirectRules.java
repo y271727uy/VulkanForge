@@ -35,7 +35,7 @@ public final class GlRedirectRules {
     public static final String MAPPINGS_RESOURCE = "/glredirect/vulkanmod_gl_redirect_mappings.json";
     public static final String EXCLUSIONS_RESOURCE = "/glredirect/vulkanmod_gl_redirect_exclusions.json";
 
-    /** Platform, renderer and launcher code. Must stay in step with the coremod script's list. */
+    /** Platform, renderer and launcher code. */
     public static final List<String> BUILTIN_EXCLUDED_PREFIXES = List.of("java.", "javax.", "jdk.", "sun.", "com.sun.",
             "org.lwjgl.", "net.minecraft.", "net.minecraftforge.", "net.vulkanmod.", "org.spongepowered.", "cpw.mods.",
             "com.mojang.");

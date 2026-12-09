@@ -86,7 +86,7 @@ def family(name):
 
 
 def build(root, jar, audit, mappings_path=None):
-    mappings_path = mappings_path or root / 'GLRedirectService/src/main/resources/coremods/vulkanmod_gl_redirect_mappings.json'
+    mappings_path = mappings_path or root / 'GLRedirectService/src/service/resources/glredirect/vulkanmod_gl_redirect_mappings.json'
     mappings = json.loads(mappings_path.read_text('utf-8'))['mappings']
     rows = []
     grouped = collections.defaultdict(list)

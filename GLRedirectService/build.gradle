@@ -2,9 +2,7 @@ plugins {
     id 'java-library'
 }
 
-// Two outputs:
-//  * coremodResources: the Forge JS coremod (fallback path) merged into the main mod jar.
-//  * jar: the ModLauncher transformation service that redirects GL call sites in every installed mod automatically.
+// Output: the jar, a ModLauncher transformation service that redirects GL call sites in every installed mod automatically.
 //    It lives in the SERVICE layer, so it must be its own jar: a top-level jar in mods/ (or a classpath entry in dev).
 // src/main/java is NOT compiled here: those game-layer classes are compiled into the main mod by the root project.
 
@@ -47,14 +45,6 @@ dependencies {
             cachedJar('org.apache.logging.log4j', 'log4j-api', '2.19.0'))
 }
 
-def coremodSource = 'src/main/resources'
-def sharedMappings = "${coremodSource}/coremods/vulkanmod_gl_redirect_mappings.json"
-
-tasks.named('processResources', ProcessResources).configure {
-    // One mapping table for both paths: the service reads the same file the JS coremod validates.
-    from(sharedMappings) { into 'glredirect' }
-}
-
 tasks.named('jar', Jar).configure {
     archiveBaseName = 'VulkanMod-GLRedirectService'
     archiveVersion = rootProject.mod_version
@@ -65,26 +55,4 @@ tasks.named('jar', Jar).configure {
                 'Implementation-Version': rootProject.mod_version
         )
     }
-}
-
-def resourcesDirectory = layout.buildDirectory.dir('coremod-resources')
-
-def stageResources = tasks.register('stageCoremodResources', Sync) {
-    from(coremodSource)
-    into(resourcesDirectory)
-}
-
-configurations {
-    coremodResources {
-        canBeConsumed = true
-        canBeResolved = false
-    }
-}
-
-artifacts.add('coremodResources', resourcesDirectory) {
-    builtBy(stageResources)
-}
-
-tasks.named('assemble').configure {
-    dependsOn(stageResources)
 }

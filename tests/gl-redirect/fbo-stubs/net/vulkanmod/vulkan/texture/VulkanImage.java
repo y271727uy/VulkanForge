@@ -1,6 +1,6 @@
 package net.vulkanmod.vulkan.texture;import static org.lwjgl.vulkan.VK10.*;import net.vulkanmod.integration.opengl.GlFrameSync;
 /** GPU allocation/view boundary; only records requested descriptors. */
-public final class VulkanImage {public final int width,height,depth,arrayLayers,mipLevels,format,aspect,usage,samples;public final long id;public int[] lastView;public int frees;public static int selectedSamples=1,supportedMask=15,lastRequestedSamples;private static long next=1;
+public final class VulkanImage {public final int width,height,depth,arrayLayers,mipLevels,format,aspect,usage,samples;public final long id;public final String name="stub";public int[] lastView;public int frees;public static int selectedSamples=1,supportedMask=15,lastRequestedSamples;private static long next=1;
 VulkanImage(Builder b){width=b.w;height=b.h;depth=b.d;arrayLayers=b.layers;mipLevels=b.mips;format=b.format;usage=b.usage;samples=b.samples;aspect=isDepthFormat(format)?VK_IMAGE_ASPECT_DEPTH_BIT|(isStencilFormat(format)?VK_IMAGE_ASPECT_STENCIL_BIT:0):isStencilFormat(format)?VK_IMAGE_ASPECT_STENCIL_BIT:VK_IMAGE_ASPECT_COLOR_BIT;id=next++;}
 public long getId(){return id;}public void free(){GlFrameSync.event("free-image");frees++;}
 public long getSubresourceView(int type,int aspect,int mip,int levels,int layer,int layers,int r,int g,int b,int a){lastView=new int[]{type,aspect,mip,levels,layer,layers,r,g,b,a};return id*100+mip*10+layer+1;}

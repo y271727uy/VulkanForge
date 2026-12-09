@@ -1653,6 +1653,13 @@ public class Renderer {
         if (height >= 0 && INSTANCE.boundFramebuffer != null && INSTANCE.boundFramebuffer.glRowOrder) {
             y += height;
             height = -height;
+        } else if (height >= 0) {
+            // Top-down targets: GL's y is measured from the bottom edge (as setScissor already assumes). Convert to
+            // the top edge so a partial viewport (e.g. GuideME's 3D scene inside a GUI) lands where GL puts it.
+            // Full-target viewports (y = 0, height = target height) are unchanged.
+            int targetHeight = INSTANCE.boundFramebuffer != null ? INSTANCE.boundFramebuffer.getHeight()
+                    : INSTANCE.getSwapChain().getHeight();
+            y = targetHeight - y - height;
         }
         INSTANCE.invertedViewport = height < 0;
         VkViewport.Buffer viewport = VkViewport.malloc(1, stack);
