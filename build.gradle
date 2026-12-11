@@ -499,6 +499,9 @@ jar {
     from('LICENSE') {
         rename { "${it}_${project.base.archivesName.get()}" }
     }
+    from('Additional Attribution.txt') {
+        rename { "ADDITIONAL_ATTRIBUTION_${project.base.archivesName.get()}.txt" }
+    }
 }
 
 tasks.named('jarJar', net.minecraftforge.gradle.userdev.tasks.JarJar).configure {
@@ -551,6 +554,13 @@ def releaseJar = tasks.register('releaseJar', Jar) {
     from(layout.buildDirectory.file("libs/${project.archives_base_name}-${project.mod_version}-all.jar")) {
         into 'META-INF/vulkanmod'
         rename { 'vulkanmod-mod.jar' }
+    }
+    // The installed jar carries the licence terms at its top level too, not only inside the embedded mod jar.
+    from('LICENSE') {
+        rename { "${it}_${project.base.archivesName.get()}" }
+    }
+    from('Additional Attribution.txt') {
+        rename { "ADDITIONAL_ATTRIBUTION_${project.base.archivesName.get()}.txt" }
     }
     destinationDirectory = layout.buildDirectory.dir('release')
     archiveFileName = "${project.archives_base_name}-${project.mod_version}.jar"
