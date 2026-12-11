@@ -56,6 +56,11 @@ public abstract class AbstractRenderContext {
         final ExtendedVertexBuilder ext = ExtendedVertexBuilder.of(vertexConsumer);
         final boolean fastPath = ext != null && ext.canUseFastVertex();
 
+        if (!fastPath && BULK_ONLY_CONSUMERS.contains(vertexConsumer.getClass())) {
+            bufferQuadBulk(quad, vertexConsumer);
+            return;
+        }
+
         for (int i = 0; i < 4; i++) {
             posVec.set(quad.x(i), quad.y(i), quad.z(i), 1.0f);
             posVec.mul(posMatrix);
@@ -78,7 +83,21 @@ public abstract class AbstractRenderContext {
                         packNormal(normalVec.x(), normalVec.y(), normalVec.z())
                 );
             } else {
-                vertexConsumer.vertex(posVec.x(), posVec.y(), posVec.z())
+                VertexConsumer started;
+                if (i == 0) {
+                    try {
+                        started = vertexConsumer.vertex(posVec.x(), posVec.y(), posVec.z());
+                    } catch (UnsupportedOperationException e) {
+                        // A consumer that accepts only whole quads (e.g. Create/catnip's UniversalMeshEmitter, used
+                        // when baking models through ModelBlockRenderer). Nothing was written yet: hand it the quad.
+                        BULK_ONLY_CONSUMERS.add(vertexConsumer.getClass());
+                        bufferQuadBulk(quad, vertexConsumer);
+                        return;
+                    }
+                } else {
+                    started = vertexConsumer.vertex(posVec.x(), posVec.y(), posVec.z());
+                }
+                started
                         .color((quad.color(i) >> 16) & 0xFF, (quad.color(i) >> 8) & 0xFF, quad.color(i) & 0xFF, (quad.color(i) >>> 24) & 0xFF)
                         .uv(quad.u(i), quad.v(i))
                         .overlayCoords(overlay)
@@ -87,6 +106,24 @@ public abstract class AbstractRenderContext {
                         .endVertex();
             }
         }
+    }
+
+    /** VertexConsumer classes that reject per-vertex input and take only putBulkData. */
+    private static final java.util.Set<Class<?>> BULK_ONLY_CONSUMERS = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static final float[] UNIT_BRIGHTNESS = {1.0f, 1.0f, 1.0f, 1.0f};
+
+    /**
+     * Emits the quad as a vanilla-layout BakedQuad through putBulkData. Colour (already shaded) and lightmap are in the
+     * vertex data, so brightness and tint are neutral and the existing colour is read back; the pose is applied by the
+     * consumer, as for any BakedQuad.
+     */
+    private void bufferQuadBulk(MutableQuadViewImpl quad, VertexConsumer vertexConsumer) {
+        int[] vertices = new int[EncodingFormat.QUAD_STRIDE];
+        quad.toVanilla(vertices, 0);
+        net.minecraft.client.renderer.block.model.BakedQuad baked = new net.minecraft.client.renderer.block.model.BakedQuad(
+                vertices, quad.tintIndex(), quad.lightFace(), null, quad.diffuseShade());
+        int[] lights = {quad.lightmap(0), quad.lightmap(1), quad.lightmap(2), quad.lightmap(3)};
+        vertexConsumer.putBulkData(this.matrices, baked, UNIT_BRIGHTNESS, 1.0f, 1.0f, 1.0f, 1.0f, lights, overlay, true);
     }
 
     private static int packNormal(float x, float y, float z) {

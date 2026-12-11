@@ -18,6 +18,8 @@ public class InputOutputParser {
     private String ioType;
     private String type;
     private String name;
+    /** Interpolation qualifiers of the current declaration ("flat ", "" when none). */
+    private String qualifiers = "";
 
     /** Vertex format attribute names in pipeline location order, or null to number inputs by declaration. */
     private final List<String> vertexAttributeNames;
@@ -48,6 +50,11 @@ public class InputOutputParser {
         this.vertInAttributes.attributes.add(new Attribute(location, type, name));
     }
 
+    /** Qualifiers (e.g. "flat ") preceding in/out on the line being parsed. */
+    public void setQualifiers(String qualifiers) {
+        this.qualifiers = qualifiers == null ? "" : qualifiers;
+    }
+
     public boolean parseToken(String token) {
         if (this.ioType == null) {
             this.ioType = token;
@@ -59,7 +66,7 @@ public class InputOutputParser {
             if (this.shaderStage == GlslConverter.ShaderStage.Vertex) {
                 switch (this.ioType) {
                     case "in" -> this.addVertexInput(this.type, this.name);
-                    case "out" -> this.vertOutAttributes.add(this.type, this.name);
+                    case "out" -> this.vertOutAttributes.add(this.type, this.name, 1, this.qualifiers);
                 }
             } else {
                 switch (this.ioType) {
@@ -95,12 +102,13 @@ public class InputOutputParser {
             builder.append("\n");
 
             for (Attribute attribute : this.vertOutAttributes.attributes) {
-                builder.append(String.format("layout(location = %d) out %s %s;\n", attribute.location, attribute.type, attribute.name));
+                builder.append(String.format("layout(location = %d) %sout %s %s;\n", attribute.location, attribute.qualifiers, attribute.type, attribute.name));
             }
             builder.append("\n");
         } else {
+            // Fragment inputs mirror the vertex outputs, qualifiers included (integer varyings must be flat).
             for (Attribute attribute : this.vertOutAttributes.attributes) {
-                builder.append(String.format("layout(location = %d) in %s %s;\n", attribute.location, attribute.type, attribute.name));
+                builder.append(String.format("layout(location = %d) %sin %s %s;\n", attribute.location, attribute.qualifiers, attribute.type, attribute.name));
             }
             builder.append("\n");
             if (this.fragOutAttributes.attributes.isEmpty()) {
@@ -131,7 +139,11 @@ public class InputOutputParser {
         }
     }
 
-    public record Attribute(int location, String type, String name) {}
+    public record Attribute(int location, String type, String name, String qualifiers) {
+        public Attribute(int location, String type, String name) {
+            this(location, type, name, "");
+        }
+    }
 
     static class AttributeSet {
         List<Attribute> attributes = new ObjectArrayList<>();
@@ -142,7 +154,11 @@ public class InputOutputParser {
         }
 
         void add(String type, String name, int locations) {
-            this.attributes.add(new Attribute(this.currentLocation, type, name));
+            this.add(type, name, locations, "");
+        }
+
+        void add(String type, String name, int locations, String qualifiers) {
+            this.attributes.add(new Attribute(this.currentLocation, type, name, qualifiers));
             this.currentLocation += locations;
         }
 

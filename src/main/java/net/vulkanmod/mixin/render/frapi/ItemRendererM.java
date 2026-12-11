@@ -22,7 +22,10 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
 
-@Mixin(ItemRenderer.class)
+// Low priority on purpose: Mixin rejects injectors whose priority is below that of the mixin that merged (overwrote)
+// the target method. ModernFix's faster_item_rendering @ModifyArg on render -> renderModelLists runs at 600; the
+// overwrite keeps that call site, so a priority at or below theirs lets such injectors apply instead of crashing.
+@Mixin(value = ItemRenderer.class, priority = 500)
 abstract class ItemRendererM {
     @Shadow @Final private ItemModelShaper itemModelShaper;
     @Shadow @Final private static ModelResourceLocation TRIDENT_MODEL;

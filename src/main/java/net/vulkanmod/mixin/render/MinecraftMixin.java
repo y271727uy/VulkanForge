@@ -252,6 +252,18 @@ public abstract class MinecraftMixin {
     @Shadow public abstract void clearLevel(Screen screen);
     @Shadow public LocalPlayer player;
 
+    /**
+     * Vanilla's render-loop handler runs fillReport, then emergencySave (which halts the integrated server), and only
+     * then logs the exception. If the server halt deadlocks (seen with Xaero's World Map holding a lock while waiting
+     * on the render thread), the cause is never logged. Log it here first.
+     */
+    @Inject(method = "fillReport", at = @At("HEAD"))
+    private void vulkanmod$logCrashCauseEarly(net.minecraft.CrashReport report,
+                                              org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<net.minecraft.CrashReport> cir) {
+        Initializer.LOGGER.error("VULKANMOD_CRASH_CAUSE {} (logged before emergency save, which can deadlock)",
+                report.getTitle(), report.getException());
+    }
+
     @Inject(method = "<init>", at = @At(value = "RETURN"))
     private void forceGraphicsMode(GameConfig gameConfig, CallbackInfo ci) {
         var graphicsModeOption = this.options.graphicsMode();

@@ -53,6 +53,7 @@ public class VulkanModForge {
                     modVersion()
             );
             modEventBus.addListener(this::onClientSetup);
+            net.vulkanmod.integration.opengl.GlRedirectSummary.register();
         });
     }
 

@@ -25,8 +25,22 @@ public final class GlslConverterRegressionTest {
  public static void main(String[] args)throws Exception {
   if(args.length!=2)throw new IllegalArgumentException("FancyMenu jar and output directory required");
   Path output=Path.of(args[1]);Files.createDirectories(output);
-  comments(); declarations(); imports(); legacyFragCoord(output); legacyFragCoordDeclarationsAndDirectives(output); fragmentOutputs(output); vertexInputLocations(output); fancy(Path.of(args[0]),output);
+  comments(); declarations(); imports(); legacyFragCoord(output); legacyFragCoordDeclarationsAndDirectives(output); fragmentOutputs(output); vertexInputLocations(output); interpolationQualifiers(output); fancy(Path.of(args[0]),output);
   System.out.println("PASS GLSL converter/source regression: assertions="+assertions+" realShadercStages="+compiled+"; GPU layout NOT tested (AlignedStruct/UBO stubs)");
+ }
+ /** "flat out int" (FRMC's Stellar View sky batch shader) used to pass through without a location: SPIR-V rejected it. */
+ private static void interpolationQualifiers(Path output)throws Exception {
+  String v="#version 150\nin vec3 Position;\nin ivec2 UV2;\nout vec2 texCoord0;\nflat out int additive;\nsmooth out float fade;\n"
+    +"void main() { gl_Position=vec4(Position,1.0); texCoord0=vec2(0.0); additive=UV2.y; fade=1.0; }\n";
+  String f="#version 150\nin vec2 texCoord0;\nflat in int additive;\nsmooth in float fade;\nout vec4 fragColor;\n"
+    +"void main() { fragColor=vec4(texCoord0, additive==1?0.0:1.0, fade); }\n";
+  var c=convert(v,f);
+  check(c.getVshConverted().contains(") flat out int additive;"),"vertex flat output keeps qualifier with a location");
+  check(c.getVshConverted().contains(") smooth out float fade;"),"vertex smooth output keeps qualifier");
+  check(c.getFshConverted().contains(") flat in int additive;"),"fragment flat input mirrors the vertex qualifier");
+  check(!c.getVshConverted().contains("\nflat out int additive;"),"no unlocated pass-through declaration remains");
+  compile(c.getVshConverted(),Shaderc.shaderc_glsl_vertex_shader,"flat-varying.vsh",output.resolve("flat-varying.vert.spv"));
+  compile(c.getFshConverted(),Shaderc.shaderc_glsl_fragment_shader,"flat-varying.fsh",output.resolve("flat-varying.frag.spv"));
  }
  private static void comments()throws Exception {
   String source="uniform/*boundary*/vec4 Color; // trailing\r\n/* block\r\n uniform vec4 Fake; */\nconst int X=1;";

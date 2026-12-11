@@ -29,11 +29,27 @@ public final class OpenGlOnlyMixinGate {
                         // Third-party mixins that target the mixins cancelled above (MixinSquared) would fail to
                         // find their handler with defaultRequire 1, so they go with them.
                         || mixin.startsWith("forge.fun.qu_an.minecraft.asyncparticles.client.mixin.compat.forge.flerovium.")
+                        // Other mods' Oculus/Iris compat mixins assume Oculus's mixins applied (e.g. casting
+                        // RenderType to its BlendingStateHolder duck interface, ShoulderSurfing's SheetsMixin).
+                        // With those cancelled, treat Oculus as absent for every such compat package.
+                        || isOculusCompatMixin(mixin)
                         // Accelerated Rendering replaces MC buffers with GL compute/DSA/SSBO paths. Its own
                         // availability switch is forced off separately so reload listeners skip GL setup.
                         || mixin.startsWith("com.github.argon4w.acceleratedrendering.")
                         // Cancel rendering hooks, not ImmediatelyFast's plugin or Forge mod construction.
                         || mixin.startsWith("net.raphimc.immediatelyfast.injection.mixins.")
                         || mixin.startsWith("net.raphimc.immediatelyfast.forge.injection.mixins."));
+    }
+
+    /** A third-party mixin in a package segment named iris, oculus or iris_like (any case). */
+    static boolean isOculusCompatMixin(String mixin) {
+        if (mixin.startsWith("net.vulkanmod.")) return false;
+        String[] segments = mixin.split("\\.");
+        // The last segment is the class name; only packages count.
+        for (int i = 0; i < segments.length - 1; i++) {
+            String s = segments[i].toLowerCase(java.util.Locale.ROOT);
+            if (s.equals("iris") || s.equals("oculus") || s.equals("iris_like")) return true;
+        }
+        return false;
     }
 }

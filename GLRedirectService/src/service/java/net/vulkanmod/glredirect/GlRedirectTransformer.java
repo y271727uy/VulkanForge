@@ -31,14 +31,19 @@ final class GlRedirectTransformer implements ITransformer<ClassNode> {
         String reason = gate(className);
         if (reason != null) {
             LOGGER.info("VULKANMOD_GL_REDIRECT class={} reason={} source=service", className, reason);
+            GlRedirectStats.skipped(reason);
             return input;
         }
         GlCallRewriter.Result result = rewriter.rewrite(input);
         switch (result.outcome()) {
             case NO_GL -> LOGGER.debug("VULKANMOD_GL_REDIRECT class={} reason=no-gl source=service", className);
-            case REWRITTEN -> LOGGER.info("VULKANMOD_GL_REDIRECT class={} reason=processed direct={} ldc={} indy={} capabilities={} source=service",
-                    className, result.direct(), result.ldc(), result.indy(), result.capabilities());
+            case REWRITTEN -> {
+                LOGGER.info("VULKANMOD_GL_REDIRECT class={} reason=processed direct={} ldc={} indy={} capabilities={} source=service",
+                        className, result.direct(), result.ldc(), result.indy(), result.capabilities());
+                GlRedirectStats.processed(result.direct() + result.ldc() + result.indy(), result.capabilities());
+            }
             case INCOMPLETE -> {
+                GlRedirectStats.incomplete(result.unmapped());
                 LOGGER.info("VULKANMOD_GL_REDIRECT class={} reason=incomplete unmapped={} unsupported_constant={} source=service",
                         className, result.unmapped(), result.unsupported());
                 // The compatibility backlog: implementing these signatures lets this class convert automatically.

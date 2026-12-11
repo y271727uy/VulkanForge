@@ -131,6 +131,18 @@ public class GlslConverter {
 
         String token = tokenizer.nextToken();
 
+        // Interpolation/auxiliary qualifiers before in/out (e.g. "flat out int additive;"). Without this the line
+        // was passed through untouched and lacked the layout(location) SPIR-V requires.
+        StringBuilder qualifiers = new StringBuilder();
+        while (INTERPOLATION_QUALIFIERS.contains(token) && tokenizer.hasMoreTokens()) {
+            qualifiers.append(token).append(' ');
+            token = tokenizer.nextToken();
+        }
+        if (!qualifiers.isEmpty() && !token.equals("in") && !token.equals("out")) {
+            return CodeParser.parseCodeLine(line);
+        }
+        this.inOutParser.setQualifiers(qualifiers.toString());
+
         switch (token) {
             case "uniform" -> this.state = State.MATCHING_UNIFORM;
             case "in", "out" -> this.state = State.MATCHING_IN_OUT;
@@ -165,7 +177,10 @@ public class GlslConverter {
         return null;
     }
 
-    private static final Pattern CONST_INT = Pattern.compile("^\\s*const\\s+u?int\\s+(\\w+)\\s*=\\s*(\\d+)[uU]?\\s*;");
+    private static final java.util.Set<String> INTERPOLATION_QUALIFIERS =
+            java.util.Set.of("flat", "smooth", "noperspective", "centroid", "sample");
+
+    private static final Pattern CONST_INT =Pattern.compile("^\\s*const\\s+u?int\\s+(\\w+)\\s*=\\s*(\\d+)[uU]?\\s*;");
     private static final Pattern DEFINE_INT = Pattern.compile("^\\s*#\\s*define\\s+(\\w+)\\s+(\\d+)[uU]?\\s*(?://.*)?$");
 
     /** Global integer literals usable as uniform array sizes. Non-literal initialisers are left unresolved. */

@@ -101,6 +101,7 @@ public final class GlRedirectTransformationService implements ITransformationSer
         LOGGER.info("VULKANMOD_GL_REDIRECT_SCAN files={} classes={} candidates={} mixin_excluded={} excluded={} mappings={} ms={}",
                 files, classes, candidates.size(), mixinExcluded.size(), excludedById, rules.mappingCount(),
                 (System.nanoTime() - start) / 1_000_000);
+        GlRedirectStats.scanned(candidates.size());
         if (candidates.isEmpty()) return List.of();
         return List.of(new GlRedirectTransformer(rules, candidates));
     }
