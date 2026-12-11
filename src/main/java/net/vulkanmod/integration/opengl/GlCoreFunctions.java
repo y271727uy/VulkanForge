@@ -255,6 +255,9 @@ public final class GlCoreFunctions {
     public static void glGetFloatv(int p0, float[] p1) { GlCompatQueries.glGetFloatv(p0, p1); }
     public static void glGetIntegerv(int p0, int[] p1) { GlCompatQueries.glGetIntegerv(p0, p1); }
     public static void glGetDoublev(int p0, double[] p1) { GlCompatQueries.glGetDoublev(p0, p1); }
+    public static void nglGetPointerv(int pname, long params) { GlCompatQueries.nglGetPointerv(pname, params); }
+    public static void glGetPointerv(int pname, PointerBuffer params) { GlCompatQueries.nglGetPointerv(pname, params == null ? 0L : params.address()); }
+    public static long glGetPointer(int pname) { GlCompatQueries.nglGetPointerv(pname, 0L); return 0L; }
     public static long nglGetStringi(int p0, int p1) { return GlCompatQueries.nglGetStringi(p0, p1); }
     public static String glGetStringi(int p0, int p1) { return GlCompatQueries.glGetStringi(p0, p1); }
     public static void nglGetBooleani_v(int p0, int p1, long p2) { GlCompatQueries.glGetBooleani_v(p0, p1, p2); }
@@ -287,6 +290,8 @@ public final class GlCoreFunctions {
     // --- textures ----------------------------------------------------------------------------------------------
     public static void glActiveTexture(int texture) { GlCompatFunctions.activeTexture(texture); }
     public static void glBindTexture(int target, int texture) { VkGlTexture.bindTexture(target, texture); }
+    /** GL 3.1 buffer texture store; sampled as a Vulkan uniform texel buffer. */
+    public static void glTexBuffer(int target, int internalformat, int buffer) { GlTexelBuffers.texBuffer(target, internalformat, buffer); }
     public static int glGenTextures() { return VkGlTexture.genTextureId(); }
     public static void nglGenTextures(int count, long textures) { GlCompatFunctions.genTextures(count, textures); }
     public static void glGenTextures(IntBuffer textures) { GlTextureFunctions.gen(textures); }
@@ -299,6 +304,37 @@ public final class GlCoreFunctions {
     public static void glPixelStorei(int pname, int param) { GlCompatFunctions.pixelStore(pname, param); }
     public static void glPixelStoref(int pname, float param) { GlTextureFunctions.pixelStore(pname, param); }
     public static void glGenerateMipmap(int target) { VkGlTexture.generateTextureMipmap(target); }
+    // GL 1.1 1D textures: native Vulkan 1D images (height one at every level).
+    public static void glTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, long pixels) { VkGlTexture.texImage(target, level, internalFormat, width, 1, 1, border, format, type, pixels, 1); }
+    public static void nglTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, long pixels) { VkGlTexture.texImage(target, level, internalFormat, width, 1, 1, border, format, type, pixels, 1); }
+    public static void glTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, long pixels) { VkGlTexture.texSubImage(target, level, xOffset, 0, 0, width, 1, 1, format, type, pixels, 1); }
+    public static void nglTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, long pixels) { VkGlTexture.texSubImage(target, level, xOffset, 0, 0, width, 1, 1, format, type, pixels, 1); }
+    public static void glTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, ByteBuffer pixels) { GlTextureFunctions.image(target, level, internalFormat, width, 1, 1, border, format, type, pixels, 1); }
+    public static void glTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, ByteBuffer pixels) { GlTextureFunctions.subImage(target, level, xOffset, 0, 0, width, 1, 1, format, type, pixels, 1); }
+    public static void glTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, ShortBuffer pixels) { GlTextureFunctions.image(target, level, internalFormat, width, 1, 1, border, format, type, pixels, 1); }
+    public static void glTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, ShortBuffer pixels) { GlTextureFunctions.subImage(target, level, xOffset, 0, 0, width, 1, 1, format, type, pixels, 1); }
+    public static void glTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, IntBuffer pixels) { GlTextureFunctions.image(target, level, internalFormat, width, 1, 1, border, format, type, pixels, 1); }
+    public static void glTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, IntBuffer pixels) { GlTextureFunctions.subImage(target, level, xOffset, 0, 0, width, 1, 1, format, type, pixels, 1); }
+    public static void glTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, FloatBuffer pixels) { GlTextureFunctions.image(target, level, internalFormat, width, 1, 1, border, format, type, pixels, 1); }
+    public static void glTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, FloatBuffer pixels) { GlTextureFunctions.subImage(target, level, xOffset, 0, 0, width, 1, 1, format, type, pixels, 1); }
+    public static void glTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, DoubleBuffer pixels) { GlTextureFunctions.image(target, level, internalFormat, width, 1, 1, border, format, type, pixels, 1); }
+    public static void glTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, DoubleBuffer pixels) { GlTextureFunctions.subImage(target, level, xOffset, 0, 0, width, 1, 1, format, type, pixels, 1); }
+    public static void glTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, short[] pixels) { GlTextureFunctions.image(target, level, internalFormat, width, 1, 1, border, format, type, pixels, 1); }
+    public static void glTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, short[] pixels) { GlTextureFunctions.subImage(target, level, xOffset, 0, 0, width, 1, 1, format, type, pixels, 1); }
+    public static void glTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, int[] pixels) { GlTextureFunctions.image(target, level, internalFormat, width, 1, 1, border, format, type, pixels, 1); }
+    public static void glTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, int[] pixels) { GlTextureFunctions.subImage(target, level, xOffset, 0, 0, width, 1, 1, format, type, pixels, 1); }
+    public static void glTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, float[] pixels) { GlTextureFunctions.image(target, level, internalFormat, width, 1, 1, border, format, type, pixels, 1); }
+    public static void glTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, float[] pixels) { GlTextureFunctions.subImage(target, level, xOffset, 0, 0, width, 1, 1, format, type, pixels, 1); }
+    public static void glTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, double[] pixels) { GlTextureFunctions.image(target, level, internalFormat, width, 1, 1, border, format, type, pixels, 1); }
+    public static void glTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, double[] pixels) { GlTextureFunctions.subImage(target, level, xOffset, 0, 0, width, 1, 1, format, type, pixels, 1); }
+    public static void glCopyTexImage1D(int target, int level, int internalFormat, int x, int y, int width, int border) { VkGlTexture.copyTexImage1D(target, level, internalFormat, x, y, width, border); }
+    public static void glCopyTexSubImage1D(int target, int level, int xOffset, int x, int y, int width) { VkGlTexture.copyTexSubImage(target, level, xOffset, 0, 0, x, y, width, 1, 1); }
+    public static void glCompressedTexImage1D(int target, int level, int internalFormat, int width, int border, int imageSize, long data) { VkGlTexture.compressedTexImage(target, level, internalFormat, width, 1, 1, border, imageSize, data, 1); }
+    public static void nglCompressedTexImage1D(int target, int level, int internalFormat, int width, int border, int imageSize, long data) { VkGlTexture.compressedTexImage(target, level, internalFormat, width, 1, 1, border, imageSize, data, 1); }
+    public static void glCompressedTexImage1D(int target, int level, int internalFormat, int width, int border, ByteBuffer data) { GlTextureFunctions.compressedImage(target, level, internalFormat, width, 1, 1, border, data, 1); }
+    public static void glCompressedTexSubImage1D(int target, int level, int xOffset, int width, int format, int imageSize, long data) { VkGlTexture.compressedTexSubImage(target, level, xOffset, 0, 0, width, 1, 1, format, imageSize, data, 1); }
+    public static void nglCompressedTexSubImage1D(int target, int level, int xOffset, int width, int format, int imageSize, long data) { VkGlTexture.compressedTexSubImage(target, level, xOffset, 0, 0, width, 1, 1, format, imageSize, data, 1); }
+    public static void glCompressedTexSubImage1D(int target, int level, int xOffset, int width, int format, ByteBuffer data) { GlTextureFunctions.compressedSubImage(target, level, xOffset, 0, 0, width, 1, 1, format, data, 1); }
     public static void glTexImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, long pixels) { VkGlTexture.texImage(target, level, internalFormat, width, height, 1, border, format, type, pixels, false); }
     public static void glTexSubImage2D(int target, int level, int xOffset, int yOffset, int width, int height, int format, int type, long pixels) { VkGlTexture.texSubImage(target, level, xOffset, yOffset, 0, width, height, 1, format, type, pixels, false); }
     public static void glTexImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, ByteBuffer pixels) { GlTextureFunctions.image(target, level, internalFormat, width, height, 1, border, format, type, pixels, false); }
@@ -507,6 +543,7 @@ public final class GlCoreFunctions {
     public static void glDeleteRenderbuffers(int[] names) { GlFramebufferFunctions.delete(true, names); }
     public static void nglDeleteRenderbuffers(int count, long names) { VkGlRenderbuffer.deleteRenderbuffers(count, names); }
     public static boolean glIsRenderbuffer(int name) { return VkGlRenderbuffer.isRenderbuffer(name); }
+    public static void glFramebufferTexture1D(int target, int attachment, int texTarget, int texture, int level) { VkGlFramebuffer.framebufferTexture1D(target, attachment, texTarget, texture, level); }
     public static void glFramebufferTexture2D(int target, int attachment, int texTarget, int texture, int level) { VkGlFramebuffer.framebufferTexture2D(target, attachment, texTarget, texture, level); }
     public static void glFramebufferTexture3D(int target, int attachment, int texTarget, int texture, int level, int zOffset) { VkGlFramebuffer.framebufferTexture3D(target, attachment, texTarget, texture, level, zOffset); }
     public static void glFramebufferTextureLayer(int target, int attachment, int texture, int level, int layer) { VkGlFramebuffer.framebufferTextureLayer(target, attachment, texture, level, layer); }
@@ -550,6 +587,13 @@ public final class GlCoreFunctions {
     public static int glGetFragDataLocation(int program, CharSequence name) { return GlFramebufferFunctions.getFragDataLocation(program, name); }
     public static void nglBindFragDataLocation(int program, int color, long name) { GlFramebufferFunctions.bindFragDataLocation(program, color, name); }
     public static int nglGetFragDataLocation(int program, long name) { return GlFramebufferFunctions.getFragDataLocation(program, name); }
+    // GL 3.3 dual-source blending (ARB_blend_func_extended core).
+    public static void glBindFragDataLocationIndexed(int program, int colorNumber, int index, ByteBuffer name) { GlFramebufferFunctions.bindFragDataLocationIndexed(program, colorNumber, index, name); }
+    public static void glBindFragDataLocationIndexed(int program, int colorNumber, int index, CharSequence name) { GlFramebufferFunctions.bindFragDataLocationIndexed(program, colorNumber, index, name); }
+    public static void nglBindFragDataLocationIndexed(int program, int colorNumber, int index, long name) { GlFramebufferFunctions.bindFragDataLocationIndexed(program, colorNumber, index, name); }
+    public static int glGetFragDataIndex(int program, ByteBuffer name) { return GlFramebufferFunctions.getFragDataIndex(program, name); }
+    public static int glGetFragDataIndex(int program, CharSequence name) { return GlFramebufferFunctions.getFragDataIndex(program, name); }
+    public static int nglGetFragDataIndex(int program, long name) { return GlFramebufferFunctions.getFragDataIndex(program, name); }
 
     // --- current generic vertex attributes (GL20/30/33) -------------------------------------------------------
     public static void glVertexAttrib1f(int p0, float p1) { VRenderSystem.getCompatState().vertexAttributes().set(p0, p1); }
@@ -763,6 +807,116 @@ public final class GlCoreFunctions {
     public static void glDrawElementsInstancedBaseVertex(int mode, ByteBuffer indices, int instances, int baseVertex) { GlVertexDraw.rejectClientArray(); }
     public static void glDrawElementsInstancedBaseVertex(int mode, ShortBuffer indices, int instances, int baseVertex) { GlVertexDraw.rejectClientArray(); }
     public static void glDrawElementsInstancedBaseVertex(int mode, IntBuffer indices, int instances, int baseVertex) { GlVertexDraw.rejectClientArray(); }
+
+    // GL 1.2 / 3.2 range draws: glDrawElements plus an index-range promise (GlMultiDraw validates end >= start).
+    public static void glDrawRangeElements(int mode, int start, int end, int count, int type, long indices) { GlMultiDraw.drawRangeElements(mode, start, end, count, type, indices, 0); }
+    public static void nglDrawRangeElements(int mode, int start, int end, int count, int type, long indices) { GlMultiDraw.drawRangeElements(mode, start, end, count, type, indices, 0); }
+    public static void glDrawRangeElementsBaseVertex(int mode, int start, int end, int count, int type, long indices, int baseVertex) { GlMultiDraw.drawRangeElements(mode, start, end, count, type, indices, baseVertex); }
+    public static void nglDrawRangeElementsBaseVertex(int mode, int start, int end, int count, int type, long indices, int baseVertex) { GlMultiDraw.drawRangeElements(mode, start, end, count, type, indices, baseVertex); }
+    public static void glDrawRangeElements(int mode, int start, int end, int type, ByteBuffer indices) { GlVertexDraw.rejectClientArray(); }
+    public static void glDrawRangeElements(int mode, int start, int end, ByteBuffer indices) { GlVertexDraw.rejectClientArray(); }
+    public static void glDrawRangeElements(int mode, int start, int end, ShortBuffer indices) { GlVertexDraw.rejectClientArray(); }
+    public static void glDrawRangeElements(int mode, int start, int end, IntBuffer indices) { GlVertexDraw.rejectClientArray(); }
+    public static void glDrawRangeElementsBaseVertex(int mode, int start, int end, int type, ByteBuffer indices, int baseVertex) { GlVertexDraw.rejectClientArray(); }
+    public static void glDrawRangeElementsBaseVertex(int mode, int start, int end, ByteBuffer indices, int baseVertex) { GlVertexDraw.rejectClientArray(); }
+    public static void glDrawRangeElementsBaseVertex(int mode, int start, int end, ShortBuffer indices, int baseVertex) { GlVertexDraw.rejectClientArray(); }
+    public static void glDrawRangeElementsBaseVertex(int mode, int start, int end, IntBuffer indices, int baseVertex) { GlVertexDraw.rejectClientArray(); }
+
+    // GL 1.4 / 3.2 multi-draws: a validated sequence of single draws.
+    public static void glMultiDrawArrays(int mode, IntBuffer first, IntBuffer count) { GlMultiDraw.arrays(mode, first, count); }
+    public static void glMultiDrawArrays(int mode, int[] first, int[] count) { GlMultiDraw.arrays(mode, first, count); }
+    public static void nglMultiDrawArrays(int mode, long first, long count, int drawcount) { GlMultiDraw.arrays(mode, first, count, drawcount); }
+    public static void glMultiDrawElements(int mode, IntBuffer count, int type, PointerBuffer indices) { GlMultiDraw.elements(mode, count, type, indices, null); }
+    public static void glMultiDrawElements(int mode, int[] count, int type, PointerBuffer indices) { GlMultiDraw.elements(mode, count, type, indices, null); }
+    public static void nglMultiDrawElements(int mode, long count, int type, long indices, int drawcount) { GlMultiDraw.elements(mode, count, type, indices, drawcount, 0L); }
+    public static void glMultiDrawElementsBaseVertex(int mode, IntBuffer count, int type, PointerBuffer indices, IntBuffer basevertex) { GlMultiDraw.elements(mode, count, type, indices, basevertex); }
+    public static void glMultiDrawElementsBaseVertex(int mode, int[] count, int type, PointerBuffer indices, int[] basevertex) { GlMultiDraw.elements(mode, count, type, indices, basevertex); }
+    public static void nglMultiDrawElementsBaseVertex(int mode, long count, int type, long indices, int drawcount, long basevertex) {
+        if (basevertex == 0L && drawcount > 0) { error(GlCompatErrors.GL_INVALID_VALUE); return; }
+        GlMultiDraw.elements(mode, count, type, indices, drawcount, basevertex);
+    }
+
+    // GL 1.4 point parameters (state + queries; see GlPointParameters for the rendering limits).
+    public static void glPointParameterf(int pname, float param) { GlPointParameters.parameterf(pname, param); }
+    public static void glPointParameteri(int pname, int param) { GlPointParameters.parameteri(pname, param); }
+    public static void glPointParameterfv(int pname, FloatBuffer params) { GlPointParameters.parameterfv(pname, params); }
+    public static void glPointParameterfv(int pname, float[] params) { GlPointParameters.parameterfv(pname, params); }
+    public static void nglPointParameterfv(int pname, long params) { GlPointParameters.parameterfv(pname, params); }
+    public static void glPointParameteriv(int pname, IntBuffer params) { GlPointParameters.parameteriv(pname, params); }
+    public static void glPointParameteriv(int pname, int[] params) { GlPointParameters.parameteriv(pname, params); }
+    public static void nglPointParameteriv(int pname, long params) { GlPointParameters.parameteriv(pname, params); }
+
+    // GL 3.2 sample positions of the current draw framebuffer.
+    public static void glGetMultisamplefv(int pname, int index, FloatBuffer val) { GlPointParameters.samplePosition(pname, index, val); }
+    public static void glGetMultisamplefv(int pname, int index, float[] val) { GlPointParameters.samplePositionArray(pname, index, val); }
+    public static void nglGetMultisamplefv(int pname, int index, long val) { GlPointParameters.samplePosition(pname, index, val); }
+    public static float glGetMultisamplef(int pname, int index) {
+        float[] value = new float[2];
+        return GlPointParameters.samplePosition(pname, index, value) ? value[0] : 0.0f;
+    }
+
+    // Remaining glReadPixels shapes (same colour/depth contracts as the ByteBuffer/FloatBuffer forms).
+    public static void glReadPixels(int x, int y, int width, int height, int format, int type, long pixels) { GlReadPixels.read(x, y, width, height, format, type, pixels); }
+    public static void nglReadPixels(int x, int y, int width, int height, int format, int type, long pixels) { GlReadPixels.read(x, y, width, height, format, type, pixels); }
+    public static void glReadPixels(int x, int y, int width, int height, int format, int type, IntBuffer pixels) { GlReadPixels.read(x, y, width, height, format, type, pixels); }
+    public static void glReadPixels(int x, int y, int width, int height, int format, int type, ShortBuffer pixels) { GlReadPixels.read(x, y, width, height, format, type, pixels); }
+    public static void glReadPixels(int x, int y, int width, int height, int format, int type, int[] pixels) { GlReadPixels.read(x, y, width, height, format, type, pixels); }
+    public static void glReadPixels(int x, int y, int width, int height, int format, int type, short[] pixels) { GlReadPixels.read(x, y, width, height, format, type, pixels); }
+    public static void glReadPixels(int x, int y, int width, int height, int format, int type, float[] pixels) { GlReadPixels.read(x, y, width, height, format, type, pixels); }
+
+    // GL 1.5 / 3.3 query objects (GlQueryObjects: Vulkan occlusion, pipeline-statistics and timestamp pools).
+    public static int glGenQueries() { return GlQueryObjects.gen(); }
+    public static void glGenQueries(IntBuffer ids) { GlQueryObjects.gen(ids); }
+    public static void glGenQueries(int[] ids) { GlQueryObjects.gen(ids); }
+    public static void nglGenQueries(int n, long ids) { GlQueryObjects.gen(n, ids); }
+    public static void glDeleteQueries(int id) { GlQueryObjects.delete(id); }
+    public static void glDeleteQueries(IntBuffer ids) { GlQueryObjects.delete(ids); }
+    public static void glDeleteQueries(int[] ids) { GlQueryObjects.delete(ids); }
+    public static void nglDeleteQueries(int n, long ids) { GlQueryObjects.delete(n, ids); }
+    public static boolean glIsQuery(int id) { return GlQueryObjects.isQuery(id); }
+    public static void glBeginQuery(int target, int id) { GlQueryObjects.begin(target, id); }
+    public static void glEndQuery(int target) { GlQueryObjects.end(target); }
+    public static void glQueryCounter(int id, int target) { GlQueryObjects.counter(id, target); }
+    public static int glGetQueryi(int target, int pname) { return GlQueryObjects.queryTargetInt(target, pname); }
+    public static void glGetQueryiv(int target, int pname, IntBuffer params) { GlQueryObjects.queryTarget(target, pname, params); }
+    public static void glGetQueryiv(int target, int pname, int[] params) { GlQueryObjects.queryTarget(target, pname, params); }
+    public static void nglGetQueryiv(int target, int pname, long params) { GlQueryObjects.queryTarget(target, pname, params); }
+    // No QUERY_BUFFER binding exists (GL 4.4), so the long forms always address client memory.
+    public static int glGetQueryObjecti(int id, int pname) { return GlQueryObjects.asInt(GlQueryObjects.queryObject(id, pname), false); }
+    public static void glGetQueryObjectiv(int id, int pname, IntBuffer params) { Long v = GlQueryObjects.queryObject(id, pname); if (v != null) params.put(params.position(), GlQueryObjects.asInt(v, false)); }
+    public static void glGetQueryObjectiv(int id, int pname, int[] params) { Long v = GlQueryObjects.queryObject(id, pname); if (v != null) params[0] = GlQueryObjects.asInt(v, false); }
+    public static void glGetQueryObjectiv(int id, int pname, long params) { Long v = GlQueryObjects.queryObject(id, pname); if (v != null) MemoryUtil.memPutInt(params, GlQueryObjects.asInt(v, false)); }
+    public static void nglGetQueryObjectiv(int id, int pname, long params) { glGetQueryObjectiv(id, pname, params); }
+    public static int glGetQueryObjectui(int id, int pname) { return GlQueryObjects.asInt(GlQueryObjects.queryObject(id, pname), true); }
+    public static void glGetQueryObjectuiv(int id, int pname, IntBuffer params) { Long v = GlQueryObjects.queryObject(id, pname); if (v != null) params.put(params.position(), GlQueryObjects.asInt(v, true)); }
+    public static void glGetQueryObjectuiv(int id, int pname, int[] params) { Long v = GlQueryObjects.queryObject(id, pname); if (v != null) params[0] = GlQueryObjects.asInt(v, true); }
+    public static void glGetQueryObjectuiv(int id, int pname, long params) { Long v = GlQueryObjects.queryObject(id, pname); if (v != null) MemoryUtil.memPutInt(params, GlQueryObjects.asInt(v, true)); }
+    public static void nglGetQueryObjectuiv(int id, int pname, long params) { glGetQueryObjectuiv(id, pname, params); }
+    public static long glGetQueryObjecti64(int id, int pname) { Long v = GlQueryObjects.queryObject(id, pname); return v == null ? 0L : v; }
+    public static void glGetQueryObjecti64v(int id, int pname, LongBuffer params) { Long v = GlQueryObjects.queryObject(id, pname); if (v != null) params.put(params.position(), v); }
+    public static void glGetQueryObjecti64v(int id, int pname, long[] params) { Long v = GlQueryObjects.queryObject(id, pname); if (v != null) params[0] = v; }
+    public static void glGetQueryObjecti64v(int id, int pname, long params) { Long v = GlQueryObjects.queryObject(id, pname); if (v != null) MemoryUtil.memPutLong(params, v); }
+    public static void nglGetQueryObjecti64v(int id, int pname, long params) { glGetQueryObjecti64v(id, pname, params); }
+    public static long glGetQueryObjectui64(int id, int pname) { return glGetQueryObjecti64(id, pname); }
+    public static void glGetQueryObjectui64v(int id, int pname, LongBuffer params) { glGetQueryObjecti64v(id, pname, params); }
+    public static void glGetQueryObjectui64v(int id, int pname, long[] params) { glGetQueryObjecti64v(id, pname, params); }
+    public static void glGetQueryObjectui64v(int id, int pname, long params) { glGetQueryObjecti64v(id, pname, params); }
+    public static void nglGetQueryObjectui64v(int id, int pname, long params) { glGetQueryObjecti64v(id, pname, params); }
+
+    public static long nglGetString(int name) {
+        long address = GlCompatStrings.address(name);
+        if (address == 0L) error(GlCompatErrors.GL_INVALID_ENUM);
+        return address;
+    }
+
+    public static void glGenVertexArrays(int[] arrays) {
+        if (arrays == null) { error(GlCompatErrors.GL_INVALID_VALUE); return; }
+        for (int i = 0; i < arrays.length; i++) arrays[i] = VkGlVertexArray.gen();
+    }
+    public static void glDeleteVertexArrays(int[] arrays) {
+        if (arrays == null) { error(GlCompatErrors.GL_INVALID_VALUE); return; }
+        for (int array : arrays) VkGlVertexArray.delete(array);
+    }
 
     public static long glFenceSync(int condition, int flags) { return GlSyncObjects.glFenceSync(condition, flags); }
     public static int glClientWaitSync(long sync, int flags, long timeout) { return GlSyncObjects.glClientWaitSync(sync, flags, timeout); }

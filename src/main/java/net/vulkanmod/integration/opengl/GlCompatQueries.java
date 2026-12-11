@@ -8,7 +8,7 @@ import java.nio.*;
 
 /** One typed state source shared by Java call sites and native providers. */
 public final class GlCompatQueries {
-    public static final int COMPATIBILITY_MAJOR=3, COMPATIBILITY_MINOR=0;
+    public static final int COMPATIBILITY_MAJOR=3, COMPATIBILITY_MINOR=3;
     private GlCompatQueries() { }
     private static void error(int code){VRenderSystem.getCompatState().errors().record(code);}
     private static GlQueryValues invalid(){error(GlCompatErrors.GL_INVALID_ENUM);return null;}
@@ -27,11 +27,18 @@ public final class GlCompatQueries {
             case 0x0C01:return ints(VkGlFramebuffer.getDrawBuffer(0));
             case 0x0C02:return ints(VkGlFramebuffer.getReadBuffer());
             case 0x8824:return ints(s.maxDrawBuffers());
+            // GL_MAX_DUAL_SOURCE_DRAW_BUFFERS: the linker allows one (GlShaderProgramStore.MAX_DUAL_SOURCE_DRAW_BUFFERS),
+            // and none without the device's dualSrcBlend feature.
+            case 0x88FC:return ints(Math.min(1,net.vulkanmod.vulkan.device.DeviceManager.dualSourceDrawBuffers));
             case 0x8CDF:return ints(VkGlFramebuffer.MAX_COLOR_ATTACHMENTS); // Storage slots, distinct from simultaneous draw output count.
             case 0x8869:return ints(VkGlVertexArray.MAX_ATTRIBUTES);
             case 0x8919:return ints(s.samplers().binding(s.activeTexture()-GL13.GL_TEXTURE0));
             case 0x8F36:return ints(VkGlBuffer.getCopyReadBufferBinding());
             case 0x8F37:return ints(VkGlBuffer.getCopyWriteBufferBinding());
+            case 0x8C2A:return ints(VkGlBuffer.getTextureBufferBinding()); // GL_TEXTURE_BUFFER (buffer binding)
+            case 0x8C2B:return ints(GlTexelBuffers.maxTexels()); // GL_MAX_TEXTURE_BUFFER_SIZE
+            case 0x8C2C:return ints(s.textureBinding(s.activeTexture()-GL13.GL_TEXTURE0,0x8C2A)); // GL_TEXTURE_BINDING_BUFFER
+            case 0x8C2D:return ints(GlTexelBuffers.dataStoreBinding()); // GL_TEXTURE_BUFFER_DATA_STORE_BINDING
             case 0x88ED:return ints(VkGlBuffer.getPixelPackBufferBinding());
             case 0x88EF:return ints(VkGlBuffer.getPixelUnpackBufferBinding());
             case 0x8A28:return ints(VkGlBuffer.getUniformBufferBinding());
@@ -42,13 +49,19 @@ public final class GlCompatQueries {
             case 0x8A2E:return ints(GlBufferLimits.MAX_COMBINED_UNIFORM_BLOCKS);
             case 0x821B:return ints(COMPATIBILITY_MAJOR);
             case 0x821C:return ints(COMPATIBILITY_MINOR);
-            case 0x821D,0x821E,0x9126:return ints(0); // Capability/version policy unchanged.
+            case 0x821D:return ints(GlCompatStrings.EXTENSION_NAMES.size()); // GL_NUM_EXTENSIONS
+            case 0x821E:return ints(0); // GL_CONTEXT_FLAGS: no debug/robust/forward-compatible flag
+            case 0x9126:return ints(1); // GL_CONTEXT_PROFILE_MASK: core profile (no fixed-function or deprecated API)
             case 0x0D33:return ints(VRenderSystem.maxSupportedTextureSize());
             case 0x8B4D:return ints(s.samplers().unitCount());
             case 0x8005:{float[] c=s.blendColor();return GlQueryValues.normalized(c[0],c[1],c[2],c[3]);}
             case 0x0B70:return GlQueryValues.normalized(s.depthRangeNear(),s.depthRangeFar());
             case 0x0B11:return GlQueryValues.real(s.pointSize());
             case 0x0B12,0x846D:return GlQueryValues.real(1.0,1.0); // Fixed shader point-size implementation, not the raw device range.
+            case 0x80A9:return ints(VkGlFramebuffer.drawSamples()); // GL_SAMPLES
+            case 0x80A8:return ints(VkGlFramebuffer.drawSamples()>0?1:0); // GL_SAMPLE_BUFFERS
+            case 0x8128:return GlQueryValues.real(s.pointFadeThresholdSize()); // GL_POINT_FADE_THRESHOLD_SIZE
+            case 0x8CA0:return ints(s.pointSpriteCoordOrigin()); // GL_POINT_SPRITE_COORD_ORIGIN
             case 0x80AA:return GlQueryValues.real(s.sampleCoverageValue());
             case 0x80AB:return bools(s.sampleCoverageInvert());
             case 0x80A0:return bools(s.sampleCoverageEnabled());
@@ -96,7 +109,7 @@ public final class GlCompatQueries {
     }
     private static boolean stateScalar(int pname){
         return switch(pname){
-            case 0x84E0,0x8069,0x806A,0x8514,0x8C1D,
+            case 0x84E0,0x8068,0x8069,0x806A,0x8514,0x8C1D,
                  0x8894,0x8895,0x85B5,0x8CA6,0x8CAA,0x8CA7,0x8B8D,
                  0x0B74,0x0B72,0x80C9,0x80C8,0x80CB,0x80CA,0x8009,0x883D,
                  0x0B92,0x0B97,0x0B93,0x0B98,0x8800,0x8CA3,0x8CA4,0x8CA5,
@@ -131,8 +144,13 @@ public final class GlCompatQueries {
     public static int scalarInteger(int pname,int index){var v=indexedValues(pname,index);return v==null||v.count()==0?0:v.integer(0);}
     public static long scalarInteger64(int pname,int index){var v=indexedValues(pname,index);return v==null||v.count()==0?0:v.integer64(0);}
     public static boolean scalarBoolean(int pname,int index){var v=indexedValues(pname,index);return v!=null&&v.count()!=0&&v.bool(0);}
-    public static String glGetStringi(int name,int index){if(name!=0x1F03)error(GlCompatErrors.GL_INVALID_ENUM);else error(GlCompatErrors.GL_INVALID_VALUE);return null;}
-    public static long nglGetStringi(int name,int index){glGetStringi(name,index);return 0L;}
+    /** glGetPointerv: a 3.3 core context has no pointer state (the debug-callback pnames arrive with 4.3). */
+    public static void nglGetPointerv(int pname,long params){error(GlCompatErrors.GL_INVALID_ENUM);}
+    public static String glGetStringi(int name,int index){
+        if(name!=0x1F03){error(GlCompatErrors.GL_INVALID_ENUM);return null;}
+        String value=GlCompatStrings.extension(index);if(value==null)error(GlCompatErrors.GL_INVALID_VALUE);return value;
+    }
+    public static long nglGetStringi(int name,int index){return glGetStringi(name,index)==null?0L:GlCompatStrings.extensionAddress(index);}
     public static boolean writeInteger(int pname,long out){return write(values(pname),out,2);}
     public static boolean writeBoolean(int pname,long out){return write(values(pname),out,0);}
     public static boolean writeFloat(int pname,long out){return write(values(pname),out,1);}

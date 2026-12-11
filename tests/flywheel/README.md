@@ -4,20 +4,20 @@
 
 ```powershell
 $env:GRADLE_USER_HOME = 'D:\document\dev\gradle\.gradle'
-.\gradlew.bat --no-daemon compileJava verifyFlywheelBackendAccess
+.\gradlew.bat --no-daemon compileJava verifyFlywheelCompat
 ```
 
-测试编译的是生产代码中的 `FlywheelBackendAccess`、`FlywheelCompatAdapter`、后端策略及环境快照；Forge、日志、GL runtime 和 Flywheel 类使用此目录中的最小替身。测试源目录不加入 `sourceSets`，替身不会进入模组 jar，也不会出现在客户端类路径。
+Flywheel 不再被强制 off：兼容层如实报告 OpenGL 3.3 core + GL_ARB_shader_bit_encoding，由 Flywheel 自己选择
+backend（正常情况下是 instancing）。测试编译生产代码中的 `FlywheelCompatAdapter`、后端策略及环境快照；Forge、日志、
+GL runtime 和 Flywheel 类使用此目录中的最小替身，不进入模组 jar。
 
 覆盖：
-- 已知字段、重复强制 off、字段改名且类型唯一。
-- 不支持的字段布局（多个候选、final 常量、Object 状态）明确失败且不乱写。
-- OFF_BACKEND 不存在时使用公开 BackendManager.offBackend()。
-- 未知 Create/Flywheel 版本仍执行 off 策略。
-- caps 非空、instancing/indirect/dsa 为 true、GLSL 非 V150 时仅记警告。
-- OpenGL 模式调用策略入口不会初始化任何 Flywheel 替身类。
+- provider 安装前不初始化任何 Flywheel 类（尤其是 GlCompat，否则它会在 caps 为空时把所有能力判为不可用）。
+- 只读取 Flywheel 选中的 backend，不改写。
+- OpenGL 模式下不触碰任何 Flywheel 类。
 
-这是反射边界和诊断行为的独立测试，不替代真实游戏启动、provider 原生安装或动画画面验收。
+着色器层面的覆盖见 `tests/gl-program/FlywheelShaderTest.java`（真实 Flywheel/Create 着色器编译链接），
+绘制形状见 `tests/gl-native-draw` 的 Flywheel 用例。这些都不替代真实游戏启动和画面验收。
 
 ## 开发客户端依赖
 

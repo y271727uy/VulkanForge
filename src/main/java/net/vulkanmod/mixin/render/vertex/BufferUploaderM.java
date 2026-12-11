@@ -88,8 +88,6 @@ public class BufferUploaderM {
                     drawState.indexCount(),
                     drawState.indexType()
             );
-            net.vulkanmod.dev.CreateFallbackPerfProbe.immediateDraw(
-                    (long) drawState.vertexCount() * drawState.format().getVertexSize());
 
             shader.clear();
         }
@@ -155,8 +153,6 @@ public class BufferUploaderM {
                     drawState.indexCount(),
                     drawState.indexType()
             );
-            net.vulkanmod.dev.CreateFallbackPerfProbe.immediateDraw(
-                    (long) drawState.vertexCount() * drawState.format().getVertexSize());
         } finally {
             renderedBuffer.release();
         }

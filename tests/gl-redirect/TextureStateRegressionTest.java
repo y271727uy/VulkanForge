@@ -29,7 +29,8 @@ public final class TextureStateRegressionTest {
         check(s.textureBinding(3,GL_TEXTURE_CUBE_MAP)==132,"2D alias preserves cube");
         check(s.bindTexture(GL_TEXTURE_3D,0x80000001),"GLuint high bit is valid state");
         check(s.textureBinding(3,GL_TEXTURE_3D)==0x80000001,"GLuint bits preserved");
-        int old=s.textureBinding2D();check(!s.bindTexture(GL_TEXTURE_1D,5),"deferred target rejected");error(s,GL_INVALID_ENUM);
+        int old=s.textureBinding2D();check(s.bindTexture(GL_TEXTURE_1D,5)&&s.textureBinding(3,GL_TEXTURE_1D)==5,"1D target has its own binding");
+        check(!s.bindTexture(0x8C18,5),"deferred target rejected");error(s,GL_INVALID_ENUM);
         check(s.textureBinding2D()==old,"invalid target preserves bindings");
         check(s.textureBinding(-1,GL_TEXTURE_2D)==0,"negative unit rejected");error(s,GL_INVALID_VALUE);
         check(s.textureBinding(s.samplers().unitCount(),GL_TEXTURE_2D)==0,"unit upper bound");error(s,GL_INVALID_VALUE);

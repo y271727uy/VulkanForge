@@ -47,6 +47,12 @@ public final class GlFramebufferFunctions {
     public static void bindFragDataLocation(int program,int color,ByteBuffer input){String n=name(input);if(n!=null)GlProgramRuntime.glBindFragDataLocation(program,color,n);}
     public static void bindFragDataLocation(int program,int color,long input){String n=name(input);if(n!=null)GlProgramRuntime.glBindFragDataLocation(program,color,n);}
     public static void bindFragDataLocation(int program,int color,CharSequence name){if(name==null){error(0x501);return;}GlProgramRuntime.glBindFragDataLocation(program,color,name);}
+    public static void bindFragDataLocationIndexed(int program,int color,int index,ByteBuffer input){String n=name(input);if(n!=null)GlProgramRuntime.glBindFragDataLocationIndexed(program,color,index,n);}
+    public static void bindFragDataLocationIndexed(int program,int color,int index,long input){String n=name(input);if(n!=null)GlProgramRuntime.glBindFragDataLocationIndexed(program,color,index,n);}
+    public static void bindFragDataLocationIndexed(int program,int color,int index,CharSequence name){if(name==null){error(0x501);return;}GlProgramRuntime.glBindFragDataLocationIndexed(program,color,index,name);}
+    public static int getFragDataIndex(int program,ByteBuffer input){String n=name(input);return n==null?-1:GlProgramRuntime.glGetFragDataIndex(program,n);}
+    public static int getFragDataIndex(int program,long input){String n=name(input);return n==null?-1:GlProgramRuntime.glGetFragDataIndex(program,n);}
+    public static int getFragDataIndex(int program,CharSequence name){if(name==null){error(0x501);return -1;}return GlProgramRuntime.glGetFragDataIndex(program,name);}
     public static int getFragDataLocation(int program,ByteBuffer input){String n=name(input);return n==null?-1:GlProgramRuntime.glGetFragDataLocation(program,n);}
     public static int getFragDataLocation(int program,long input){String n=name(input);return n==null?-1:GlProgramRuntime.glGetFragDataLocation(program,n);}
     public static int getFragDataLocation(int program,CharSequence name){if(name==null){error(0x501);return -1;}return GlProgramRuntime.glGetFragDataLocation(program,name);}

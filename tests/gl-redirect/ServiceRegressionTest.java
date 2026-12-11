@@ -220,7 +220,7 @@ public final class ServiceRegressionTest implements Opcodes {
             }
         }
         check(signatures == 63, "all 63 MRT/framebuffer LWJGL signatures audited: " + signatures);
-        check(!rules.isMapped("org/lwjgl/opengl/GL33C", "glBindFragDataLocationIndexed", "(IIILjava/lang/CharSequence;)V"), "dual-source blending remains a phase-two gap");
+        check(rules.isMapped("org/lwjgl/opengl/GL33C", "glBindFragDataLocationIndexed", "(IIILjava/lang/CharSequence;)V"), "dual-source blending mapped");
     }
 
     private static void testTextureAbi(Path lwjglJar) throws Exception {
@@ -239,17 +239,18 @@ public final class ServiceRegressionTest implements Opcodes {
                     String n = method.name;
                     if ((method.access & (ACC_PUBLIC | ACC_STATIC)) != (ACC_PUBLIC | ACC_STATIC)
                             || !(n.contains("Tex") || n.contains("Mipmap") || n.contains("PixelStore"))
-                            || n.contains("Framebuffer") || n.contains("1D") || n.contains("Multisample") || n.equals("glTexBuffer")) continue;
+                            || n.contains("Framebuffer") || n.contains("Multisample")) continue;
                     signatures++;
                     check(rules.isMapped(owner, n, method.desc), "real phase-one texture signature mapped: " + n + method.desc);
                     check(dispatchAbi.contains(n + method.desc), "real phase-one texture signature has exact dispatch ABI: " + n + method.desc);
                 }
             }
         }
-        check(signatures == 127, "all 127 phase-one LWJGL 3.3.1 texture signatures audited: " + signatures);
-        check(!rules.isMapped("org/lwjgl/opengl/GL11C", "glTexImage1D", "(IIIIIIIJ)V"), "1D textures remain a phase-two gap");
+        check(signatures == 158, "all 158 phase-one LWJGL 3.3.1 texture signatures audited: " + signatures);
+        check(rules.isMapped("org/lwjgl/opengl/GL11C", "glTexImage1D", "(IIIIIIIJ)V"), "1D textures mapped");
+        check(rules.isMapped("org/lwjgl/opengl/GL30C", "glFramebufferTexture1D", "(IIIII)V"), "1D framebuffer attachment mapped");
         check(!rules.isMapped("org/lwjgl/opengl/GL32C", "glTexImage2DMultisample", "(IIIIIZ)V"), "multisample textures remain a phase-two gap");
-        check(!rules.isMapped("org/lwjgl/opengl/GL31C", "glTexBuffer", "(III)V"), "texture buffers remain a phase-two gap");
+        check(rules.isMapped("org/lwjgl/opengl/GL31C", "glTexBuffer", "(III)V"), "texture buffers mapped");
     }
 
     private static void testSamplerAbi(Path lwjglJar) throws Exception {
@@ -405,12 +406,12 @@ public final class ServiceRegressionTest implements Opcodes {
 
         ClassNode mixed = newClass("thirdparty/Mixed");
         direct(mixed, "bind", "org/lwjgl/opengl/GL30", "glBindFramebuffer", "(II)V");
-        direct(mixed, "gen", "org/lwjgl/opengl/GL15", "glGenQueries", "()I");
+        direct(mixed, "tf", "org/lwjgl/opengl/GL30", "glEndTransformFeedback", "()V"); // transform feedback stays unmapped
         byte[] before = bytes(mixed);
         result = rewriter.rewrite(mixed);
         check(result.outcome() == GlCallRewriter.Outcome.INCOMPLETE && result.unmapped() == 1, "mixed class incomplete: " + result);
         check(Arrays.equals(before, bytes(mixed)), "incomplete class bytecode untouched");
-        check(result.missing().equals(List.of("org/lwjgl/opengl/GL15.glGenQueries()I")), "missing signature reported: " + result.missing());
+        check(result.missing().equals(List.of("org/lwjgl/opengl/GL30.glEndTransformFeedback()V")), "missing signature reported: " + result.missing());
         check(result.direct() == 0, "no rewrite counted for an incomplete class");
 
         ClassNode wrongShape = newClass("thirdparty/WrongShape");
@@ -573,15 +574,22 @@ public final class ServiceRegressionTest implements Opcodes {
                 } catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
             };
             for (String claimed : net.vulkanmod.integration.opengl.GlCompatCapabilities.supported()) {
+                // Extensions are reviewed one by one (GLSL-level features with no entry points of their own).
+                if (claimed.startsWith("GL_")) { check(Set.of("GL_ARB_shader_bit_encoding").contains(claimed), "unreviewed extension claimed: " + claimed); continue; }
                 var version = java.util.regex.Pattern.compile("OpenGL([1-4][0-9])").matcher(claimed);
                 check(version.matches(), "only fully provable GL versions may be claimed: " + claimed);
                 List<String> gaps = unmapped.apply(version.group(1));
                 check(gaps.isEmpty(), claimed + " claimed but not fully mapped: " + gaps);
             }
-            // The guard really measures: GL 1.1 core is not complete yet, which is why nothing is claimed.
-            List<String> gl11 = unmapped.apply("11");
-            check(!gl11.isEmpty() && !net.vulkanmod.integration.opengl.GlCompatCapabilities.isSupported("OpenGL11"),
-                    "OpenGL11 is not claimed while " + gl11.size() + " GL11C functions are unmapped");
+            // The guard really measures: GL 3.0 (transform feedback, conditional render) and GL 3.2 (multisample
+            // textures) still have unmapped entry points, so they stay unclaimed while 3.3 is complete and claimed.
+            for (String open : List.of("30", "32")) {
+                List<String> gaps = unmapped.apply(open);
+                check(!gaps.isEmpty() && !net.vulkanmod.integration.opengl.GlCompatCapabilities.isSupported("OpenGL" + open),
+                        "OpenGL" + open + " is not claimed while " + gaps.size() + " functions are unmapped: " + gaps);
+            }
+            check(net.vulkanmod.integration.opengl.GlCompatCapabilities.isSupported("OpenGL33") && unmapped.apply("33").isEmpty(),
+                    "OpenGL33 claimed and fully mapped");
         }
     }
 

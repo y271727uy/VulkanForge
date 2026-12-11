@@ -234,12 +234,15 @@ public class RenderPass {
         net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.PASS_BEGIN);
         vkCmdBeginRenderPass(commandBuffer, renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
         this.active = true;
+        net.vulkanmod.integration.opengl.GlQueryObjects.onPassBegin(commandBuffer);
     }
 
     public void endRenderPass(VkCommandBuffer commandBuffer) {
         if (!this.active) {
             return;
         }
+        // GL query segments must end inside the render pass instance they began in.
+        net.vulkanmod.integration.opengl.GlQueryObjects.onPassEnd(commandBuffer);
 
         if (Vulkan.DYNAMIC_RENDERING) {
             net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.PASS_END);
@@ -366,6 +369,7 @@ public class RenderPass {
         net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.PASS_BEGIN);
         KHRDynamicRendering.vkCmdBeginRenderingKHR(commandBuffer, renderingInfo);
         this.active = true;
+        net.vulkanmod.integration.opengl.GlQueryObjects.onPassBegin(commandBuffer);
     }
 
     public Framebuffer getFramebuffer() {

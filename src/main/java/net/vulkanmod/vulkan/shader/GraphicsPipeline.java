@@ -46,6 +46,7 @@ public class GraphicsPipeline extends Pipeline {
         super(builder.shaderPath);
         this.buffers = builder.UBOs;
         this.storageBuffers = builder.storageBuffers;
+        if (builder.texelBuffers != null) this.texelBuffers = builder.texelBuffers;
         this.manualUBO = builder.manualUBO;
         this.imageDescriptors = builder.imageDescriptors;
         this.pushConstants = builder.pushConstants;
@@ -80,7 +81,7 @@ public class GraphicsPipeline extends Pipeline {
                 && DeviceManager.device.availableFeatures.features().independentBlend();
         if (DeviceManager.deviceProperties != null && state.colorFormats.length > DeviceManager.deviceProperties.limits().maxColorAttachments()
                 || !ColorBlendAttachmentState.supported(state.colorFormats, state.attachmentBlendStates,
-                state.attachmentColorMasks, independentBlend)) {
+                state.attachmentColorMasks, independentBlend, DeviceManager.dualSourceDrawBuffers)) {
             net.vulkanmod.vulkan.VRenderSystem.getCompatState().errors().record(
                     net.vulkanmod.integration.opengl.GlCompatErrors.GL_INVALID_OPERATION);
             return 0L;

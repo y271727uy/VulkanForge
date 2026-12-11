@@ -253,6 +253,10 @@ public class PipelineState {
                 case 32770 -> VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_COLOR;
                 case 32771 -> VK_BLEND_FACTOR_CONSTANT_ALPHA;
                 case 32772 -> VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA;
+                case 0x88F9 -> VK_BLEND_FACTOR_SRC1_COLOR;
+                case 0x88FA -> VK_BLEND_FACTOR_ONE_MINUS_SRC1_COLOR;
+                case 0x8589 -> VK_BLEND_FACTOR_SRC1_ALPHA;
+                case 0x88FB -> VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA;
                 default -> throw new RuntimeException("unknown blend factor: " + value);
             };
         }

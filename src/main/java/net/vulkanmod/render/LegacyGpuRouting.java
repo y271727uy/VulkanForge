@@ -74,8 +74,6 @@ public final class LegacyGpuRouting {
             pass.drawStreamed(renderedBuffer.vertexBuffer(), drawState.vertexCount(), indices, drawState.indexType(),
                     drawState.indexCount());
         }
-        net.vulkanmod.dev.CreateFallbackPerfProbe.immediateDraw(
-                (long) drawState.vertexCount() * drawState.format().getVertexSize());
     }
 
     /** The contents of one vanilla {@code VertexBuffer}. */

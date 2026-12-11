@@ -22,8 +22,11 @@ final class GlProgramCompiler implements AutoCloseable {
                   List<GlShaderProgramStore.Input> inputs,List<GlShaderProgramStore.Sampler> samplers,
                   List<GlShaderProgramStore.UniformBlock> blocks,List<Integer> blockBindings,
                   List<GlShaderProgramStore.FragmentOutput> fragmentOutputs,String log,GlProgramReflection.Result reflection) { }
-    private record Declaration(String qualifier,String storage,String type,String name,int count,boolean array,Integer location,String initial,int start,int end) { }
-    private static final Pattern DECL=Pattern.compile("(?m)^[ \\t]*(?:layout\\s*\\(\\s*location\\s*=\\s*(\\d+)\\s*\\)\\s*)?(?:(flat|smooth|noperspective)\\s+)?(uniform|in|out)\\s+(\\w+)\\s+(\\w+)\\s*(?:\\[\\s*(\\d+)\\s*])?\\s*(?:=\\s*([^;]+))?;");
+    private record Declaration(String qualifier,String storage,String type,String name,int count,boolean array,Integer location,Integer index,String initial,int start,int end) { }
+    /** One layout qualifier of a global in/out: location, or a fragment output's dual-source index. */
+    private static final Pattern LAYOUT_PART=Pattern.compile("(location|index)\\s*=\\s*(\\d+)");
+    private static final Pattern PROTOTYPE=Pattern.compile("(?:(?:highp|mediump|lowp|precise)\\s+)*[A-Za-z_]\\w*\\s+[A-Za-z_]\\w*\\s*\\([^;{}]*\\)\\s*;",Pattern.DOTALL);
+    private static final Pattern DECL=Pattern.compile("(?m)^[ \\t]*(?:layout\\s*\\(\\s*([^)]*?)\\s*\\)\\s*)?(?:(flat|smooth|noperspective)\\s+)?(uniform|in|out)\\s+(\\w+)\\s+(\\w+)\\s*(?:\\[\\s*(\\d+)\\s*])?\\s*(?:=\\s*([^;]+))?;");
     private long compiler;
     private String lastLog="";
     record Validation(String source,String log,boolean versionRaised) { }
@@ -57,6 +60,7 @@ final class GlProgramCompiler implements AutoCloseable {
                 boolean vertexInput=type==0x8B31&&d.storage.equals("in");
                 boolean fragmentOutput=type==0x8B30&&d.storage.equals("out");
                 if(!vertexInput&&!fragmentOutput)throw new Failure("explicit location is supported only for vertex inputs and fragment outputs");
+                if(d.index!=null&&(!fragmentOutput||d.index>1))throw new Failure("layout index is 0 or 1 and only on fragment outputs: "+d.name);
                 if(fragmentOutput) {
                     Matcher version=Pattern.compile("(?m)^\\s*#version\\s+(\\d+)").matcher(preprocessed);
                     if(raised||!version.find()||Integer.parseInt(version.group(1))<330)
@@ -130,6 +134,11 @@ final class GlProgramCompiler implements AutoCloseable {
         for(int i=location;i<location+width;i++)if(used[i])return false;return true;
     }
     Linked link(String vertex,String fragment,Map<String,Integer> attributeBindings,Map<String,Integer> fragmentBindings) {
+        return link(vertex,fragment,attributeBindings,fragmentBindings,Map.of());
+    }
+    /** {@code fragmentIndices}: dual-source index per BindFragDataLocationIndexed name (absent = 0). */
+    Linked link(String vertex,String fragment,Map<String,Integer> attributeBindings,Map<String,Integer> fragmentBindings,
+                Map<String,Integer> fragmentIndices) {
         var vertexDeclarations=declarations(vertex);var fragmentDeclarations=declarations(fragment);
         // Real unoptimized OpenGL artifacts retain GLSL initializer constant bits. Never evaluate GLSL arithmetic in Java.
         var vertexInitial=GlProgramReflection.initializers(compile(vertex,0x8B31,false));
@@ -228,13 +237,13 @@ final class GlProgramCompiler implements AutoCloseable {
         }
         String outputProbe=translate(fragment,fragmentDeclarations,prefix,varyingLocations,translatedInputs,false,descriptors,probeOutputLocations);
         Map<Integer,GlFragmentOutputReflection.Output> nativeOutputs=reflectOutputs(compile(outputProbe,0x8B30,true,true));
-        List<GlShaderProgramStore.FragmentOutput> fragmentOutputs=allocateOutputs(fd,probeOutputLocations,nativeOutputs,fragmentBindings);
-        Map<String,Integer> outputLocations=new LinkedHashMap<>();
-        for(var output:fragmentOutputs)outputLocations.put(output.name(),output.location());
+        List<GlShaderProgramStore.FragmentOutput> fragmentOutputs=allocateOutputs(fd,probeOutputLocations,nativeOutputs,fragmentBindings,fragmentIndices);
+        Map<String,Integer> outputLocations=new LinkedHashMap<>(),outputIndices=new LinkedHashMap<>();
+        for(var output:fragmentOutputs){outputLocations.put(output.name(),output.location());outputIndices.put(output.name(),output.index());}
         for(var declaration:fd)if(declaration.storage.equals("out")&&!outputLocations.containsKey(declaration.name)) {
             outputLocations.put(declaration.name,-1); // Preserve references as a private temporary, not an output.
         }
-        String fs=translate(fragment,fragmentDeclarations,prefix,varyingLocations,translatedInputs,false,descriptors,outputLocations);
+        String fs=translate(fragment,fragmentDeclarations,prefix,varyingLocations,translatedInputs,false,descriptors,outputLocations,outputIndices);
         if(size>65536)throw new Failure("generic uniform block exceeds audited 64KiB bound");
         byte[] vertexLayout=compile(vs,0x8B31,true,false);
         byte[] fragmentLayout=compile(fs,0x8B30,true,false);
@@ -251,24 +260,31 @@ final class GlProgramCompiler implements AutoCloseable {
         catch(IllegalArgumentException failure){throw new Failure(failure.getMessage());}
     }
     private static List<GlShaderProgramStore.FragmentOutput> allocateOutputs(List<Declaration> declarations,
-            Map<String,Integer> provisional,Map<Integer,GlFragmentOutputReflection.Output> active,Map<String,Integer> bindings) {
-        Map<String,Integer> assigned=new LinkedHashMap<>();boolean[] used=new boolean[GlShaderProgramStore.MAX_DRAW_BUFFERS];
+            Map<String,Integer> provisional,Map<Integer,GlFragmentOutputReflection.Output> active,Map<String,Integer> bindings,
+            Map<String,Integer> indices) {
+        Map<String,Integer> assigned=new LinkedHashMap<>(),assignedIndex=new LinkedHashMap<>();
+        boolean[][] usedByIndex={new boolean[GlShaderProgramStore.MAX_DRAW_BUFFERS],new boolean[GlShaderProgramStore.MAX_DRAW_BUFFERS]};
         for(int priority=0;priority<3;priority++)for(var d:declarations)if(d.storage.equals("out")) {
             var nativeOutput=active.get(provisional.get(d.name));if(nativeOutput==null)continue;
-            if(nativeOutput.index()!=0)throw new Failure("dual-source fragment output is unsupported");
             if(!nativeOutput.type().equals(d.type)||nativeOutput.count()!=d.count||nativeOutput.array()!=d.array)
                 throw new Failure("native fragment output type mismatch: "+d.name);
             int mode=d.location!=null?0:bindings.containsKey(d.name)?1:2;if(mode!=priority)continue;
             int count=nativeOutput.count(),location=mode==0?d.location:mode==1?bindings.get(d.name):0;
+            // A layout location without index means index 0; the API index applies only to API-bound locations.
+            int index=mode==0?(d.index==null?0:d.index):mode==1?indices.getOrDefault(d.name,0):0;
+            boolean[] used=usedByIndex[index];
             if(mode==2)while(location+count<=used.length&&!free(used,location,count))location++;
             if(location<0||count>used.length||location>used.length-count)throw new Failure("fragment outputs exceed 8 draw-buffer locations: "+d.name);
+            // Index 1 is the second source of a dual-source blend; GL 3.3 guarantees one such draw buffer.
+            if(index==1&&location+count>GlShaderProgramStore.MAX_DUAL_SOURCE_DRAW_BUFFERS)
+                throw new Failure("dual-source fragment output exceeds MAX_DUAL_SOURCE_DRAW_BUFFERS: "+d.name);
             if(!free(used,location,count))throw new Failure("fragment output location overlap: "+d.name);
-            Arrays.fill(used,location,location+count,true);assigned.put(d.name,location);
+            Arrays.fill(used,location,location+count,true);assigned.put(d.name,location);assignedIndex.put(d.name,index);
         }
         List<GlShaderProgramStore.FragmentOutput> result=new ArrayList<>();
         for(var d:declarations)if(assigned.containsKey(d.name)) {
             var actual=active.get(provisional.get(d.name));
-            result.add(new GlShaderProgramStore.FragmentOutput(assigned.get(d.name),actual.index(),d.name,
+            result.add(new GlShaderProgramStore.FragmentOutput(assigned.get(d.name),assignedIndex.get(d.name),d.name,
                     actual.type(),actual.count(),actual.array(),actual.numericType(),actual.components()));
         }
         return result;
@@ -278,8 +294,8 @@ final class GlProgramCompiler implements AutoCloseable {
         if(planned.size()!=actual.size())throw new Failure("fragment output activity changed after assignment");
         List<GlShaderProgramStore.FragmentOutput> result=new ArrayList<>();
         for(var expected:planned) {
-            var output=actual.get(expected.location());
-            if(output==null||output.index()!=0||!output.type().equals(expected.type())||
+            var output=actual.get(GlFragmentOutputReflection.key(expected.location(),expected.index()));
+            if(output==null||output.index()!=expected.index()||!output.type().equals(expected.type())||
                     output.count()!=expected.count()||output.array()!=expected.array())throw new Failure("final native fragment output mismatch: "+expected.name());
             result.add(new GlShaderProgramStore.FragmentOutput(output.location(),output.index(),expected.name(),
                     output.type(),output.count(),output.array(),output.numericType(),output.components()));
@@ -311,25 +327,45 @@ final class GlProgramCompiler implements AutoCloseable {
     private static StageDeclarations declarations(String source) {
         List<Declaration> result=new ArrayList<>();List<GlUniformBlocks.Block> blocks=new ArrayList<>();
         Set<String> names=new HashSet<>(),blockNames=new HashSet<>();
+        Map<String,GlUniformBlocks.StructType> structs=new HashMap<>();
         for(var segment:GlUniformBlocks.segments(source)) {
             String text=segment.text();
             if(GlUniformBlocks.word(text,"buffer"))throw new Failure("SSBO buffer blocks are unsupported");
-            if(GlUniformBlocks.word(text,"struct"))throw new Failure("struct declarations are unsupported by audited std140 layouts");
+            if(text.startsWith("struct")&&GlUniformBlocks.word(text,"struct")) {
+                // Struct types are private to the shader unless a uniform block member uses one (laid out there).
+                var struct=GlUniformBlocks.parseStruct(segment);
+                if(structs.put(struct.name(),struct)!=null)throw new Failure("duplicate struct definition: "+struct.name());
+                continue;
+            }
+            if(GlUniformBlocks.word(text,"struct"))throw new Failure("unsupported struct declaration shape: "+text);
             if(GlUniformBlocks.word(text,"uniform")&&text.contains("{")) {
-                var block=GlUniformBlocks.parse(segment);
+                var block=GlUniformBlocks.parse(segment,structs);
                 if(!blockNames.add(block.name()))throw new Failure("duplicate uniform block: "+block.name());
                 blocks.add(block);continue;
             }
+            // Function prototypes (`bool f(vec3 a, out S s);`) declare no interface; their in/out are parameter qualifiers.
+            if(PROTOTYPE.matcher(text).matches())continue;
             Matcher matcher=DECL.matcher(text);
             if(matcher.matches()) {
                 String name=matcher.group(5);if(!names.add(name))throw new Failure("duplicate global declaration: "+name);
-                int count;Integer location=null;
+                if(structs.containsKey(matcher.group(4)))
+                    throw new Failure("struct-typed "+matcher.group(3)+" declarations are unsupported: "+name);
+                int count;Integer location=null,index=null;
                 try {
                     count=matcher.group(6)==null?1:Integer.parseInt(matcher.group(6));
-                    if(matcher.group(1)!=null)location=Integer.parseInt(matcher.group(1));
+                    if(matcher.group(1)!=null) {
+                        for(String part:matcher.group(1).split(",")) {
+                            Matcher qualifier=LAYOUT_PART.matcher(part.trim());
+                            if(!qualifier.matches())throw new Failure("unsupported global declaration layout/shape: "+text);
+                            int value=Integer.parseInt(qualifier.group(2));
+                            if(qualifier.group(1).equals("location")) {if(location!=null)throw new Failure("duplicate layout location: "+name);location=value;}
+                            else {if(index!=null)throw new Failure("duplicate layout index: "+name);index=value;}
+                        }
+                        if(location==null)throw new Failure("layout index requires an explicit location: "+name);
+                    }
                 } catch(NumberFormatException e){throw new Failure("array bound or input location out of range");}
                 if(count<1||count>256)throw new Failure("uniform array bound unsupported");
-                result.add(new Declaration(matcher.group(2),matcher.group(3),matcher.group(4),name,count,matcher.group(6)!=null,location,matcher.group(7),segment.start(),segment.end()));
+                result.add(new Declaration(matcher.group(2),matcher.group(3),matcher.group(4),name,count,matcher.group(6)!=null,location,index,matcher.group(7),segment.start(),segment.end()));
             } else if(GlUniformBlocks.word(text,"uniform")||GlUniformBlocks.word(text,"in")||GlUniformBlocks.word(text,"out"))
                 throw new Failure("unsupported global declaration layout/shape: "+text);
         }
@@ -342,6 +378,11 @@ final class GlProgramCompiler implements AutoCloseable {
     private static String translate(String source,StageDeclarations stage,String prefix,Map<String,Integer> varyings,
                                     List<GlShaderProgramStore.Input> inputs,boolean vertex,Map<String,Integer> descriptors,
                                     Map<String,Integer> outputLocations) {
+        return translate(source,stage,prefix,varyings,inputs,vertex,descriptors,outputLocations,null);
+    }
+    private static String translate(String source,StageDeclarations stage,String prefix,Map<String,Integer> varyings,
+                                    List<GlShaderProgramStore.Input> inputs,boolean vertex,Map<String,Integer> descriptors,
+                                    Map<String,Integer> outputLocations,Map<String,Integer> outputIndices) {
         StringBuilder result=new StringBuilder();int cursor=0,output=0;
         for(var d:stage.ordinary()) {
             result.append(source,cursor,d.start);cursor=d.end;
@@ -353,7 +394,10 @@ final class GlProgramCompiler implements AutoCloseable {
             else {location=output;output+=locationWidth(d);}
             boolean privateInactive=!vertex&&d.storage.equals("out")&&location<0;
             if(!privateInactive) {
-                result.append("layout(location=").append(location).append(") ");
+                Integer index=outputIndices==null||vertex?null:outputIndices.get(d.name);
+                result.append("layout(location=").append(location);
+                if(index!=null&&index!=0)result.append(",index=").append(index);
+                result.append(") ");
                 if(d.qualifier!=null)result.append(d.qualifier).append(' ');
                 result.append(d.storage).append(' ');
             }

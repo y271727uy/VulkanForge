@@ -53,11 +53,13 @@ public final class BufferSemanticRegressionTest {
 
     /** One answer for both paths (native provider and call-site dispatch); unknown names are rejected. */
     private static void testIdentificationStrings() {
-        check(net.vulkanmod.integration.opengl.GlCompatStrings.get(0x1F02).equals("3.0 VulkanMod Compatibility"), "GL_VERSION");
+        check(net.vulkanmod.integration.opengl.GlCompatStrings.get(0x1F02).equals("3.3 VulkanMod Compatibility"), "GL_VERSION");
         check(net.vulkanmod.integration.opengl.GlCompatStrings.get(0x1F00).equals("VulkanMod"), "GL_VENDOR");
         check(net.vulkanmod.integration.opengl.GlCompatStrings.get(0x1F01) != null, "GL_RENDERER");
-        check(net.vulkanmod.integration.opengl.GlCompatStrings.get(0x8B8C).startsWith("1.50"), "GL_SHADING_LANGUAGE_VERSION");
-        check(net.vulkanmod.integration.opengl.GlCompatStrings.get(0x1F03).isEmpty(), "no extension advertised");
+        check(net.vulkanmod.integration.opengl.GlCompatStrings.get(0x8B8C).startsWith("3.30"), "GL_SHADING_LANGUAGE_VERSION");
+        check(net.vulkanmod.integration.opengl.GlCompatStrings.get(0x1F03).equals("GL_ARB_shader_bit_encoding"), "only reviewed extensions advertised");
+        check("GL_ARB_shader_bit_encoding".equals(net.vulkanmod.integration.opengl.GlCompatStrings.extension(0))
+                && net.vulkanmod.integration.opengl.GlCompatStrings.extension(1) == null, "glGetStringi extension index range");
         check(net.vulkanmod.integration.opengl.GlCompatStrings.get(0x1F04) == null
                 && net.vulkanmod.integration.opengl.GlCompatStrings.get(0) == null, "unknown names rejected");
     }

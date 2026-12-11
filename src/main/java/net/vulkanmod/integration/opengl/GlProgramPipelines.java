@@ -14,6 +14,7 @@ import net.vulkanmod.vulkan.shader.VertexInputLayout;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VkFormatProperties;
 import net.vulkanmod.vulkan.shader.descriptor.ImageDescriptor;
+import net.vulkanmod.vulkan.shader.descriptor.TexelBufferDescriptor;
 import net.vulkanmod.vulkan.shader.descriptor.UBO;
 import net.vulkanmod.vulkan.texture.VTextureSelector;
 import org.lwjgl.system.MemoryUtil;
@@ -101,6 +102,7 @@ public final class GlProgramPipelines {
             return invalid("Current draw routing exceeds the device color-output limit");
         boolean[] outputLocations = new boolean[outputLimit];
         for (var output : executable.fragmentOutputs()) {
+            if (output.index() != 0) continue; // second blend source: shares location 0, feeds no attachment
             for (int location = output.location(); location < output.location() + output.count(); location++) {
                 if (outputLocations[location]) return invalid("Linked fragment outputs overlap at location " + location);
                 outputLocations[location] = true;
@@ -125,13 +127,18 @@ public final class GlProgramPipelines {
                     | (state.indexedBlendEnabled(i) ? net.vulkanmod.vulkan.shader.PipelineState.BlendState.ENABLE_BIT : 0);
         }
         boolean independentBlend = DeviceManager.device != null && DeviceManager.device.availableFeatures.features().independentBlend();
-        if (!net.vulkanmod.vulkan.shader.ColorBlendAttachmentState.supported(formats, blends, masks, independentBlend))
-            return invalid("Limited: current indexed blend/mask state requires independentBlend");
+        if (!net.vulkanmod.vulkan.shader.ColorBlendAttachmentState.supported(formats, blends, masks, independentBlend, DeviceManager.dualSourceDrawBuffers))
+            return invalid("Limited: current indexed blend/mask state requires independentBlend, or dual-source blending exceeds the device limit");
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkFormatProperties properties = VkFormatProperties.calloc(stack);
             for (var sampler : executable.samplers()) {
                 int unit = executable.samplerUnit(sampler.name());
                 if (unit < 0 || unit >= state.samplers().unitCount()) return invalid("Sampler unit out of range: " + sampler.name());
+                if (sampler.typeInfo().buffer()) {
+                    String problem = GlTexelBuffers.problem(unit, sampler.typeInfo());
+                    if (problem != null) return invalid("Sampler " + sampler.name() + ": " + problem);
+                    continue;
+                }
                 var texture = VkGlTexture.getTexture(state.textureBinding(unit, sampler.target()));
                 var image = texture == null ? null : texture.getVulkanImage();
                 if (image == null || texture.getTarget() != sampler.target() || image.viewType != sampler.typeInfo().viewType())
@@ -216,13 +223,16 @@ public final class GlProgramPipelines {
                         block.size(), () -> executable.uniformBlockBinding(block.index())));
             }
             List<ImageDescriptor> images = new ArrayList<>();
+            List<TexelBufferDescriptor> texelBuffers = new ArrayList<>();
             for (var sampler : executable.samplers()) {
-                images.add(new ImageDescriptor(sampler.binding(), sampler.type(), sampler.name(), sampler.slot()));
+                if (sampler.typeInfo().buffer()) texelBuffers.add(new TexelBufferDescriptor(sampler.binding(), sampler.stages(), sampler.name()));
+                else images.add(new ImageDescriptor(sampler.binding(), sampler.type(), sampler.name(), sampler.slot()));
             }
             String name = "gl_program_" + executable.program() + "_" + executable.generation();
             Pipeline.Builder builder = layout == null ? new Pipeline.Builder(format, name)
                     : Pipeline.Builder.explicit(layout, name);
             builder.setUniforms(blocks, images);
+            builder.setTexelBuffers(texelBuffers);
             SPIRVUtils.SPIRV vertex = spirv(executable.vertexSpirv());
             SPIRVUtils.SPIRV fragment = null;
             try {
@@ -244,6 +254,13 @@ public final class GlProgramPipelines {
                 int unit = executable.samplerUnit(sampler.name());
                 if (unit < 0 || unit >= state.samplers().unitCount()) {
                     state.errors().record(GlCompatErrors.GL_INVALID_OPERATION); return null;
+                }
+                if (sampler.typeInfo().buffer()) {
+                    long view = GlTexelBuffers.bind(unit, sampler.typeInfo());
+                    if (view == 0L) return null; // bind recorded the GL error
+                    for (TexelBufferDescriptor descriptor : entry.pipeline.getTexelBuffers())
+                        if (descriptor.getBinding() == sampler.binding()) descriptor.setView(view);
+                    continue;
                 }
                 var texture = VkGlTexture.getTexture(state.textureBinding(unit,sampler.target()));
                 var image = texture == null ? null : texture.getVulkanImage();

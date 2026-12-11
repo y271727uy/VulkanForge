@@ -12,11 +12,7 @@ import net.vulkanmod.vulkan.VRenderSystem;
 import net.vulkanmod.dev.StencilRuntimeProbe;
 import net.vulkanmod.dev.RasterStateRuntimeProbe;
 import net.vulkanmod.dev.GlProviderDataRuntimeProbe;
-import net.vulkanmod.dev.CreateFallbackSmokeProbe;
-import net.vulkanmod.dev.CreateSchematicRuntimeProbe;
 import net.vulkanmod.dev.ExternalVisualInvalidationRuntimeProbe;
-import net.vulkanmod.dev.CreateFallbackPerfProbe;
-import net.vulkanmod.dev.CreateKineticPerformanceProbe;
 import net.vulkanmod.internal.extension.ExtensionBootstrap;
 import net.vulkanmod.internal.gpu.WorldCompositorManager;
 import net.vulkanmod.internal.gpu.RayTracingManager;
@@ -38,18 +34,7 @@ public abstract class GameRendererMixin {
         StencilRuntimeProbe.tick();
         RasterStateRuntimeProbe.tick();
         GlProviderDataRuntimeProbe.tick();
-        CreateFallbackSmokeProbe.tick();
-        CreateSchematicRuntimeProbe.tick();
         ExternalVisualInvalidationRuntimeProbe.tick();
-        CreateKineticPerformanceProbe.tick();
-        net.vulkanmod.integration.create.CreateStateValidation.drawProbe();
-        CreateFallbackPerfProbe.beginFrame();
-    }
-
-    @Inject(method = "renderLevel", at = @At("RETURN"))
-    private void vulkanmod$finishCreateFallbackPerfProbe(float partialTick, long finishTimeNano,
-                                                         PoseStack poseStack, CallbackInfo ci) {
-        CreateFallbackPerfProbe.endFrame();
     }
 
     @Inject(method = "renderLevel", at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/systems/RenderSystem;clear(IZ)V"))

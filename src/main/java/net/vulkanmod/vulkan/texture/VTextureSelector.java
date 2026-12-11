@@ -182,10 +182,6 @@ public abstract class VTextureSelector {
                 VulkanImage image = texture == null ? null : texture.getVulkanImage();
                 bindTexture(descriptor.imageIdx, image == null ? fallbackTexture(descriptor.imageIdx) : image);
             }
-            if (descriptor.imageIdx == 2) {
-                net.vulkanmod.dev.CreateLightingDiagnostics.recordSampler2(
-                        pipelineName, gui, textureId, getBoundTexture(2));
-            }
         } finally {
             PerformanceProbe.stop(PerformanceProbe.Cpu.TEXTURES, perfStart);
         }
@@ -284,12 +280,9 @@ public abstract class VTextureSelector {
         RenderSystem.setShaderTexture(2, textureId);
         VkGlTexture vkLightTexture = VkGlTexture.getTexture(textureId);
         if (vkLightTexture == null || vkLightTexture.getVulkanImage() == null) {
-            net.vulkanmod.dev.CreateLightingDiagnostics.recordWorldLightBinding(false, textureId, null);
             return false;
         }
         bindTexture(2, vkLightTexture.getVulkanImage());
-        net.vulkanmod.dev.CreateLightingDiagnostics.recordWorldLightBinding(
-                true, textureId, vkLightTexture.getVulkanImage());
         return true;
     }
 

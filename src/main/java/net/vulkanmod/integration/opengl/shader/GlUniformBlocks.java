@@ -8,10 +8,19 @@ final class GlUniformBlocks {
     static class Failure extends RuntimeException { Failure(String message) { super(message); } }
     record Segment(String text,int start,int end) { }
     record Member(String type,String name,int count,boolean array,int offset,int stride) { }
-    record Block(String name,String instance,Integer initialBinding,List<Member> members,int size,int start,int end) {
+    /** A global {@code struct Name { ... };} definition; the body is laid out only if a uniform block uses it. */
+    record StructType(String name,String body) { }
+    /**
+     * {@code members} are the GL-visible leaves (struct members flattened to {@code member.field} names with
+     * absolute std140 offsets); {@code declared} are the block's own top-level members, re-emitted for Vulkan.
+     */
+    record Block(String name,String instance,Integer initialBinding,List<Member> members,int size,int start,int end,List<Member> declared) {
+        Block(String name,String instance,Integer initialBinding,List<Member> members,int size,int start,int end) {
+            this(name,instance,initialBinding,members,size,start,end,members);
+        }
         String vulkan(int binding) {
             StringBuilder result=new StringBuilder("layout(std140,set=0,binding="+binding+") uniform "+name+" {\n");
-            for(var member:members) {
+            for(var member:declared) {
                 result.append("layout(offset=").append(member.offset).append(") ").append(member.type).append(' ').append(member.name);
                 if(member.array)result.append('[').append(member.count).append(']');
                 result.append(";\n");
@@ -22,6 +31,7 @@ final class GlUniformBlocks {
         boolean sameLayout(Block other) { return members.equals(other.members)&&size==other.size; }
     }
     private static final Pattern BLOCK=Pattern.compile("layout\\s*\\(([^()]*)\\)\\s*uniform\\s+(\\w+)\\s*\\{(.*)}\\s*(\\w+)?\\s*;",Pattern.DOTALL);
+    private static final Pattern STRUCT=Pattern.compile("struct\\s+([A-Za-z_]\\w*)\\s*\\{(.*)}\\s*;",Pattern.DOTALL);
     private static final Pattern MEMBER=Pattern.compile("(\\w+)\\s+([A-Za-z_]\\w*)\\s*(?:\\[\\s*(\\d+)\\s*])?\\s*",Pattern.DOTALL);
     private GlUniformBlocks() { }
     static List<Segment> segments(String source) {
@@ -48,7 +58,14 @@ final class GlUniformBlocks {
         return result;
     }
     static boolean word(String text,String word) {return Pattern.compile("\\b"+word+"\\b").matcher(text).find();}
-    static Block parse(Segment segment) {
+    /** Struct definitions with a declarator ({@code struct S {...} s;}) are not accepted as global interfaces. */
+    static StructType parseStruct(Segment segment) {
+        Matcher matcher=STRUCT.matcher(segment.text);
+        if(!matcher.matches())throw failure("struct definitions with declarators are unsupported: "+segment.text);
+        return new StructType(matcher.group(1),matcher.group(2));
+    }
+    static Block parse(Segment segment) { return parse(segment,Map.of()); }
+    static Block parse(Segment segment,Map<String,StructType> structs) {
         String text=segment.text;
         if(word(text,"buffer"))throw failure("SSBO buffer blocks are unsupported");
         Matcher matcher=BLOCK.matcher(text);
@@ -64,15 +81,39 @@ final class GlUniformBlocks {
             } else throw failure("unsupported uniform block layout qualifier: "+qualifier+" (only std140 and binding are supported)");
         }
         if(!std140)throw failure("uniform block requires explicit std140 layout");
-        List<Member> members=new ArrayList<>();Set<String> names=new HashSet<>();int size=0;
-        String body=matcher.group(3);String[] fields=body.split(";",-1);
-        if(!fields[fields.length-1].isBlank())throw failure("uniform block member must end with semicolon");
+        List<Member> members=new ArrayList<>(),declared=new ArrayList<>();
+        int size=layout(matcher.group(3),0,"",structs,new HashSet<>(),members,declared,"uniform block");
+        if(members.isEmpty())throw failure("empty uniform block unsupported");
+        return new Block(matcher.group(2),matcher.group(4),binding,List.copyOf(members),align(size,16),segment.start,segment.end,List.copyOf(declared));
+    }
+    /**
+     * std140 layout of a member list starting at {@code base}: leaves go to {@code leaves} with absolute offsets,
+     * top-level members to {@code declared} (null inside structs). Structs align to 16 and round their size to 16.
+     * Returns the end offset of the last member.
+     */
+    private static int layout(String body,int base,String prefix,Map<String,StructType> structs,Set<String> nesting,
+                              List<Member> leaves,List<Member> declared,String owner) {
+        Set<String> names=new HashSet<>();int size=base;
+        String[] fields=body.split(";",-1);
+        if(!fields[fields.length-1].isBlank())throw failure(owner+" member must end with semicolon");
         for(int i=0;i<fields.length-1;i++) {
             Matcher member=MEMBER.matcher(fields[i].trim());
             if(!member.matches())throw failure("unsupported std140 member shape/layout: "+fields[i].trim());
             String type=member.group(1),name=member.group(2);boolean array=member.group(3)!=null;
             if(type.matches("mat([234])x\\1"))type=type.substring(0,4); // GLSL square-matrix aliases have identical types.
-            if(!names.add(name))throw failure("duplicate uniform block member: "+name);
+            if(!names.add(name))throw failure("duplicate "+owner+" member: "+name);
+            StructType struct=structs.get(type);
+            if(struct!=null) {
+                if(array)throw failure("arrays of structs in uniform blocks are unsupported: "+name);
+                if(!nesting.add(type))throw failure("recursive struct in uniform block: "+type);
+                int offset=align(size,16);
+                int end=layout(struct.body(),offset,prefix+name+".",structs,nesting,leaves,null,"struct "+type);
+                nesting.remove(type);
+                int structSize=align(end-offset,16);
+                if(offset+(long)structSize>net.vulkanmod.gl.GlBufferLimits.MAX_UNIFORM_BLOCK_SIZE)throw failure("uniform block exceeds audited 64KiB bound");
+                if(declared!=null)declared.add(new Member(type,name,1,false,offset,structSize));
+                size=offset+structSize;continue;
+            }
             int columns=type.matches("mat[234](?:x[234])?")?type.charAt(3)-'0':0;
             int rows=columns>0?(type.length()>4?type.charAt(5)-'0':columns):0;
             int components=columns>0?columns*rows:type.matches("[biu]?vec[234]")?type.charAt(type.length()-1)-'0':Set.of("float","int","uint","bool").contains(type)?1:0;
@@ -87,10 +128,12 @@ final class GlUniformBlocks {
             }
             int offset=align(size,alignment);long end=offset+(long)stride*count;
             if(end>net.vulkanmod.gl.GlBufferLimits.MAX_UNIFORM_BLOCK_SIZE)throw failure("uniform block exceeds audited 64KiB bound");
-            members.add(new Member(type,name,count,array,offset,stride));size=(int)end;
+            Member leaf=new Member(type,prefix+name,count,array,offset,stride);leaves.add(leaf);
+            if(declared!=null)declared.add(leaf);
+            size=(int)end;
         }
-        if(members.isEmpty())throw failure("empty uniform block unsupported");
-        return new Block(matcher.group(2),matcher.group(4),binding,List.copyOf(members),align(size,16),segment.start,segment.end);
+        if(names.isEmpty())throw failure("empty "+owner+" unsupported");
+        return size;
     }
     private static int align(int value,int alignment){return (value+alignment-1)/alignment*alignment;}
     private static Failure failure(String message){return new Failure(message);}

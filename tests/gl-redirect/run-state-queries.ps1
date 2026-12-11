@@ -22,6 +22,7 @@ $sources+=@('src/main/java/net/vulkanmod/integration/opengl/GlCompatState.java',
     'src/main/java/net/vulkanmod/gl/VkGlVertexArray.java',
     'src/main/java/net/vulkanmod/integration/opengl/GlCompatQueries.java',
     'src/main/java/net/vulkanmod/integration/opengl/GlQueryValues.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlCompatStrings.java',
     'tests/gl-redirect/StateQueryRegressionTest.java') | ForEach-Object {Join-Path $repo $_}
 $classpath=$dependencies -join [IO.Path]::PathSeparator
 & $Javac --release 17 -encoding UTF-8 -cp $classpath -d $classes @sources

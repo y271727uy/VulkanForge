@@ -52,7 +52,7 @@ public class VkGlTexture {
         return map.get(VRenderSystem.getCompatState().textureBinding(vulkanmod$activeTextureIndex(),binding));
     }
     public static void bindTexture(int target,int id) {
-        if(!GlTextureObjectState.supportedTarget(target)){compatError(0x500);return;}
+        if(!GlTextureObjectState.bindableTarget(target)){compatError(0x500);return;}
         VkGlTexture texture=null;
         if(id!=0) {
             texture=map.get(id);
@@ -140,6 +140,7 @@ public class VkGlTexture {
     private static void deleteTextureAfterCompletion(int i,VkGlTexture glTexture,int drawId,int readId) {
         map.remove(i);
         drawResourceChanged();
+        net.vulkanmod.integration.opengl.GlTexelBuffers.textureDeleted(i);
         VulkanImage image=glTexture.vulkanImage;
         var state=VRenderSystem.getCompatState();
         for(int unit=0;unit<state.samplers().unitCount();unit++)
@@ -786,7 +787,7 @@ public class VkGlTexture {
         return t;
     }
     private static int viewType(int target) {
-        return switch(target) { case 0x806F->VK_IMAGE_VIEW_TYPE_3D;case 0x8C1A->VK_IMAGE_VIEW_TYPE_2D_ARRAY;case 0x8513->VK_IMAGE_VIEW_TYPE_CUBE;default->VK_IMAGE_VIEW_TYPE_2D;};
+        return switch(target) { case 0x0DE0->VK_IMAGE_VIEW_TYPE_1D;case 0x806F->VK_IMAGE_VIEW_TYPE_3D;case 0x8C1A->VK_IMAGE_VIEW_TYPE_2D_ARRAY;case 0x8513->VK_IMAGE_VIEW_TYPE_CUBE;default->VK_IMAGE_VIEW_TYPE_2D;};
     }
     private static int imageUsage(int format) {
         int usage=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT;
@@ -869,9 +870,9 @@ public class VkGlTexture {
         int bytes=switch(type){case 0x1400,0x1401->1;case 0x1402,0x1403,0x140B->2;case 0x1404,0x1405,0x1406->4;default->0;};
         return components*bytes;
     }
-    private static void texImageAfterCompletion(int target,int level,int internal,int w,int h,int d,int border,int format,int type,long pixels,boolean threeD) {
+    private static void texImageAfterCompletion(int target,int level,int internal,int w,int h,int d,int border,int format,int type,long pixels,int dims) {
         VkGlTexture t=editable(target);if(t==null)return;
-        if(!t.objectState.validateImage(target,level,w,h,d,border,threeD))return;
+        if(!t.objectState.validateImage(target,level,w,h,d,border,dims))return;
         int vk=genericFormat(internal,format,type);
         if(vk==0){compatError(0x500);return;}
         ByteBuffer packed=packPixels(w,h,d,format,type,pixels,true);
@@ -885,14 +886,14 @@ public class VkGlTexture {
             t.genericParameters=true;
         } finally {MemoryUtil.memFree(packed);}
     }
-    public static void texImage(int target,int level,int internal,int w,int h,int d,int border,int format,int type,ByteBuffer pixels,boolean threeD) {
+    public static void texImage(int target,int level,int internal,int w,int h,int d,int border,int format,int type,ByteBuffer pixels,int dims) {
         if(VkGlBuffer.getPixelUnpackBufferBound()!=null){compatError(0x502);return;}
         long required=requiredUnpack(w,h,d,format,type);
         if(required<0)return;
         if(pixels!=null&&pixels.remaining()<required){compatError(0x502);return;}
-        if(pixels==null){texImage(target,level,internal,w,h,d,border,format,type,0L,threeD);return;}
+        if(pixels==null){texImage(target,level,internal,w,h,d,border,format,type,0L,dims);return;}
         ByteBuffer nativeInput=MemoryUtil.memAlloc(pixels.remaining());
-        try {nativeInput.put(pixels.duplicate()).flip();texImage(target,level,internal,w,h,d,border,format,type,MemoryUtil.memAddress(nativeInput),threeD);}
+        try {nativeInput.put(pixels.duplicate()).flip();texImage(target,level,internal,w,h,d,border,format,type,MemoryUtil.memAddress(nativeInput),dims);}
         finally{MemoryUtil.memFree(nativeInput);}
     }
     private static long requiredUnpack(int w,int h,int d,int format,int type) {
@@ -924,7 +925,7 @@ public class VkGlTexture {
     }
     private boolean allocateGeneric(int target,int level,int w,int h,int d,int format) {
         if(w==0||h==0||d==0)return true;
-        long bw=(long)w<<level,bh=(long)h<<level,bd=getTarget()==0x806F?(long)d<<level:d;
+        long bw=(long)w<<level,bh=getTarget()==GlTextureObjectState.TEXTURE_1D?1:(long)h<<level,bd=getTarget()==0x806F?(long)d<<level:d;
         if(bw>Integer.MAX_VALUE||bh>Integer.MAX_VALUE||bd>Integer.MAX_VALUE){compatError(0x501);return false;}
         int layers=getTarget()==0x8513?6:getTarget()==0x8C1A?d:1;
         int depth=getTarget()==0x806F?(int)bd:1;
@@ -963,9 +964,9 @@ public class VkGlTexture {
         SpriteUpdateUtil.addTransitionedLayout(vulkanImage);
         drawResourceChanged();
     }
-    private static void texSubImageAfterCompletion(int target,int level,int x,int y,int z,int w,int h,int d,int format,int type,long pixels,boolean threeD) {
+    private static void texSubImageAfterCompletion(int target,int level,int x,int y,int z,int w,int h,int d,int format,int type,long pixels,int dims) {
         VkGlTexture t=editable(target);if(t==null)return;
-        if(threeD?(target!=0x806F&&target!=0x8C1A):(target!=0x0DE1&&!GlTextureObjectState.cubeFace(target))){compatError(0x500);return;}
+        if(!GlTextureObjectState.imageTarget(target,dims)){compatError(0x500);return;}
         if(!t.objectState.subImage(target,level,x,y,z,w,h,d))return;
         var description=t.objectState.level(target,level);
         if(w==0||h==0||d==0)return;
@@ -974,22 +975,22 @@ public class VkGlTexture {
         reorderRgba(packed,format,type,false);
         try{t.uploadGeneric(target,level,x,y,z,w,h,d,packed);}finally{MemoryUtil.memFree(packed);}
     }
-    public static void texSubImage(int target,int level,int x,int y,int z,int w,int h,int d,int format,int type,ByteBuffer pixels,boolean threeD) {
+    public static void texSubImage(int target,int level,int x,int y,int z,int w,int h,int d,int format,int type,ByteBuffer pixels,int dims) {
         if(VkGlBuffer.getPixelUnpackBufferBound()!=null){compatError(0x502);return;}
         long required=requiredUnpack(w,h,d,format,type);if(required<0)return;
         if(pixels==null||pixels.remaining()<required){compatError(0x502);return;}
         ByteBuffer nativeInput=MemoryUtil.memAlloc(pixels.remaining());
-        try{nativeInput.put(pixels.duplicate()).flip();texSubImage(target,level,x,y,z,w,h,d,format,type,MemoryUtil.memAddress(nativeInput),threeD);}finally{MemoryUtil.memFree(nativeInput);}
+        try{nativeInput.put(pixels.duplicate()).flip();texSubImage(target,level,x,y,z,w,h,d,format,type,MemoryUtil.memAddress(nativeInput),dims);}finally{MemoryUtil.memFree(nativeInput);}
     }
-    private static void copyTexSubImageAfterCompletion(int target,int level,int xOffset,int yOffset,int zOffset,int x,int y,int w,int h,boolean threeD) {
+    private static void copyTexSubImageAfterCompletion(int target,int level,int xOffset,int yOffset,int zOffset,int x,int y,int w,int h,int dims) {
         VkGlTexture t=editable(target);if(t==null)return;
-        if(threeD?(target!=0x806F&&target!=0x8C1A):(target!=0x0DE1&&!GlTextureObjectState.cubeFace(target))){compatError(0x500);return;}
+        if(!GlTextureObjectState.imageTarget(target,dims)){compatError(0x500);return;}
         if(!t.objectState.subImage(target,level,xOffset,yOffset,zOffset,w,h,1))return;
         ReadSource source=readSource();
         if(source==null||t.vulkanImage==null){if(source!=null)compatError(0x502);return;}
         if(x<0||y<0||w>source.width-x||h>source.height-y||source.image.format!=t.vulkanImage.format){compatError(0x502);return;}
         int layer=GlTextureObjectState.cubeFace(target)?GlTextureObjectState.face(target):target==0x8C1A?zOffset:0;
-        ImageUtil.copySubresource(source.image,source.mip,source.layer,x,y,source.z,t.vulkanImage,level,layer,xOffset,yOffset,target==0x806F?zOffset:0,w,h,1,1);
+        copyRegion(source,x,y,t.vulkanImage,level,layer,xOffset,yOffset,target==0x806F?zOffset:0,w,h);
     }
 
     public static void textureParameter(int target,int pname,float value) {
@@ -1034,8 +1035,9 @@ public class VkGlTexture {
         Integer value=textureLevelParameterValue(target,level,pname);return value==null?0:value;
     }
     public static Integer textureLevelParameterValue(int target,int level,int pname) {
+        if(target==GlTextureObjectState.TEXTURE_BUFFER)return net.vulkanmod.integration.opengl.GlTexelBuffers.levelParameter(level,pname);
         VkGlTexture t=editable(target);if(t==null)return null;
-        if(target!=0x0DE1&&target!=0x806F&&target!=0x8C1A&&!GlTextureObjectState.cubeFace(target)){compatError(0x500);return null;}
+        if(target!=0x0DE0&&target!=0x0DE1&&target!=0x806F&&target!=0x8C1A&&!GlTextureObjectState.cubeFace(target)){compatError(0x500);return null;}
         if(level<0||level>30){compatError(0x501);return null;}
         var l=t.objectState.level(target,level);
         if(pname==0x1000)return l==null?0:l.width();
@@ -1064,9 +1066,11 @@ public class VkGlTexture {
     public static int[] compressedTextureFormats() {
         return net.vulkanmod.vulkan.texture.GlCompressedFormats.formats().stream().filter(f->VulkanImage.isFormatSupported(f.vkFormat(),VK_IMAGE_VIEW_TYPE_2D,imageUsage(f.vkFormat()),4,4,1,1,1)).mapToInt(f->f.glFormat()).toArray();
     }
-    private static void compressedTexImageAfterCompletion(int target,int level,int internal,int w,int h,int d,int border,int imageSize,long data,boolean threeD) {
+    private static void compressedTexImageAfterCompletion(int target,int level,int internal,int w,int h,int d,int border,int imageSize,long data,int dims) {
         VkGlTexture t=editable(target);if(t==null)return;
-        if(!t.objectState.validateImage(target,level,w,h,d,border,threeD))return;
+        if(!t.objectState.validateImage(target,level,w,h,d,border,dims))return;
+        // Every compressed format here (S3TC/RGTC/BPTC/ETC2) is a 2D block format: none supports 1D images.
+        if(dims==1){compatError(0x500);return;}
         var f=net.vulkanmod.vulkan.texture.GlCompressedFormats.forGl(internal);
         if(f==null){compatError(0x500);return;}
         long bytes=compressedBytes(f,w,h,d);
@@ -1088,9 +1092,9 @@ public class VkGlTexture {
         if(data==0){if(!allowNull&&size>0)compatError(0x501);return null;}
         return MemoryUtil.memByteBuffer(data,size);
     }
-    private static void compressedTexSubImageAfterCompletion(int target,int level,int x,int y,int z,int w,int h,int d,int format,int imageSize,long data,boolean threeD) {
+    private static void compressedTexSubImageAfterCompletion(int target,int level,int x,int y,int z,int w,int h,int d,int format,int imageSize,long data,int dims) {
         VkGlTexture t=editable(target);if(t==null)return;
-        if(threeD?(target!=0x806F&&target!=0x8C1A):(target!=0x0DE1&&!GlTextureObjectState.cubeFace(target))){compatError(0x500);return;}
+        if(!GlTextureObjectState.imageTarget(target,dims)){compatError(0x500);return;}
         if(!t.objectState.subImage(target,level,x,y,z,w,h,d))return;
         var l=t.objectState.level(target,level);
         var f=net.vulkanmod.vulkan.texture.GlCompressedFormats.forGl(format);
@@ -1119,7 +1123,7 @@ public class VkGlTexture {
 
     private static boolean getTextureImageAfterCompletion(int target,int level,int format,int type,long destination) {
         VkGlTexture t=editable(target);if(t==null)return false;
-        if(target!=0x0DE1&&target!=0x806F&&target!=0x8C1A&&!GlTextureObjectState.cubeFace(target)){compatError(0x500);return false;}
+        if(target!=0x0DE0&&target!=0x0DE1&&target!=0x806F&&target!=0x8C1A&&!GlTextureObjectState.cubeFace(target)){compatError(0x500);return false;}
         if(level<0||level>30){compatError(0x501);return false;}
         var l=t.objectState.level(target,level);
         if(l==null||t.vulkanImage==null||l.compressed()){compatError(0x502);return false;}
@@ -1160,18 +1164,18 @@ public class VkGlTexture {
         finally{MemoryUtil.memFree(copy);}
             return true;
     }
-    public static void compressedTexImage(int target,int level,int internal,int w,int h,int d,int border,int imageSize,ByteBuffer data,boolean threeD) {
+    public static void compressedTexImage(int target,int level,int internal,int w,int h,int d,int border,int imageSize,ByteBuffer data,int dims) {
         if(VkGlBuffer.getPixelUnpackBufferBound()!=null){compatError(0x502);return;}
         if(data==null||imageSize<0||data.remaining()<imageSize){compatError(0x501);return;}
         ByteBuffer copy=MemoryUtil.memAlloc(imageSize);
-        try{copy.put(data.duplicate().limit(data.position()+imageSize)).flip();compressedTexImage(target,level,internal,w,h,d,border,imageSize,MemoryUtil.memAddress(copy),threeD);}
+        try{copy.put(data.duplicate().limit(data.position()+imageSize)).flip();compressedTexImage(target,level,internal,w,h,d,border,imageSize,MemoryUtil.memAddress(copy),dims);}
         finally{MemoryUtil.memFree(copy);}
     }
-    public static void compressedTexSubImage(int target,int level,int x,int y,int z,int w,int h,int d,int format,int imageSize,ByteBuffer data,boolean threeD) {
+    public static void compressedTexSubImage(int target,int level,int x,int y,int z,int w,int h,int d,int format,int imageSize,ByteBuffer data,int dims) {
         if(VkGlBuffer.getPixelUnpackBufferBound()!=null){compatError(0x502);return;}
         if(data==null||imageSize<0||data.remaining()<imageSize){compatError(0x501);return;}
         ByteBuffer copy=MemoryUtil.memAlloc(imageSize);
-        try{copy.put(data.duplicate().limit(data.position()+imageSize)).flip();compressedTexSubImage(target,level,x,y,z,w,h,d,format,imageSize,MemoryUtil.memAddress(copy),threeD);}
+        try{copy.put(data.duplicate().limit(data.position()+imageSize)).flip();compressedTexSubImage(target,level,x,y,z,w,h,d,format,imageSize,MemoryUtil.memAddress(copy),dims);}
         finally{MemoryUtil.memFree(copy);}
     }
     public static boolean getCompressedTexImage(int target,int level,ByteBuffer destination) {
@@ -1290,6 +1294,20 @@ public class VkGlTexture {
         if(out==null||out.isReadOnly()||out.remaining()<1){compatError(0x501);return false;}out.put(out.position(),value);return true;
     }
 
+    /**
+     * Copies a read-framebuffer region into a texture subresource of the same format. vkCmdCopyImage cannot
+     * pair a 1D image with a 2D one, so differing image types go through a packed host round trip instead.
+     */
+    private static void copyRegion(ReadSource source,int x,int y,VulkanImage destination,int level,int layer,int dx,int dy,int dz,int w,int h) {
+        boolean sourceOneD=source.image.viewType==VK_IMAGE_VIEW_TYPE_1D,destinationOneD=destination.viewType==VK_IMAGE_VIEW_TYPE_1D;
+        if(sourceOneD==destinationOneD) {
+            ImageUtil.copySubresource(source.image,source.mip,source.layer,x,y,source.z,destination,level,layer,dx,dy,dz,w,h,1,1);
+            return;
+        }
+        ByteBuffer packed=ImageUtil.downloadSubresourceTightlyPacked(source.image,source.mip,source.layer,1,x,y,source.z,w,h,1);
+        try {destination.uploadSubresourceTightlyPacked(level,layer,1,dx,dy,dz,w,h,1,packed);SpriteUpdateUtil.addTransitionedLayout(destination);}
+        finally {MemoryUtil.memFree(packed);}
+    }
     private record ReadSource(VulkanImage image,int mip,int layer,int z,int width,int height) { }
     private static ReadSource readSource() {
         var selection=VkGlFramebuffer.getReadColorSelection();
@@ -1300,9 +1318,9 @@ public class VkGlTexture {
         return new ReadSource(image,selection.mip(),volume?0:layer,volume?layer:0,selection.width(),selection.height());
     }
 
-    private static void copyTexImage2DAfterCompletion(int target,int level,int internal,int x,int y,int w,int h,int border) {
+    private static void copyTexImageAfterCompletion(int target,int level,int internal,int x,int y,int w,int h,int border,int dims) {
         VkGlTexture t=editable(target);if(t==null)return;
-        if(!t.objectState.validateImage(target,level,w,h,1,border,false))return;
+        if(!t.objectState.validateImage(target,level,w,h,1,border,dims))return;
         ReadSource source=readSource();
         if(source==null)return;
         int base=switch(internal){case 0x1908,0x8058,0x8C43,0x8814->0x1908;case 0x1907,0x8051->0x1907;case 0x1903,0x8229,0x822E->0x1903;case 0x8227,0x822B,0x8230->0x8227;default->0;};
@@ -1311,7 +1329,7 @@ public class VkGlTexture {
         if(format==0){compatError(0x500);return;}
         if(format!=source.image.format||x<0||y<0||x>source.width||y>source.height||w>source.width-x||h>source.height-y){compatError(0x502);return;}
         if(!t.allocateGeneric(target,level,w,h,1,format))return;
-        if(w!=0&&h!=0)ImageUtil.copySubresource(source.image,source.mip,source.layer,x,y,source.z,t.vulkanImage,level,GlTextureObjectState.face(target),0,0,0,w,h,1,1);
+        if(w!=0&&h!=0)copyRegion(source,x,y,t.vulkanImage,level,GlTextureObjectState.face(target),0,0,0,w,h);
         t.objectState.define(target,level,new GlTextureObjectState.Level(w,h,1,internal,false,0));t.genericParameters=true;
     }
     private static void generateTextureMipmapAfterCompletion(int target) {
@@ -1346,20 +1364,32 @@ public class VkGlTexture {
         catch(IllegalArgumentException|IllegalStateException failure){compatError(0x502);return failureValue;}
         catch(OutOfMemoryError failure){compatError(0x505);return failureValue;}
     }
-    public static void texImage(int target,int level,int internal,int w,int h,int d,int border,int format,int type,long pixels,boolean threeD) { completeTransfer(() -> { texImageAfterCompletion(target,level,internal,w,h,d,border,format,type,pixels,threeD);return null; },null); }
-    public static void texSubImage(int target,int level,int x,int y,int z,int w,int h,int d,int format,int type,long pixels,boolean threeD) { completeTransfer(() -> { texSubImageAfterCompletion(target,level,x,y,z,w,h,d,format,type,pixels,threeD);return null; },null); }
-    public static void copyTexSubImage(int target,int level,int xOffset,int yOffset,int zOffset,int x,int y,int w,int h,boolean threeD) { completeTransfer(() -> { copyTexSubImageAfterCompletion(target,level,xOffset,yOffset,zOffset,x,y,w,h,threeD);return null; },null); }
-    public static void compressedTexImage(int target,int level,int internal,int w,int h,int d,int border,int imageSize,long data,boolean threeD) { completeTransfer(() -> { compressedTexImageAfterCompletion(target,level,internal,w,h,d,border,imageSize,data,threeD);return null; },null); }
-    public static void compressedTexSubImage(int target,int level,int x,int y,int z,int w,int h,int d,int format,int imageSize,long data,boolean threeD) { completeTransfer(() -> { compressedTexSubImageAfterCompletion(target,level,x,y,z,w,h,d,format,imageSize,data,threeD);return null; },null); }
+    public static void texImage(int target,int level,int internal,int w,int h,int d,int border,int format,int type,long pixels,int dims) { completeTransfer(() -> { texImageAfterCompletion(target,level,internal,w,h,d,border,format,type,pixels,dims);return null; },null); }
+    public static void texSubImage(int target,int level,int x,int y,int z,int w,int h,int d,int format,int type,long pixels,int dims) { completeTransfer(() -> { texSubImageAfterCompletion(target,level,x,y,z,w,h,d,format,type,pixels,dims);return null; },null); }
+    public static void copyTexSubImage(int target,int level,int xOffset,int yOffset,int zOffset,int x,int y,int w,int h,int dims) { completeTransfer(() -> { copyTexSubImageAfterCompletion(target,level,xOffset,yOffset,zOffset,x,y,w,h,dims);return null; },null); }
+    public static void compressedTexImage(int target,int level,int internal,int w,int h,int d,int border,int imageSize,long data,int dims) { completeTransfer(() -> { compressedTexImageAfterCompletion(target,level,internal,w,h,d,border,imageSize,data,dims);return null; },null); }
+    public static void compressedTexSubImage(int target,int level,int x,int y,int z,int w,int h,int d,int format,int imageSize,long data,int dims) { completeTransfer(() -> { compressedTexSubImageAfterCompletion(target,level,x,y,z,w,h,d,format,imageSize,data,dims);return null; },null); }
     public static boolean getCompressedTexImage(int target,int level,long destination) {
         if(!imageQueryTarget(target,level))return false; return completeTransfer(() -> getCompressedTexImageAfterCompletion(target,level,destination),false); }
     public static boolean getTextureImage(int target,int level,int format,int type,long destination) {
         if(!imageQueryTarget(target,level))return false; return completeTransfer(() -> getTextureImageAfterCompletion(target,level,format,type,destination),false); }
-    public static void copyTexImage2D(int target,int level,int internal,int x,int y,int w,int h,int border) { completeTransfer(() -> { copyTexImage2DAfterCompletion(target,level,internal,x,y,w,h,border);return null; },null); }
+    // Boolean forms (false = 2D family, true = 3D family) kept for existing callers.
+    public static void texImage(int target,int level,int internal,int w,int h,int d,int border,int format,int type,ByteBuffer pixels,boolean threeD){texImage(target,level,internal,w,h,d,border,format,type,pixels,threeD?3:2);}
+    public static void texImage(int target,int level,int internal,int w,int h,int d,int border,int format,int type,long pixels,boolean threeD){texImage(target,level,internal,w,h,d,border,format,type,pixels,threeD?3:2);}
+    public static void texSubImage(int target,int level,int x,int y,int z,int w,int h,int d,int format,int type,ByteBuffer pixels,boolean threeD){texSubImage(target,level,x,y,z,w,h,d,format,type,pixels,threeD?3:2);}
+    public static void texSubImage(int target,int level,int x,int y,int z,int w,int h,int d,int format,int type,long pixels,boolean threeD){texSubImage(target,level,x,y,z,w,h,d,format,type,pixels,threeD?3:2);}
+    public static void copyTexSubImage(int target,int level,int xOffset,int yOffset,int zOffset,int x,int y,int w,int h,boolean threeD){copyTexSubImage(target,level,xOffset,yOffset,zOffset,x,y,w,h,threeD?3:2);}
+    public static void compressedTexImage(int target,int level,int internal,int w,int h,int d,int border,int imageSize,ByteBuffer data,boolean threeD){compressedTexImage(target,level,internal,w,h,d,border,imageSize,data,threeD?3:2);}
+    public static void compressedTexImage(int target,int level,int internal,int w,int h,int d,int border,int imageSize,long data,boolean threeD){compressedTexImage(target,level,internal,w,h,d,border,imageSize,data,threeD?3:2);}
+    public static void compressedTexSubImage(int target,int level,int x,int y,int z,int w,int h,int d,int format,int imageSize,ByteBuffer data,boolean threeD){compressedTexSubImage(target,level,x,y,z,w,h,d,format,imageSize,data,threeD?3:2);}
+    public static void compressedTexSubImage(int target,int level,int x,int y,int z,int w,int h,int d,int format,int imageSize,long data,boolean threeD){compressedTexSubImage(target,level,x,y,z,w,h,d,format,imageSize,data,threeD?3:2);}
+    /** GL 1.1 CopyTexImage1D / CopyTexSubImage1D: one row of the read framebuffer. */
+    public static void copyTexImage1D(int target,int level,int internal,int x,int y,int w,int border) { completeTransfer(() -> { copyTexImageAfterCompletion(target,level,internal,x,y,w,1,border,1);return null; },null); }
+    public static void copyTexImage2D(int target,int level,int internal,int x,int y,int w,int h,int border) { completeTransfer(() -> { copyTexImageAfterCompletion(target,level,internal,x,y,w,h,border,2);return null; },null); }
     public static void generateTextureMipmap(int target) { completeTransfer(() -> { generateTextureMipmapAfterCompletion(target);return null; },null); }
 
     private static boolean imageQueryTarget(int target,int level) {
-        if(target!=0x0DE1&&target!=0x806F&&target!=0x8C1A&&!GlTextureObjectState.cubeFace(target)){compatError(0x500);return false;}
+        if(target!=0x0DE0&&target!=0x0DE1&&target!=0x806F&&target!=0x8C1A&&!GlTextureObjectState.cubeFace(target)){compatError(0x500);return false;}
         if(level<0||level>30){compatError(0x501);return false;}return true;
     }
 

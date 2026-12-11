@@ -188,8 +188,37 @@ public abstract class DeviceManager {
         return currentDevice;
     }
 
+    /** Query features actually enabled on the logical device (GL query objects). */
+    public static boolean occlusionQueryPreciseEnabled, pipelineStatisticsQueryEnabled, hostQueryResetEnabled;
+    /** GL_MAX_DUAL_SOURCE_DRAW_BUFFERS: 0 unless dualSrcBlend is enabled, else maxFragmentDualSrcAttachments. */
+    public static int dualSourceDrawBuffers;
+    /** timestampValidBits of the graphics queue family; 0 means timestamps are unsupported there. */
+    public static int graphicsTimestampValidBits;
+
+    private static boolean supportsHostQueryReset(MemoryStack stack) {
+        if (Vulkan.isCompatibilityInstanceMode()) return false;
+        int api = device.properties.apiVersion();
+        if (VK_VERSION_MAJOR(api) == 1 && VK_VERSION_MINOR(api) < 2) return false;
+        VkPhysicalDeviceVulkan12Features features12 = VkPhysicalDeviceVulkan12Features.calloc(stack).sType$Default();
+        VkPhysicalDeviceFeatures2 features = VkPhysicalDeviceFeatures2.calloc(stack).sType$Default();
+        features.pNext(features12.address());
+        org.lwjgl.vulkan.VK11.vkGetPhysicalDeviceFeatures2(physicalDevice, features);
+        return features12.hostQueryReset();
+    }
+
+    private static int timestampValidBits(MemoryStack stack, int family) {
+        var count = stack.mallocInt(1);
+        vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, count, null);
+        var properties = org.lwjgl.vulkan.VkQueueFamilyProperties.malloc(count.get(0), stack);
+        vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, count, properties);
+        return family >= 0 && family < properties.capacity() ? properties.get(family).timestampValidBits() : 0;
+    }
+
     public static void createLogicalDevice() {
         compressionBCEnabled = compressionETC2Enabled = fillModeNonSolidEnabled = false;
+        occlusionQueryPreciseEnabled = pipelineStatisticsQueryEnabled = hostQueryResetEnabled = false;
+        dualSourceDrawBuffers = 0;
+        graphicsTimestampValidBits = 0;
         try (MemoryStack stack = stackPush()) {
 
             DeviceRequirementPlan requirementPlan = DeviceRequirementRegistry.INSTANCE.plan();
@@ -224,6 +253,18 @@ public abstract class DeviceManager {
                 deviceVulkan12Features.bufferDeviceAddress(true);
                 deviceVulkan11Features.pNext(deviceVulkan12Features.address());
                 featureChainTail = deviceVulkan12Features.address();
+            }
+
+            // GL query objects reset Vulkan query slots from the host (no reset inside a render pass).
+            boolean hostQueryReset = supportsHostQueryReset(stack);
+            if (hostQueryReset) {
+                if (deviceVulkan12Features == null) {
+                    deviceVulkan12Features = VkPhysicalDeviceVulkan12Features.calloc(stack);
+                    deviceVulkan12Features.sType$Default();
+                    deviceVulkan11Features.pNext(deviceVulkan12Features.address());
+                    featureChainTail = deviceVulkan12Features.address();
+                }
+                deviceVulkan12Features.hostQueryReset(true);
             }
 
             if (requirementPlan.enables(DeviceCapability.ACCELERATION_STRUCTURE)) {
@@ -270,6 +311,10 @@ public abstract class DeviceManager {
             deviceFeatures.features().textureCompressionBC(device.availableFeatures.features().textureCompressionBC());
             deviceFeatures.features().textureCompressionETC2(device.availableFeatures.features().textureCompressionETC2());
             deviceFeatures.features().logicOp(device.availableFeatures.features().logicOp());
+            // GL occlusion (exact SAMPLES_PASSED) and PRIMITIVES_GENERATED queries.
+            deviceFeatures.features().occlusionQueryPrecise(device.availableFeatures.features().occlusionQueryPrecise());
+            deviceFeatures.features().pipelineStatisticsQuery(device.availableFeatures.features().pipelineStatisticsQuery());
+            deviceFeatures.features().dualSrcBlend(device.availableFeatures.features().dualSrcBlend());
             deviceFeatures.features().fillModeNonSolid(device.availableFeatures.features().fillModeNonSolid());
             deviceFeatures.features().geometryShader(device.availableFeatures.features().geometryShader());
             deviceFeatures.features().tessellationShader(device.availableFeatures.features().tessellationShader());
@@ -384,6 +429,12 @@ public abstract class DeviceManager {
             compressionBCEnabled = deviceFeatures.features().textureCompressionBC();
             compressionETC2Enabled = deviceFeatures.features().textureCompressionETC2();
             fillModeNonSolidEnabled = deviceFeatures.features().fillModeNonSolid();
+            occlusionQueryPreciseEnabled = deviceFeatures.features().occlusionQueryPrecise();
+            pipelineStatisticsQueryEnabled = deviceFeatures.features().pipelineStatisticsQuery();
+            dualSourceDrawBuffers = deviceFeatures.features().dualSrcBlend() && deviceProperties != null
+                    ? Math.max(0, deviceProperties.limits().maxFragmentDualSrcAttachments()) : 0;
+            hostQueryResetEnabled = hostQueryReset;
+            graphicsTimestampValidBits = timestampValidBits(stack, indices.graphicsFamily);
             VRenderSystem.getCompatState().configureDrawBufferLimit(Math.min(
                     net.vulkanmod.integration.opengl.GlCompatState.MAX_DRAW_BUFFERS,
                     deviceProperties.limits().maxColorAttachments()));

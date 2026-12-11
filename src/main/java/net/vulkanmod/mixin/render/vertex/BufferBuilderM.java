@@ -31,11 +31,6 @@ public abstract class BufferBuilderM implements VertexConsumer, ExtendedVertexBu
     @Shadow public abstract void putFloat(int offset, float value);
     @Shadow public abstract void endVertex();
 
-    @Inject(method = "endVertex", at = @At("TAIL"))
-    private void vulkanmod$measureCreateVertex(CallbackInfo ci) {
-        net.vulkanmod.dev.CreateFallbackPerfProbe.vertex(this.format.getVertexSize());
-    }
-
     @Override
     public void vertex(float x, float y, float z, int packedColor, float u, float v, int overlay, int light, int packedNormal) {
         if (this.format == DefaultVertexFormat.NEW_ENTITY) {

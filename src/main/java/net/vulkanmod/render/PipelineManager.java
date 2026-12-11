@@ -5,9 +5,6 @@ import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.client.renderer.RenderType;
 import net.vulkanmod.Initializer;
-import net.vulkanmod.integration.create.CreateDynamicObjectContract;
-import net.vulkanmod.integration.create.CreateKineticBatchRenderer;
-import net.vulkanmod.integration.create.CreateKineticOptimizationPolicy;
 import net.vulkanmod.render.chunk.build.thread.ThreadBuilderPack;
 import net.vulkanmod.render.shader.ShaderLoadUtil;
 import net.vulkanmod.render.vertex.CustomVertexFormat;
@@ -32,7 +29,7 @@ public abstract class PipelineManager {
             positionColorPipeline, positionColorNormalPipeline, positionColorLightmapPipeline,
             positionTexColorPipeline, positionColorTexPipeline,
             positionColorTexLightmapPipeline, positionTexLightmapColorPipeline, positionTexColorNormalPipeline,
-            particlePipeline, createKineticDynamicPipeline, createKineticBatchedPipeline;
+            particlePipeline;
 
     private static Function<TerrainRenderType, GraphicsPipeline> shaderGetter;
 
@@ -66,59 +63,6 @@ public abstract class PipelineManager {
         positionTexLightmapColorPipeline = createCorePipeline("position_tex_lightmap_color", DefaultVertexFormat.POSITION_TEX_LIGHTMAP_COLOR);
         positionTexColorNormalPipeline = createPipeline("minecraft/core", "position_tex_color_normal", DefaultVertexFormat.POSITION_TEX_COLOR_NORMAL);
         particlePipeline = createPipeline("minecraft/core", "particle", DefaultVertexFormat.PARTICLE);
-        if (CreateDynamicObjectContract.shouldCreatePipeline()) {
-            try {
-                createKineticDynamicPipeline = createPipeline("basic", "create_kinetic_solid", DefaultVertexFormat.BLOCK);
-                net.vulkanmod.Initializer.LOGGER.info("CREATE_DYNAMIC_PIPELINE_READY identity={} layout={} pushSize={} pushFields={}",
-                        System.identityHashCode(createKineticDynamicPipeline), createKineticDynamicPipeline.getLayout(),
-                        createKineticDynamicPipeline.getPushConstants().getSize(),
-                        createKineticDynamicPipeline.getPushConstants().getUniforms().size());
-            } catch (Throwable failure) {
-                createKineticDynamicPipeline = null;
-                net.vulkanmod.Initializer.LOGGER.warn(
-                        "Create dynamic proof pipeline failed; Create fallback remains active", failure);
-                if (CreateDynamicObjectContract.productionOptimizationEnabled()) {
-                    CreateKineticOptimizationPolicy.tripCircuitBreaker(
-                            "Create production pipeline creation failure", failure);
-                }
-            }
-        }
-        if (CreateKineticBatchRenderer.shouldCreatePipeline()) {
-            try {
-                if (!CreateKineticBatchRenderer.initializeResources()) {
-                    throw new IllegalStateException("Create instance storage unavailable");
-                }
-                createKineticBatchedPipeline = createBatchedCreatePipeline();
-                Initializer.LOGGER.info("CREATE_BATCH_PIPELINE_READY identity={} layout={} instanceBinding={} stride={}",
-                        System.identityHashCode(createKineticBatchedPipeline), createKineticBatchedPipeline.getLayout(),
-                        CreateKineticBatchRenderer.INSTANCE_BINDING, CreateKineticBatchRenderer.INSTANCE_STRIDE);
-            } catch (Throwable failure) {
-                createKineticBatchedPipeline = null;
-                CreateKineticBatchRenderer.shutdown();
-                Initializer.LOGGER.warn("Create batched proof pipeline failed; single/fallback path remains active", failure);
-                if (CreateDynamicObjectContract.productionOptimizationEnabled()) {
-                    CreateKineticOptimizationPolicy.tripCircuitBreaker(
-                            "Create production batch pipeline creation failure", failure);
-                }
-            }
-        }
-    }
-
-    private static GraphicsPipeline createBatchedCreatePipeline() {
-        String configName = "create_kinetic_solid_batched";
-        Pipeline.Builder pipelineBuilder = new Pipeline.Builder(DefaultVertexFormat.BLOCK, configName);
-        final String path = ShaderLoadUtil.resolveShaderPath("basic");
-        JsonObject config = ShaderLoadUtil.getJsonConfig(path, configName);
-        pipelineBuilder.parseBindings(config);
-        pipelineBuilder.addStorageBuffer(CreateKineticBatchRenderer.INSTANCE_BINDING,
-                org.lwjgl.vulkan.VK10.VK_SHADER_STAGE_VERTEX_BIT,
-                CreateKineticBatchRenderer.instanceBuffer());
-        ShaderLoadUtil.loadShaders(pipelineBuilder, config, configName, path);
-        GraphicsPipeline pipeline = pipelineBuilder.createGraphicsPipeline();
-        for (var buffer : pipeline.getBuffers()) {
-            buffer.setUseGlobalBuffer(true);
-        }
-        return pipeline;
     }
 
     /** Core-owned standard textured 2D pipeline used by the addon overlay queue. */
@@ -192,14 +136,6 @@ public abstract class PipelineManager {
         return cloudsPipeline;
     }
 
-    public static GraphicsPipeline getCreateKineticDynamicPipeline() {
-        return createKineticDynamicPipeline;
-    }
-
-    public static GraphicsPipeline getCreateKineticBatchedPipeline() {
-        return createKineticBatchedPipeline;
-    }
-
     public static GraphicsPipeline getImmediatePipeline(VertexFormat format) {
         if (format == DefaultVertexFormat.POSITION) {
             return positionPipeline;
@@ -265,13 +201,5 @@ public abstract class PipelineManager {
         positionTexLightmapColorPipeline.cleanUp();
         positionTexColorNormalPipeline.cleanUp();
         particlePipeline.cleanUp();
-        if (createKineticDynamicPipeline != null) {
-            createKineticDynamicPipeline.cleanUp();
-            createKineticDynamicPipeline = null;
-        }
-        if (createKineticBatchedPipeline != null) {
-            createKineticBatchedPipeline.cleanUp();
-            createKineticBatchedPipeline = null;
-        }
     }
 }

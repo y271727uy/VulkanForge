@@ -47,6 +47,8 @@ public final class GlSamplerReflection {
             if(variable.storage()!=0)continue; // UniformConstant only
             Integer pointee=pointers.get(variable.type());
             Integer imageType=pointee==null?null:sampledImages.get(pointee);
+            // SPIR-V 1.6 forbids sampled-image buffers: samplerBuffer is then the bare image (Dim Buffer, Sampled 1).
+            if(imageType==null&&pointee!=null) {int[] bare=images.get(pointee);if(bare!=null&&bare[1]==5&&bare[5]==1)imageType=pointee;}
             if(imageType==null)continue; // not a combined sampled-image variable
             int[] image=images.get(imageType);
             if(image==null)throw invalid("undefined image type");

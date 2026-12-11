@@ -39,13 +39,9 @@ final class SemanticGlProviderStrings implements GlProviderStrings {
             context.error(GlCompatErrors.GL_INVALID_ENUM);
             return 0L;
         }
-        if (index != 0) {
-            context.error(GlCompatErrors.GL_INVALID_VALUE);
-            return 0L;
-        }
-        // The extension count is deliberately zero; no extension string is valid.
-        context.error(GlCompatErrors.GL_INVALID_VALUE);
-        return 0L;
+        long address = GlCompatStrings.extensionAddress(index);
+        if (address == 0L) context.error(GlCompatErrors.GL_INVALID_VALUE);
+        return address;
     }
 
     int count() {

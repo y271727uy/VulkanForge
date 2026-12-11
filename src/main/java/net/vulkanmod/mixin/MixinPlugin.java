@@ -27,15 +27,11 @@ public class MixinPlugin implements IMixinConfigPlugin {
     private static final String FABRIC_REGISTRY_SYNC_MOD_ID = "fabric_registry_sync_v0";
     private static final String FRAPI_ITEM_RENDERER_MIXIN = "net.vulkanmod.mixin.render.frapi.ItemRendererM";
     private static final String RESOURCE_KEY_LOCATION_ALIAS_MIXIN = "net.vulkanmod.mixin.compatibility.sinytra.ResourceKeyLocationAliasMixin";
-    private static final String FLYWHEEL_BACKEND_MANAGER_MIXIN = "net.vulkanmod.mixin.compatibility.FlywheelBackendManagerMixin";
-    private static final String CREATE_KINETIC_RENDERER_MIXIN = "net.vulkanmod.mixin.compatibility.CreateKineticRendererM";
     private static final String RESOURCE_KEY_CLASS = "net/minecraft/resources/ResourceKey";
     private static final String RESOURCE_LOCATION_DESCRIPTOR = "()Lnet/minecraft/resources/ResourceLocation;";
 
     private boolean indigoLoaded;
     private boolean needsResourceKeyLocationAlias;
-    private boolean flywheelLoaded;
-    private boolean supportedCreateLoaded;
     private boolean openGlBackend;
 
     @Override
@@ -69,10 +65,6 @@ public class MixinPlugin implements IMixinConfigPlugin {
                 || (Boolean.getBoolean("vulkanmod.devMode") && Boolean.getBoolean("vulkanmod.devIndigoPresent"));
         CompatEnvironment environment = CompatModDetection.snapshot();
         FlywheelCompatAdapter.observeEnvironment(environment);
-        this.flywheelLoaded = environment.flywheelLoaded() || isModLoaded(CompatModDetection.FLYWHEEL_MOD_ID);
-        this.supportedCreateLoaded = environment.createVersionSupported()
-                && environment.flywheelVersionSupported()
-                && !environment.detectionFailed();
         this.needsResourceKeyLocationAlias = isModLoaded(CONNECTOR_MOD_ID)
                 && isModLoaded(FABRIC_REGISTRY_SYNC_MOD_ID)
                 && classNeedsMethodAlias(RESOURCE_KEY_CLASS, "m_135782_", RESOURCE_LOCATION_DESCRIPTOR);
@@ -137,14 +129,6 @@ public class MixinPlugin implements IMixinConfigPlugin {
 
         if (RESOURCE_KEY_LOCATION_ALIAS_MIXIN.equals(mixinClassName)) {
             return this.needsResourceKeyLocationAlias;
-        }
-
-        if (FLYWHEEL_BACKEND_MANAGER_MIXIN.equals(mixinClassName)) {
-            return this.flywheelLoaded;
-        }
-
-        if (CREATE_KINETIC_RENDERER_MIXIN.equals(mixinClassName)) {
-            return this.supportedCreateLoaded;
         }
 
         return true;

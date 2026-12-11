@@ -759,9 +759,7 @@ tasks.register('pruneRuntimeJar', Delete) {
 // Isolated fixtures are deliberately outside sourceSets: never package fake optional-mod classes.
 tasks.register('compileFlywheelCompatTests', JavaCompile) {
     source = files(
-            'src/main/java/net/vulkanmod/integration/flywheel/FlywheelBackendAccess.java',
             'src/main/java/net/vulkanmod/integration/flywheel/FlywheelCompatAdapter.java',
-            'src/main/java/net/vulkanmod/integration/flywheel/FlywheelBackendPolicy.java',
             'src/main/java/net/vulkanmod/integration/CompatEnvironment.java') +
             fileTree('tests/flywheel') { include '**/*.java' }
     classpath = files()
@@ -769,12 +767,12 @@ tasks.register('compileFlywheelCompatTests', JavaCompile) {
     options.release = 17
 }
 
-tasks.register('verifyFlywheelBackendAccess', JavaExec) {
+tasks.register('verifyFlywheelCompat', JavaExec) {
     group = 'verification'
-    description = 'Tests version-independent Flywheel backend reflection without loading Forge.'
+    description = 'Tests that VulkanMod observes, and never forces, Flywheel backend selection without loading Forge.'
     dependsOn tasks.named('compileFlywheelCompatTests')
     classpath = files(layout.buildDirectory.dir('flywheel-compat-tests/classes'))
-    mainClass = 'net.vulkanmod.integration.flywheel.FlywheelBackendAccessTest'
+    mainClass = 'net.vulkanmod.integration.flywheel.FlywheelCompatAdapterTest'
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
 }
 

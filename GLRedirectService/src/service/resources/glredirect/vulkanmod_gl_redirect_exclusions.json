@@ -38,12 +38,6 @@
       "prefixes": ["com.moepus.flerovium."]
     },
     {
-      "id": "flywheel",
-      "reason": "Flywheel backend selection is handled by VulkanMod's Flywheel integration",
-      "mods": [],
-      "prefixes": ["dev.engine_room.flywheel.", "com.jozufozu.flywheel."]
-    },
-    {
       "id": "imgui-gl3",
       "reason": "The imgui-java GL3 backend is replaced wholesale by VulkanMod's ImGui renderer",
       "mods": [],

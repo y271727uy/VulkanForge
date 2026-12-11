@@ -11,7 +11,10 @@ public final class GlFragmentOutputReflection {
         public String type(){return components==1?(numericType==0?"float":numericType==1?"int":"uint"):
                 (numericType==0?"vec":numericType==1?"ivec":"uvec")+components;}
     }
+    /** Map key of an output: its location, offset by the dual-source index (index 0 keys are plain locations). */
+    public static int key(int location,int index){return location|(index<<16);}
     private static IllegalArgumentException invalid(String reason){return new IllegalArgumentException("fragment SPIR-V: "+reason);}
+    /** Active outputs keyed by {@link #key}. */
     public static Map<Integer,Output> reflect(byte[] bytes) {
         if(bytes==null||bytes.length<20||bytes.length%4!=0)throw invalid("truncated header");
         var words=ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
@@ -77,7 +80,8 @@ public final class GlFragmentOutputReflection {
                 throw invalid("only 32-bit float/int/uint scalar/vector outputs supported");
             int numeric=type[0]==22?0:type[2]==0?2:1;
             var output=new Output(location,indices.getOrDefault(id,0),numeric,components,count,array);
-            if(result.putIfAbsent(location,output)!=null)throw invalid("overlapping output base locations");
+            if(output.index()<0||output.index()>1)throw invalid("output index");
+            if(result.putIfAbsent(key(location,output.index()),output)!=null)throw invalid("overlapping output base locations");
         }
         return Collections.unmodifiableMap(result);
     }

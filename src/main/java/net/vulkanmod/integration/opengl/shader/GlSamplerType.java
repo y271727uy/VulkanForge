@@ -2,6 +2,11 @@ package net.vulkanmod.integration.opengl.shader;
 
 /** GL 3.3 sampler types implemented by this phase. No GL/Vulkan class initialization. */
 public enum GlSamplerType {
+    // 1D: VK_IMAGE_VIEW_TYPE_1D (0), SPIR-V Dim1D (0).
+    SAMPLER_1D("sampler1D",0x0DE0,0,0,false,false,0),
+    SHADOW_1D("sampler1DShadow",0x0DE0,0,0,false,true,0),
+    INT_1D("isampler1D",0x0DE0,0,0,false,false,1),
+    UINT_1D("usampler1D",0x0DE0,0,0,false,false,2),
     SAMPLER_2D("sampler2D",0x0DE1,1,1,false,false,0),
     SAMPLER_2D_ARRAY("sampler2DArray",0x8C1A,5,1,true,false,0),
     SAMPLER_CUBE("samplerCube",0x8513,3,3,false,false,0),
@@ -16,7 +21,11 @@ public enum GlSamplerType {
     UINT_2D("usampler2D",0x0DE1,1,1,false,false,2),
     UINT_2D_ARRAY("usampler2DArray",0x8C1A,5,1,true,false,2),
     UINT_CUBE("usamplerCube",0x8513,3,3,false,false,2),
-    UINT_3D("usampler3D",0x806F,2,2,false,false,2);
+    UINT_3D("usampler3D",0x806F,2,2,false,false,2),
+    // Buffer textures: uniform texel buffers, no image view type (-1), SPIR-V Dim Buffer.
+    BUFFER("samplerBuffer",0x8C2A,-1,5,false,false,0),
+    INT_BUFFER("isamplerBuffer",0x8C2A,-1,5,false,false,1),
+    UINT_BUFFER("usamplerBuffer",0x8C2A,-1,5,false,false,2);
 
     private final String glsl;
     private final int target,viewType,dim,numericType;
@@ -29,13 +38,15 @@ public enum GlSamplerType {
     public int target(){return target;}
     /** Vulkan VkImageViewType numeric value (no device/library dependency). */
     public int viewType(){return viewType;}
-    /** SPIR-V Dim: 2D=1, 3D=2, Cube=3. */
+    /** SPIR-V Dim: 1D=0, 2D=1, 3D=2, Cube=3, Buffer=5. */
     public int dim(){return dim;}
     public boolean arrayed(){return arrayed;}
     public boolean shadow(){return shadow;}
     /** 0=float, 1=signed integer, 2=unsigned integer. */
     public int numericType(){return numericType;}
     public boolean integer(){return numericType!=0;}
+    /** GL buffer texture: bound as a Vulkan uniform texel buffer instead of an image. */
+    public boolean buffer(){return dim==5;}
     public boolean unsigned(){return numericType==2;}
     public static GlSamplerType fromGlsl(String type) {
         for(var value:values())if(value.glsl.equals(type))return value;

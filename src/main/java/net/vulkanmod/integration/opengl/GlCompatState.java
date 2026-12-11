@@ -31,6 +31,8 @@ public final class GlCompatState {
     private final int[] textureBindingsArray = new int[MAX_TEXTURE_UNITS];
     private final int[] textureBindingsCube = new int[MAX_TEXTURE_UNITS];
     private final int[] textureBindings3D = new int[MAX_TEXTURE_UNITS];
+    private final int[] textureBindingsBuffer = new int[MAX_TEXTURE_UNITS];
+    private final int[] textureBindings1D = new int[MAX_TEXTURE_UNITS];
 
     public static final int MAX_DRAW_BUFFERS = 8;
     private int drawBufferLimit = MAX_DRAW_BUFFERS;
@@ -120,6 +122,8 @@ public final class GlCompatState {
         Arrays.fill(textureBindingsArray, 0);
         Arrays.fill(textureBindingsCube, 0);
         Arrays.fill(textureBindings3D, 0);
+        Arrays.fill(textureBindingsBuffer, 0);
+        Arrays.fill(textureBindings1D, 0);
 
         blendEnabled = true;
         Arrays.fill(indexedBlend, true);
@@ -189,6 +193,14 @@ public final class GlCompatState {
     public int primitiveRestartIndex() { return smallState.primitiveRestartIndex(); }
     public boolean primitiveRestartEnabled() { return smallState.primitiveRestartEnabled(); }
     public int clampReadColor() { return smallState.clampReadColor(); }
+
+    // Core point parameters (GL 1.4/2.0); validation and rendering limits live in GlPointParameters.
+    private float pointFadeThresholdSize = 1.0f;
+    private int pointSpriteCoordOrigin = 0x8CA2; // GL_UPPER_LEFT
+    public float pointFadeThresholdSize() { return pointFadeThresholdSize; }
+    public int pointSpriteCoordOrigin() { return pointSpriteCoordOrigin; }
+    public void setPointFadeThresholdSize(float value) { pointFadeThresholdSize = value; }
+    public void setPointSpriteCoordOrigin(int value) { pointSpriteCoordOrigin = value; }
 
     public net.vulkanmod.gl.GlSamplerObjects samplers() {
         return samplers;
@@ -539,6 +551,8 @@ public final class GlCompatState {
             case 0x8C1A -> textureBindingsArray; // GL_TEXTURE_2D_ARRAY
             case GL13.GL_TEXTURE_CUBE_MAP -> textureBindingsCube;
             case GL12.GL_TEXTURE_3D -> textureBindings3D;
+            case 0x8C2A -> textureBindingsBuffer; // GL_TEXTURE_BUFFER
+            case 0x0DE0 -> textureBindings1D; // GL_TEXTURE_1D
             default -> null;
         };
     }
@@ -569,7 +583,7 @@ public final class GlCompatState {
     }
 
     public void deleteTextureBindings(int texture) {
-        for (int[] bindings : new int[][] { textureBindings, textureBindingsArray, textureBindingsCube, textureBindings3D }) {
+        for (int[] bindings : new int[][] { textureBindings, textureBindingsArray, textureBindingsCube, textureBindings3D, textureBindingsBuffer, textureBindings1D }) {
             for (int unit = 0; unit < bindings.length; unit++)
                 if (bindings[unit] == texture) { bindings[unit]=0;markDrawStateChanged(); }
         }
@@ -655,6 +669,7 @@ public final class GlCompatState {
             case GL12.GL_TEXTURE_BINDING_3D -> textureBindings3D[activeTexture - GL13.GL_TEXTURE0];
             case GL13.GL_TEXTURE_BINDING_CUBE_MAP -> textureBindingsCube[activeTexture - GL13.GL_TEXTURE0];
             case 0x8C1D -> textureBindingsArray[activeTexture - GL13.GL_TEXTURE0]; // GL_TEXTURE_BINDING_2D_ARRAY
+            case 0x8068 -> textureBindings1D[activeTexture - GL13.GL_TEXTURE0]; // GL_TEXTURE_BINDING_1D
             case GL15.GL_ARRAY_BUFFER_BINDING -> arrayBuffer;
             case GL15.GL_ELEMENT_ARRAY_BUFFER_BINDING -> elementArrayBuffer;
             case GL30.GL_VERTEX_ARRAY_BINDING -> vertexArray;
@@ -723,7 +738,9 @@ public final class GlCompatState {
                 || value == GL11.GL_DST_ALPHA || value == GL11.GL_ONE_MINUS_DST_ALPHA
                 || value == GL14.GL_CONSTANT_COLOR || value == GL14.GL_ONE_MINUS_CONSTANT_COLOR
                 || value == GL14.GL_CONSTANT_ALPHA || value == GL14.GL_ONE_MINUS_CONSTANT_ALPHA
-                || value == GL14.GL_SRC_ALPHA_SATURATE;
+                || value == GL14.GL_SRC_ALPHA_SATURATE
+                // GL 3.3 dual-source factors: SRC1_COLOR, ONE_MINUS_SRC1_COLOR, SRC1_ALPHA, ONE_MINUS_SRC1_ALPHA.
+                || value == 0x88F9 || value == 0x88FA || value == 0x8589 || value == 0x88FB;
     }
 
     private static boolean isStencilOperation(int value) {

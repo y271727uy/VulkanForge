@@ -113,7 +113,18 @@ public final class GlProgramNativeTest {
                 "layout(std140) uniform Bad { double v; };",
                 "layout(std140) uniform Bad { vec4 a,b; };"))rejectsBlock(store,bad,"unsupported");
         rejectsBlock(store,"layout(std430) buffer Bad { vec4 v; };","SSBO");
-        rejectsBlock(store,"struct S { vec4 v; }; layout(std140) uniform Bad { S v; };","struct");
+        // std140 struct members: struct aligned to 16 and padded to 16; GL names leaves as member.field.
+        String structBlock="struct S { vec3 p; float q; vec2 r; }; layout(std140) uniform Structs { float a; S s; float after; };";
+        int structs=blockProgram(store,structBlock,structBlock,true,"");store.useProgram(structs);
+        var structLayout=store.currentExecutable().uniformBlocks().get(0);
+        check(structLayout.size()==64,"std140 struct block size "+structLayout.size());
+        var leaves=new java.util.LinkedHashMap<String,Integer>();for(var member:structLayout.members())leaves.put(member.name(),member.offset());
+        check(leaves.equals(Map.of("a",0,"s.p",16,"s.q",28,"s.r",32,"after",48))&&new ArrayList<>(leaves.keySet()).equals(List.of("a","s.p","s.q","s.r","after")),"std140 struct leaves "+leaves);
+        int structOnlyLocal=blockProgram(store,"struct L { vec4 v; int i; }; L make(){L l;l.v=vec4(1);l.i=2;return l;}","",true,"");
+        check(store.getProgrami(structOnlyLocal,0x8B82)==1,"shader-private struct types accepted");
+        rejectsBlock(store,"struct S { vec4 v; }; layout(std140) uniform Bad { S v[2]; };","arrays of structs");
+        rejectsBlock(store,"struct S { vec4 v; }; uniform S bad;","struct-typed");
+        rejectsBlock(store,"struct S { vec4 v; } bad;","declarators");
         rejectsBlock(store,"layout(std140,binding="+net.vulkanmod.gl.GlBufferLimits.UNIFORM_BUFFER_BINDINGS+") uniform Bad { vec4 v; };","binding");
         rejectsBlock(store,"layout(std140) uniform Bad { vec4 v[4097]; };","64KiB");
         int max=blockProgram(store,"layout(std140,binding=31) uniform Max { vec4 v[4096]; };","",true,"");store.useProgram(max);
@@ -202,12 +213,15 @@ public final class GlProgramNativeTest {
         int vertex=shader(store,0x8B31,"#version 330 core\nvoid main(){gl_Position=vec4(0,0,0,1);}");
         for(var type:net.vulkanmod.integration.opengl.shader.GlSamplerType.values()) {
             String coordinate=switch(type.target()) {
+                case 0x0DE0 -> type.shadow()?"vec3(0.25,0,0.75)":"0.25";
                 case 0x0DE1 -> type.shadow()?"vec3(0.25,0.5,0.75)":"vec2(0.25,0.5)";
                 case 0x8C1A -> type.shadow()?"vec4(0.25,0.5,0,0.75)":"vec3(0.25,0.5,0)";
                 case 0x8513 -> type.shadow()?"vec4(1,0.25,0.5,0.75)":"vec3(1,0.25,0.5)";
                 default -> "vec3(0.25,0.5,0.75)";
             };
-            int fragment=shader(store,0x8B30,"#version 330 core\nuniform "+type.glsl()+" image; out vec4 color; void main(){color=vec4(texture(image,"+coordinate+"));}");
+            // Buffer textures have no filtered lookup: texelFetch is their only access.
+            String lookup=type.buffer()?"texelFetch(image,3)":"texture(image,"+coordinate+")";
+            int fragment=shader(store,0x8B30,"#version 330 core\nuniform "+type.glsl()+" image; out vec4 color; void main(){color=vec4("+lookup+");}");
             int p=program(store,vertex,fragment);store.useProgram(p);var exe=store.currentExecutable();
             check(exe.samplers().size()==1,"one native active sampler "+type);
             var sampler=exe.samplers().get(0);
@@ -256,7 +270,7 @@ public final class GlProgramNativeTest {
         store.uniformInts(store.getUniformLocation(mp,"second"),1);check(me.samplerUnitsCompatible(),"different units resolve type conflict");
         int same=shader(store,0x8B30,"#version 330 core\nuniform samplerCube first;uniform samplerCube second;out vec4 color;void main(){color=texture(first,vec3(1))+texture(second,vec3(1));}");
         int sp=program(store,vertex,same);store.useProgram(sp);check(store.currentExecutable().samplerUnitsCompatible(),"same sampler type may share unit");
-        for(String type:List.of("sampler1D","sampler2DMS","samplerBuffer","sampler2DRect")) {
+        for(String type:List.of("sampler1DArray","sampler2DMS","sampler2DRect")) {
             int f=shader(store,0x8B30,"#version 330 core\nuniform "+type+" image;out vec4 color;void main(){color=vec4(1);}");
             int p=store.createProgram();store.attachShader(p,vertex);store.attachShader(p,f);store.linkProgram(p);
             check(store.getProgrami(p,0x8B82)==0&&store.getProgramInfoLog(p,65536).contains("unsupported sampler"),"phase two sampler rejected "+type);
@@ -326,8 +340,30 @@ public final class GlProgramNativeTest {
         check(store.getFragDataLocation(oneP,"only[0]")==7&&store.currentExecutable().fragmentOutputs().get(0).array(),"single-element output array shape retained");
         int version150=store.createShader(0x8B30);store.shaderSource(version150,"#version 150\nlayout(location=1) out vec4 color;void main(){color=vec4(1);}");store.compileShader(version150);
         check(store.getShaderi(version150,0x8B81)==0&&store.getShaderInfoLog(version150,65536).contains("GLSL 330"),"GLSL150 retry cannot authorize explicit fragment locations");
-        int dual=store.createShader(0x8B30);store.shaderSource(dual,"#version 330 core\nlayout(location=0,index=1) out vec4 secondary;void main(){secondary=vec4(1);}");store.compileShader(dual);
-        check(store.getShaderi(dual,0x8B81)==0,"dual-source indexed output remains unsupported");
+        {   // GL 3.3 dual-source blending: index 1 is the second source of location 0, in real shaderc SPIR-V.
+            int dual=shader(store,0x8B30,"#version 330 core\nlayout(location=0) out vec4 primary;\nlayout(location=0,index=1) out vec4 secondary;\n"
+                    +"void main(){primary=vec4(1);secondary=vec4(0.5);}");
+            int dp=program(store,v,dual);store.useProgram(dp);var de=store.currentExecutable();
+            check(de.fragmentOutputs().size()==2,"both blend sources active: "+de.fragmentOutputs());
+            check(store.getFragDataLocation(dp,"secondary")==0&&store.getFragDataIndex(dp,"secondary")==1
+                    &&store.getFragDataIndex(dp,"primary")==0&&store.getFragDataIndex(dp,"missing")==-1,"layout index reflected by GetFragDataIndex");
+            var reflected=net.vulkanmod.integration.opengl.shader.GlFragmentOutputReflection.reflect(de.fragmentSpirv());
+            var second=reflected.get(net.vulkanmod.integration.opengl.shader.GlFragmentOutputReflection.key(0,1));
+            check(second!=null&&second.location()==0&&second.index()==1&&reflected.get(0).index()==0,"final SPIR-V carries Index 1 at location 0: "+reflected);
+            check(net.vulkanmod.integration.opengl.shader.GlFragmentOutputLimits.validateOutputLimit(de,1),"dual-source program fits one draw buffer");
+            // API binding path: BindFragDataLocationIndexed before link.
+            int plain=shader(store,0x8B30,"#version 330 core\nout vec4 a;\nout vec4 b;\nvoid main(){a=vec4(1);b=vec4(0);}");
+            int ap=store.createProgram();store.attachShader(ap,v);store.attachShader(ap,plain);
+            store.bindFragDataLocationIndexed(ap,0,0,"a");store.bindFragDataLocationIndexed(ap,0,1,"b");
+            apiError(0x501,()->store.bindFragDataLocationIndexed(ap,1,1,"b"),"index 1 color beyond MAX_DUAL_SOURCE_DRAW_BUFFERS");
+            apiError(0x501,()->store.bindFragDataLocationIndexed(ap,0,2,"b"),"index above 1");
+            store.linkProgram(ap);check(store.getProgrami(ap,0x8B82)==1,store.getProgramInfoLog(ap,65536));
+            check(store.getFragDataLocation(ap,"b")==0&&store.getFragDataIndex(ap,"b")==1&&store.getFragDataIndex(ap,"a")==0,"API indexed binding applied at link");
+            // Index 1 beyond the dual-source draw buffer count is a link error, never a silent remap.
+            int far=shader(store,0x8B30,"#version 330 core\nlayout(location=1,index=1) out vec4 s;\nlayout(location=0) out vec4 c;\nvoid main(){c=vec4(1);s=vec4(1);}");
+            int fp=store.createProgram();store.attachShader(fp,v);store.attachShader(fp,far);store.linkProgram(fp);
+            check(store.getProgrami(fp,0x8B82)==0&&store.getProgramInfoLog(fp,65536).contains("MAX_DUAL_SOURCE_DRAW_BUFFERS"),"index 1 at location 1 rejected");
+        }
         StringBuilder declarations=new StringBuilder("#version 330 core\n"),writes=new StringBuilder();
         for(int i=0;i<8;i++){declarations.append("out vec4 color").append(i).append("; ");writes.append("color").append(i).append("=vec4(").append(i).append(");");}
         int eight=shader(store,0x8B30,declarations+"void main(){"+writes+"}");int eightP=program(store,v,eight);store.useProgram(eightP);
@@ -585,6 +621,22 @@ public final class GlProgramNativeTest {
             int p=program(store,v,f);store.useProgram(p);var first=store.currentExecutable();
             check(first.samplers().size()==1&&first.samplers().get(0).binding()==1&&first.samplers().get(0).slot()==0,"stable sampler layout");
             int sampler=store.getUniformLocation(p,"image");store.uniformInts(sampler,7);check(first.samplerUnit("image")==7,"texture unit independent from slot");
+            {   // GL 3.1 buffer textures: real shaderc SPIR-V for [iu]samplerBuffer must reflect and link as texel buffers.
+                int bv=shader(store,0x8B31,"#version 330 core\nin vec3 Position;\nuniform usamplerBuffer instances;\nflat out uvec4 inst;\n"
+                        +"void main(){inst=texelFetch(instances,gl_VertexID)+uvec4(textureSize(instances));gl_Position=vec4(Position,1);}");
+                int bf=shader(store,0x8B30,"#version 330 core\nflat in uvec4 inst;\nuniform samplerBuffer light;\nuniform isamplerBuffer ids;\nout vec4 color;\n"
+                        +"void main(){color=texelFetch(light,int(inst.x))+vec4(texelFetch(ids,0));}");
+                int bp=program(store,bv,bf);store.useProgram(bp);var buffers=store.currentExecutable();
+                check(buffers.samplers().size()==3,"three active buffer samplers: "+buffers.samplers());
+                for(var s:buffers.samplers())check(s.typeInfo().buffer()&&s.target()==0x8C2A&&s.image().dim()==5&&!s.image().multisampled(),"buffer sampler reflected as texel buffer: "+s);
+                var instances=buffers.samplers().stream().filter(s->s.name().equals("instances")).findFirst().orElseThrow();
+                check(instances.typeInfo()==net.vulkanmod.integration.opengl.shader.GlSamplerType.UINT_BUFFER&&instances.stages()==1,"vertex-stage usamplerBuffer: "+instances);
+                var signedIds=buffers.samplers().stream().filter(s->s.name().equals("ids")).findFirst().orElseThrow();
+                check(signedIds.typeInfo()==net.vulkanmod.integration.opengl.shader.GlSamplerType.INT_BUFFER&&signedIds.stages()==16,"fragment-stage isamplerBuffer: "+signedIds);
+                int light=store.getUniformLocation(bp,"light");check(light>=0,"buffer sampler has a uniform location");
+                store.uniformInts(light,3);check(buffers.samplerUnit("light")==3,"buffer sampler texture unit");
+                store.useProgram(p);System.out.println("PASS native samplerBuffer link");
+            }
             int matrix=store.getUniformLocation(p,"M");FloatBuffer data=FloatBuffer.wrap(new float[]{1,2,3,4,5,6,7,8,9});store.uniformMatrix(matrix,3,true,data);
             check(data.position()==0,"matrix input position preserved");ByteBuffer bytes=first.uniformData();check(bytes.getFloat(0)==1&&bytes.getFloat(4)==4&&bytes.getFloat(16)==2,"mat3 std140 transpose");
             check(Math.abs(bytes.getFloat(48)-.1)<.00001&&bytes.getFloat(60)==.75f,"vec3 plus float std140 packing/defaults actual="+bytes.getFloat(48)+","+bytes.getFloat(60)+" size="+first.uniformSize());

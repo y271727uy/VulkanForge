@@ -33,7 +33,6 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.vulkanmod.Initializer;
 import net.vulkanmod.dev.TerrainSurfaceSmokeHarness;
-import net.vulkanmod.integration.create.CreateKineticBatchRenderer;
 import net.vulkanmod.gl.VkGlTexture;
 import net.vulkanmod.mixin.texture.update.LightTextureAccessor;
 import net.vulkanmod.render.PipelineManager;
@@ -310,7 +309,7 @@ public class WorldRenderer {
     }
 
     public void setLevel(@Nullable ClientLevel level) {
-        net.vulkanmod.integration.create.CreateGpuRenderer.onWorldChanged();
+        if (level != null) net.vulkanmod.integration.flywheel.FlywheelCompatAdapter.onLevelChanged();
         this.lastCameraX = Float.MIN_VALUE;
         this.lastCameraY = Float.MIN_VALUE;
         this.lastCameraZ = Float.MIN_VALUE;
@@ -708,9 +707,8 @@ public class WorldRenderer {
         MultiBufferSource.BufferSource bufferSource = this.renderBuffers.bufferSource();
         boolean cullEnabled = VRenderSystem.cull;
 
+        net.vulkanmod.integration.flywheel.FlywheelCompatAdapter.logSelectedBackendIfPending();
         try {
-            // Begin the narrow Create epoch for this real level; the queue retains no ClientLevel.
-            CreateKineticBatchRenderer.beginFrame(System.identityHashCode(this.level));
             VRenderSystem.disableCull();
 
             for (RenderSection renderSection : this.sectionGraph.getBlockEntitiesSections()) {
@@ -759,16 +757,8 @@ public class WorldRenderer {
                 }
             }
             bufferSource.endBatch();
-            // All block-entity BER calls for this stage have completed and the
-            // solid buffer has been flushed, while the world render pass and its
-            // matrices/textures are still valid.
-            CreateKineticBatchRenderer.flush();
         } finally {
-            try {
-                CreateKineticBatchRenderer.abortFrame();
-            } finally {
-                if (cullEnabled) VRenderSystem.enableCull(); else VRenderSystem.disableCull();
-            }
+            if (cullEnabled) VRenderSystem.enableCull(); else VRenderSystem.disableCull();
         }
     }
 

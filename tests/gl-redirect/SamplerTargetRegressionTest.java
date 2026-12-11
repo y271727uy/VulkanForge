@@ -56,7 +56,13 @@ public final class SamplerTargetRegressionTest {
                 "cube does not spuriously reject arbitrary unused border");
         check(cubeBorder.wrapS()==0x812D,"cube query parameters unchanged");
         check(GlSamplerType.fromGlsl("sampler3DShadow")==null,"no fake 3D shadow");
-        check(GlSamplerType.fromGlsl("sampler1D")==null&&GlSamplerType.fromGlsl("samplerBuffer")==null,"phase two types excluded");
+        check(GlSamplerType.fromGlsl("sampler1D")==GlSamplerType.SAMPLER_1D&&GlSamplerType.SAMPLER_1D.viewType()==0&&GlSamplerType.SAMPLER_1D.dim()==0,"1D sampler is a native 1D view");
+        check(GlSamplerType.fromGlsl("sampler1DArray")==null,"phase two types excluded");
+        check(GlSamplerType.fromGlsl("samplerBuffer")==GlSamplerType.BUFFER&&GlSamplerType.BUFFER.buffer()&&GlSamplerType.BUFFER.target()==0x8C2A
+                &&GlSamplerType.fromGlsl("isamplerBuffer").numericType()==1&&GlSamplerType.fromGlsl("usamplerBuffer").numericType()==2
+                &&!GlSamplerType.SAMPLER_2D.buffer(),"buffer sampler types are texel buffers, not images");
+        check(GlSamplerType.fromImage(new net.vulkanmod.integration.opengl.shader.GlSamplerReflection.Image(5,false,0,2,32,false,1))==GlSamplerType.UINT_BUFFER,
+                "SPIR-V Dim Buffer reflects to usamplerBuffer");
         System.out.println("PASS sampler target compatibility assertions="+assertions);
     }
 }

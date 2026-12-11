@@ -15,7 +15,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.GameType;
 import net.vulkanmod.Initializer;
-import net.vulkanmod.integration.create.CreateDynamicObjectContract;
 import net.vulkanmod.integration.opengl.GlCompatRuntime;
 import net.vulkanmod.render.chunk.WorldRenderer;
 import net.vulkanmod.vulkan.Renderer;
@@ -586,7 +585,6 @@ public final class LifecycleValidationHarness {
                 validationErrorDelta(), validationWarningDelta());
         Initializer.LOGGER.info("VULKANMOD_LIFECYCLE_PASS scenario={} validationErrors={} validationWarnings={}",
                 scenario, validationErrors(), validationWarnings());
-        CreateDynamicObjectContract.logLifecycleCensus();
         Initializer.LOGGER.info("VULKANMOD_RENDER_STATE_VALIDATION checks={} stateLeaks={} stackLeaks={}",
                 RenderStateValidation.boundaryChecks(), RenderStateValidation.stateLeakDetections(),
                 RenderStateValidation.stackLeakDetections());
@@ -602,9 +600,7 @@ public final class LifecycleValidationHarness {
             return;
         }
         if (dimensionStage == DimensionStage.SOURCE_STABLE) {
-            if (worldReady() && !overlayPresent && stableFrames(WORLD_STABLE_FRAMES)
-                    && (!CreateDynamicObjectContract.developmentEnabled()
-                    || CreateDynamicObjectContract.acceptedDraws() > 0)) {
+            if (worldReady() && !overlayPresent && stableFrames(WORLD_STABLE_FRAMES)) {
                 dimensionSource = minecraft.level.dimension();
                 dimensionInitialSource = dimensionSource;
                 dimensionTarget = Level.NETHER;
@@ -715,10 +711,6 @@ public final class LifecycleValidationHarness {
 
         if (dimensionStage == DimensionStage.TARGET_STABLE_FRAMES
                 && !overlayPresent && !noRender && dimensionStableFrames(REENTRY_STABLE_FRAMES)) {
-            if (dimensionReturnLeg && CreateDynamicObjectContract.developmentEnabled()
-                    && CreateDynamicObjectContract.activeWorldCount() < 2) {
-                return;
-            }
             dimensionLastEvent = "stable_target_render";
             Initializer.LOGGER.info("DIMENSION_EVENT stable_target_render timestampNanos={} stableFrames={} dimension={} lastEvent={}",
                     now, LifecycleValidationContract.frameDelta(dimensionStageStartedFrame, rendererFrame()),
@@ -739,7 +731,6 @@ public final class LifecycleValidationHarness {
             Initializer.LOGGER.info("DIMENSION_PROBE_CYCLE source={} via={} return={} legs=2",
                     dimensionInitialSource.location(), Level.NETHER.location(), dimensionInitialSource.location());
             Initializer.LOGGER.info("VULKANMOD_DIMENSION_PROBE_PASS");
-            CreateDynamicObjectContract.logLifecycleCensus();
             minecraft.options.pauseOnLostFocus = originalPauseOnLostFocus;
             // Let one completed world render settle before requesting normal
             // client shutdown. This is deliberately a tiny bounded drain:

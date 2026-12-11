@@ -21,9 +21,12 @@ $sources=@(Get-ChildItem (Join-Path $repo 'src/main/java/net/vulkanmod/integrati
 $sources+=Join-Path $repo 'src/main/java/net/vulkanmod/gl/GlObjectNames.java'
 $sources+=Join-Path $repo 'src/main/java/net/vulkanmod/gl/GlBufferLimits.java'
 $sources+=Join-Path $PSScriptRoot 'GlProgramNativeTest.java'
+$sources+=Join-Path $PSScriptRoot 'FlywheelShaderTest.java'
 $classpath=$dependencies -join [IO.Path]::PathSeparator
 & $Javac '--release' '17' '-encoding' 'UTF-8' '-cp' $classpath '-d' $output @sources
 if($LASTEXITCODE -ne 0){throw 'Native shader regression compilation failed'}
 & $Java '-ea' '-cp' ($output+[IO.Path]::PathSeparator+$classpath) 'test.glprogram.GlProgramNativeTest' (Join-Path $repo 'libs/ldlib-forge-1.20.1-1.0.52.a.jar')
 if($LASTEXITCODE -ne 0){throw 'Native shader regression execution failed'}
+& $Java '-ea' '-cp' ($output+[IO.Path]::PathSeparator+$classpath) 'test.glprogram.FlywheelShaderTest' (Join-Path $repo 'libs/flywheel-forge-1.20.1-1.0.6.jar') (Join-Path $repo 'libs/create-1.20.1-6.0.8.jar')
+if($LASTEXITCODE -ne 0){throw 'Flywheel shader regression failed'}
 Write-Host "PASS native shader regression; classes=$output"

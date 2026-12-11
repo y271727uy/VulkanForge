@@ -20,7 +20,9 @@ public class VkGlBuffer {
     private static int ID_COUNTER = 1;
     private static final Int2ReferenceOpenHashMap<VkGlBuffer> map = new Int2ReferenceOpenHashMap<>();
     private static VkGlBuffer arrayBufferBound, pixelPackBufferBound,
-            pixelUnpackBufferBound, uniformBufferBound, copyReadBufferBound, copyWriteBufferBound;
+            pixelUnpackBufferBound, uniformBufferBound, copyReadBufferBound, copyWriteBufferBound, textureBufferBound;
+    /** GL_TEXTURE_BUFFER: a buffer binding point only; buffer textures name their store via TexBuffer. */
+    private static final int TEXTURE_BUFFER = 0x8C2A;
     private record UniformBinding(VkGlBuffer buffer, long offset, long size, boolean wholeStore) { }
     private static final UniformBinding[] uniformBindings = new UniformBinding[GlBufferLimits.UNIFORM_BUFFER_BINDINGS];
 
@@ -112,6 +114,7 @@ public class VkGlBuffer {
             case GL32.GL_UNIFORM_BUFFER -> uniformBufferBound = buffer;
             case GL32.GL_COPY_READ_BUFFER -> copyReadBufferBound = buffer;
             case GL32.GL_COPY_WRITE_BUFFER -> copyWriteBufferBound = buffer;
+            case TEXTURE_BUFFER -> textureBufferBound = buffer;
         }
     }
 
@@ -152,6 +155,7 @@ public class VkGlBuffer {
     public static int getUniformBufferBindingCount() { return uniformBindings.length; }
     public static int getCopyReadBufferBinding() { return copyReadBufferBound == null ? 0 : copyReadBufferBound.id; }
     public static int getCopyWriteBufferBinding() { return copyWriteBufferBound == null ? 0 : copyWriteBufferBound.id; }
+    public static int getTextureBufferBinding() { return textureBufferBound == null ? 0 : textureBufferBound.id; }
     public static boolean glIsBuffer(int id) {
         VkGlBuffer buffer = map.get(id);
         return buffer != null && buffer.created;
@@ -790,6 +794,7 @@ public class VkGlBuffer {
         if (uniformBufferBound == buffer) bind(GL32.GL_UNIFORM_BUFFER, null);
         if (copyReadBufferBound == buffer) bind(GL32.GL_COPY_READ_BUFFER, null);
         if (copyWriteBufferBound == buffer) bind(GL32.GL_COPY_WRITE_BUFFER, null);
+        if (textureBufferBound == buffer) bind(TEXTURE_BUFFER, null);
         for (int i = 0; i < uniformBindings.length; i++)
             if (uniformBindings[i] != null && uniformBindings[i].buffer == buffer) uniformBindings[i] = null;
         buffer.deleted = true;
@@ -805,7 +810,7 @@ public class VkGlBuffer {
         if (target == GL32.GL_ARRAY_BUFFER || target == GL32.GL_ELEMENT_ARRAY_BUFFER
                 || target == GL32.GL_PIXEL_PACK_BUFFER || target == GL32.GL_PIXEL_UNPACK_BUFFER
                 || target == GL32.GL_UNIFORM_BUFFER || target == GL32.GL_COPY_READ_BUFFER
-                || target == GL32.GL_COPY_WRITE_BUFFER) return true;
+                || target == GL32.GL_COPY_WRITE_BUFFER || target == TEXTURE_BUFFER) return true;
         error(GlCompatErrors.GL_INVALID_ENUM); return false;
     }
 
@@ -824,6 +829,7 @@ public class VkGlBuffer {
             case GL32.GL_UNIFORM_BUFFER -> uniformBufferBound;
             case GL32.GL_COPY_READ_BUFFER -> copyReadBufferBound;
             case GL32.GL_COPY_WRITE_BUFFER -> copyWriteBufferBound;
+            case TEXTURE_BUFFER -> textureBufferBound;
             default -> null;
         };
         if (buffer == null) error(GlCompatErrors.GL_INVALID_OPERATION);

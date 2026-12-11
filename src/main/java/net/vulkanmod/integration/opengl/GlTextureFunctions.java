@@ -10,6 +10,19 @@ import java.util.function.Consumer;
 public final class GlTextureFunctions {
     private GlTextureFunctions() { }
     private static void error(int code) { VRenderSystem.getCompatState().errors().record(code); }
+    /** {@code dims}: 1, 2 or 3 for the TexImage1D/2D/3D family. */
+    public static void image(int target,int level,int internal,int w,int h,int d,int border,int format,int type,Object pixels,int dims) {
+        transfer(pixels,false,b -> VkGlTexture.texImage(target,level,internal,w,h,d,border,format,type,b,dims));
+    }
+    public static void subImage(int target,int level,int x,int y,int z,int w,int h,int d,int format,int type,Object pixels,int dims) {
+        transfer(pixels,false,b -> VkGlTexture.texSubImage(target,level,x,y,z,w,h,d,format,type,b,dims));
+    }
+    public static void compressedImage(int t,int l,int f,int w,int h,int d,int b,ByteBuffer data,int dims) {
+        VkGlTexture.compressedTexImage(t,l,f,w,h,d,b,data==null?0:data.remaining(),data,dims);
+    }
+    public static void compressedSubImage(int t,int l,int x,int y,int z,int w,int h,int d,int f,ByteBuffer data,int dims) {
+        VkGlTexture.compressedTexSubImage(t,l,x,y,z,w,h,d,f,data==null?0:data.remaining(),data,dims);
+    }
     public static void image(int target,int level,int internal,int w,int h,int d,int border,int format,int type,Object pixels,boolean threeD) {
         transfer(pixels,false,b -> VkGlTexture.texImage(target,level,internal,w,h,d,border,format,type,b,threeD));
     }

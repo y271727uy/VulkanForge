@@ -418,6 +418,81 @@ public final class GlNativeDrawRuntimeTest {
         }
         GlProgramRuntime.glUseProgram(0);GlProgramRuntime.glDeleteProgram(p);error(0,"typed runtime regression completed");
     }
+    /**
+     * Flywheel 1.0 instancing draw shape: InternalVertex (36-byte interleaved: pos float3, color ubyte4n, tex float2,
+     * overlay short2 unnormalized, light ushort2 unnormalized, normal byte3n), attribute locations pre-bound with
+     * glBindAttribLocation, instance data fetched from a usamplerBuffer by gl_InstanceID, and
+     * glDrawElementsInstancedBaseVertex over a GL_UNSIGNED_INT quad index buffer.
+     */
+    private static void flywheelShapedDraw(){
+        int vertex=shader(0x8B31,"#version 460\nin vec3 _flw_aPos;in vec4 _flw_aColor;in vec2 _flw_aTexCoord;in vec2 _flw_aOverlay;in vec2 _flw_aLight;in vec3 _flw_aNormal;\n"
+                +"uniform usamplerBuffer _flw_instances;uniform int _flw_baseInstance=0;\n"
+                +"void main(){uint word=texelFetch(_flw_instances,_flw_baseInstance+gl_InstanceID).x;"
+                +"gl_Position=vec4(_flw_aPos+_flw_aNormal+vec3(_flw_aTexCoord,uintBitsToFloat(word)),1)+_flw_aColor+vec4(ivec2(_flw_aOverlay),_flw_aLight/256.0);}\n");
+        int fragment=shader(0x8B30,"#version 460\nout vec4 _flw_outputColor;\nvoid main(){_flw_outputColor=vec4(1);}\n");
+        int program=GlProgramRuntime.glCreateProgram();
+        GlProgramRuntime.glAttachShader(program,vertex);GlProgramRuntime.glAttachShader(program,fragment);
+        String[] names={"_flw_aPos","_flw_aColor","_flw_aTexCoord","_flw_aOverlay","_flw_aLight","_flw_aNormal"};
+        for(int i=0;i<names.length;i++)GlProgramRuntime.glBindAttribLocation(program,i,names[i]);
+        GlProgramRuntime.glLinkProgram(program);
+        check(GlProgramRuntime.glGetProgrami(program,0x8B82)==1,GlProgramRuntime.glGetProgramInfoLog(program,65536));
+        for(int i=0;i<names.length;i++)check(GlProgramRuntime.glGetAttribLocation(program,names[i])==i,"Flywheel prebound attribute "+names[i]);
+        GlProgramRuntime.glUseProgram(program);
+        int vao=VkGlVertexArray.gen();VkGlVertexArray.bind(vao);
+        int vbo=VkGlBuffer.glGenBuffers(),ebo=VkGlBuffer.glGenBuffers();
+        try(MemoryStack stack=MemoryStack.stackPush()){
+            ByteBuffer vertices=stack.malloc(8*36).order(ByteOrder.nativeOrder());
+            for(int v=0;v<8;v++){
+                int base=v*36;
+                vertices.putFloat(base,v).putFloat(base+4,v+.5f).putFloat(base+8,-v);
+                vertices.put(base+12,(byte)255).put(base+13,(byte)0).put(base+14,(byte)128).put(base+15,(byte)51);
+                vertices.putFloat(base+16,v*.25f).putFloat(base+20,1-v*.25f);
+                vertices.putShort(base+24,(short)-3).putShort(base+26,(short)(10+v));
+                vertices.putShort(base+28,(short)240).putShort(base+30,(short)0xFFFF);
+                vertices.put(base+32,(byte)127).put(base+33,(byte)-128).put(base+34,(byte)0).put(base+35,(byte)0);
+            }
+            VkGlBuffer.glBindBuffer(ARRAY,vbo);VkGlBuffer.glBufferData(ARRAY,vertices,STATIC);
+            ByteBuffer quad=stack.malloc(8+6*4).order(ByteOrder.nativeOrder());
+            quad.putInt(0,-1).putInt(4,-1); // leading bytes: draws start at a nonzero index offset
+            int[] order={0,1,2,2,3,0};for(int i=0;i<6;i++)quad.putInt(8+i*4,order[i]);
+            VkGlBuffer.glBindBuffer(ELEMENT,ebo);VkGlBuffer.glBufferData(ELEMENT,quad,STATIC);
+        }
+        VkGlVertexArray.pointer(0,3,0x1406,false,false,36,0);
+        VkGlVertexArray.pointer(1,4,0x1401,true,false,36,12);
+        VkGlVertexArray.pointer(2,2,0x1406,false,false,36,16);
+        VkGlVertexArray.pointer(3,2,0x1402,false,false,36,24);
+        VkGlVertexArray.pointer(4,2,0x1403,false,false,36,28);
+        VkGlVertexArray.pointer(5,3,0x1400,true,false,36,32);
+        for(int i=0;i<6;i++)VkGlVertexArray.enable(i,true);
+        int calls=DRAWER.nativeCalls,mcCalls=DRAWER.mcCalls;
+        GlProgramRuntime.drawNative(4,0,6,true,0x1405,8,3,4);
+        error(0,"Flywheel-shaped instanced draw");
+        check(DRAWER.nativeCalls==calls+1&&DRAWER.mcCalls==mcCalls,"Flywheel-shaped draw is one native draw");
+        check(DRAWER.indexCount==6&&DRAWER.instanceCount==3&&DRAWER.vertexBinding&&!DRAWER.instanceBinding,"Flywheel instancing: 6 indices x 3 instances, no per-instance attribute stream");
+        var layout=GlProgramPipelines.lastLayout;
+        check(layout.attributes().size()==6,"all six Flywheel vertex attributes active: "+layout.attributes());
+        int stride=layout.bindings().get(0).stride();
+        // baseVertex is folded into the indices; each triangle is rotated so GL's last (provoking) vertex comes first,
+        // which keeps Flywheel's `flat` flw_vertexOverlay on the vertex GL would pick.
+        int[] packedIndices=new int[6];
+        for(int i=0;i<6;i++)packedIndices[i]=DRAWER.indexType==VK_INDEX_TYPE_UINT16?Short.toUnsignedInt(DRAWER.indices.getShort(i*2)):DRAWER.indices.getInt(i*4);
+        check(java.util.Arrays.equals(packedIndices,new int[]{6,4,5,4,6,7}),"quad indices + baseVertex 4 with provoking-last rotation: "+java.util.Arrays.toString(packedIndices));
+        int glVertex=4; // baseVertex 4 + element 0
+        java.util.function.IntUnaryOperator at=location->{
+            for(var a:layout.attributes())if(a.location()==location)return glVertex*stride+a.offset();
+            throw new AssertionError("location "+location+" missing");
+        };
+        ByteBuffer packed=DRAWER.vertices;
+        check(packed.getFloat(at.applyAsInt(0))==glVertex&&packed.getFloat(at.applyAsInt(0)+4)==glVertex+.5f&&packed.getFloat(at.applyAsInt(0)+8)==-glVertex,"pos float3 at baseVertex");
+        check(packed.getFloat(at.applyAsInt(1))==1f&&packed.getFloat(at.applyAsInt(1)+4)==0f&&Math.abs(packed.getFloat(at.applyAsInt(1)+8)-128f/255f)<1e-6&&Math.abs(packed.getFloat(at.applyAsInt(1)+12)-.2f)<1e-6,"color ubyte4 normalized");
+        check(packed.getFloat(at.applyAsInt(2))==1f&&packed.getFloat(at.applyAsInt(2)+4)==0f,"tex float2");
+        check(packed.getFloat(at.applyAsInt(3))==-3f&&packed.getFloat(at.applyAsInt(3)+4)==14f,"overlay short2 unnormalized keeps sign and value");
+        check(packed.getFloat(at.applyAsInt(4))==240f&&packed.getFloat(at.applyAsInt(4)+4)==65535f,"light ushort2 unnormalized keeps full range");
+        // GL 3.x signed-normalized rule (2c+1)/(2^b-1): 127 -> 1, -128 -> -1, but 0 -> 1/255 (GL 4.2+/Vulkan SNORM give 0).
+        check(packed.getFloat(at.applyAsInt(5))==1f&&packed.getFloat(at.applyAsInt(5)+4)==-1f&&Math.abs(packed.getFloat(at.applyAsInt(5)+8)-1f/255f)<1e-7,"normal byte3 normalized per GL 3.x rule");
+        for(int i=0;i<6;i++)VkGlVertexArray.enable(i,false);
+        VkGlVertexArray.bind(0);VkGlVertexArray.delete(vao);VkGlBuffer.glDeleteBuffers(vbo);VkGlBuffer.glDeleteBuffers(ebo);
+    }
     public static void main(String[] args){
         int vao=VkGlVertexArray.gen();VkGlVertexArray.bind(vao);
         rejected("program zero",()->arrays(0,3,1),0x502);
@@ -478,6 +553,7 @@ public final class GlNativeDrawRuntimeTest {
         check(DRAWER.mcVertices==mcVertices&&DRAWER.mcIndices==mcIndices&&DRAWER.mcFormat==format,"MC buffers and format identity preserved");
         GlProgramRuntime.glUseProgram(0);
         check(!GlProgramRuntime.drawIfSelected(new BufferBuilder.RenderedBuffer(mcState,mcVertices,mcIndices)),"MC ownership remains untouched without custom owner");
+        flywheelShapedDraw();GlProgramRuntime.glUseProgram(p);VkGlVertexArray.bind(vao);
         objectLifecycleWrappers();
         programQueryOutputs();
         programParameterOutputs();

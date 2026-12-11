@@ -63,14 +63,16 @@ final class GlProviderRuntimeProbe {
                 capabilities.GL_ARB_shader_draw_parameters, capabilities.GL_ARB_shader_storage_buffer_object,
                 capabilities.GL_ARB_shading_language_420pack, capabilities.GL_ARB_shader_image_load_store,
                 capabilities.GL_ARB_shader_image_size);
-        require(!capabilities.OpenGL33 && !capabilities.OpenGL46, "broad OpenGL core capability was fabricated");
-        require(!capabilities.GL_ARB_shader_bit_encoding && !capabilities.GL_ARB_compute_shader
+        // The context reports 3.3 core; LWJGL derives OpenGL33 from that and the complete GL33 entry points.
+        require(capabilities.OpenGL33 && capabilities.GL_ARB_shader_bit_encoding, "OpenGL 3.3 core capability not derived");
+        require(!capabilities.OpenGL40 && !capabilities.OpenGL46, "OpenGL 4.x capability was fabricated");
+        require(!capabilities.GL_ARB_compute_shader
                         && !capabilities.GL_ARB_direct_state_access && !capabilities.GL_ARB_gpu_shader5
                         && !capabilities.GL_ARB_multi_bind && !capabilities.GL_ARB_multi_draw_indirect
                         && !capabilities.GL_ARB_shader_draw_parameters && !capabilities.GL_ARB_shader_storage_buffer_object
                         && !capabilities.GL_ARB_shading_language_420pack && !capabilities.GL_ARB_shader_image_load_store
                         && !capabilities.GL_ARB_shader_image_size,
-                "a Flywheel-triggering extension capability was fabricated");
+                "a Flywheel indirect-backend extension capability was fabricated");
     }
 
     private static void verifyAddresses(SemanticGlFunctionProvider provider) {
@@ -87,8 +89,9 @@ final class GlProviderRuntimeProbe {
             ByteBuffer name = stack.UTF8("glEnable");
             require(provider.getFunctionAddress(name) == provider.getFunctionAddress("glEnable"), "ByteBuffer lookup differs");
         }
-        String[] forbidden = {"glCreateShader", "glCompileShader", "glLinkProgram",
-                "glMultiDrawElementsIndirect", "glMapBuffer", "glFinish", "glHint"};
+        // Families with no implementation (compute, image load/store, transform feedback, conditional render).
+        String[] forbidden = {"glDispatchCompute", "glBindImageTexture", "glMemoryBarrier",
+                "glBeginTransformFeedback", "glBeginConditionalRender", "glMultiDrawArraysIndirect"};
         for (String name : forbidden) require(provider.getFunctionAddress(name) == 0L, "forbidden address is non-zero: " + name);
     }
 

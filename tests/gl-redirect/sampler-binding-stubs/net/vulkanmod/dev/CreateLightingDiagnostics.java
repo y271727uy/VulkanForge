@@ -1,1 +1,0 @@
-package net.vulkanmod.dev; public final class CreateLightingDiagnostics {public static void recordSampler2(String n,boolean gui,int id,net.vulkanmod.vulkan.texture.VulkanImage i){} public static void recordWorldLightBinding(boolean b,int id,net.vulkanmod.vulkan.texture.VulkanImage i){} }

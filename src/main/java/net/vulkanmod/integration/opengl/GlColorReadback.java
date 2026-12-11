@@ -36,6 +36,26 @@ public final class GlColorReadback {
         }
     }
 
+    /**
+     * Client bytes a 4-byte-per-pixel read of width x height touches under the current pack state; this is
+     * the extent the native provider path wraps around a raw destination pointer.
+     */
+    public static long packedByteCount(int width, int height) {
+        if (width <= 0 || height <= 0) return 0L;
+        GlCompatState state = VRenderSystem.getCompatState();
+        long rowBytes = rowBytes(state, width);
+        long start = (long) state.getInteger(0x0D03) * rowBytes + (long) state.getInteger(0x0D04) * 4L;
+        return start + (long) (height - 1) * rowBytes + (long) width * 4L;
+    }
+
+    private static long rowBytes(GlCompatState state, int width) {
+        int rowLength = state.getInteger(0x0D02);
+        // 4-byte pixels: every row is already a multiple of any legal GL_PACK_ALIGNMENT (1, 2, 4, 8 needs rows of 8).
+        long rowBytes = (long) (rowLength == 0 ? width : rowLength) * 4L;
+        int alignment = state.packAlignment();
+        return (rowBytes + alignment - 1) / alignment * alignment;
+    }
+
     private static void read(int x, int y, int width, int height, int format, int type, ByteBuffer dest) {
         GlCompatState state = VRenderSystem.getCompatState();
         if (width < 0 || height < 0) { state.errors().record(GlCompatErrors.GL_INVALID_VALUE); return; }
@@ -47,12 +67,8 @@ public final class GlColorReadback {
             throw new UnsupportedOperationException("Colour ByteBuffer readback with a pixel-pack buffer bound is unsupported");
         if (width == 0 || height == 0) return;
 
-        int rowLength = state.getInteger(0x0D02), skipRows = state.getInteger(0x0D03), skipPixels = state.getInteger(0x0D04);
-        // 4-byte pixels: every row is already a multiple of any legal GL_PACK_ALIGNMENT (1, 2, 4, 8 needs rows of 8).
-        long rowBytes = (long) (rowLength == 0 ? width : rowLength) * 4L;
-        int alignment = state.packAlignment();
-        rowBytes = (rowBytes + alignment - 1) / alignment * alignment;
-        long start = (long) skipRows * rowBytes + (long) skipPixels * 4L;
+        long rowBytes = rowBytes(state, width);
+        long start = (long) state.getInteger(0x0D03) * rowBytes + (long) state.getInteger(0x0D04) * 4L;
         long required = start + (long) (height - 1) * rowBytes + (long) width * 4L;
         if (dest == null || dest.isReadOnly() || dest.remaining() < required) {
             state.errors().record(GlCompatErrors.GL_INVALID_OPERATION);

@@ -16,7 +16,6 @@ import net.minecraft.world.level.block.HalfTransparentBlock;
 import net.minecraft.world.level.block.StainedGlassPaneBlock;
 import net.minecraftforge.client.extensions.common.IClientItemExtensions;
 import net.vulkanmod.integration.render.ItemRenderContextPolicy;
-import net.vulkanmod.dev.CreateLightingDiagnostics;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
@@ -53,7 +52,6 @@ abstract class ItemRendererM {
         poseStack.pushPose();
         boolean guiLike = ItemRenderContextPolicy.isGuiLikeForModelSelection(displayContext);
         try {
-            CreateLightingDiagnostics.recordItemBoundary(displayContext, light);
             if (guiLike) {
                 if (itemStack.is(Items.TRIDENT)) {
                     bakedModel = this.itemModelShaper.getModelManager().getModel(TRIDENT_MODEL);

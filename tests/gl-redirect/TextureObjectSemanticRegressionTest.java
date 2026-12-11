@@ -12,7 +12,13 @@ public final class TextureObjectSemanticRegressionTest {
         var errors=new ArrayList<Integer>();var texture=new GlTextureObjectState(errors::add);
         check(!texture.created());check(texture.target()==0);check(texture.bind(TEXTURE_CUBE_MAP));check(texture.created());
         check(texture.target()==TEXTURE_CUBE_MAP);check(!texture.bind(TEXTURE_2D));check(errors.remove(0)==0x502);
-        check(!texture.bind(0x0DE0));check(errors.remove(0)==0x500);check(texture.target()==TEXTURE_CUBE_MAP);
+        check(!texture.bind(0x0DE0));check(errors.remove(0)==0x502);check(texture.target()==TEXTURE_CUBE_MAP);
+        check(!texture.bind(0x8C18));check(errors.remove(0)==0x500);check(texture.target()==TEXTURE_CUBE_MAP);
+        var line=new GlTextureObjectState(errors::add);check(line.bind(0x0DE0));
+        check(line.validateImage(0x0DE0,0,8,1,1,0,1));check(errors.isEmpty());
+        check(!line.validateImage(0x0DE0,0,8,2,1,0,1));check(errors.remove(0)==0x501);
+        check(!line.validateImage(0x0DE0,0,8,1,1,0,false));check(errors.remove(0)==0x500);
+        check(!line.validateImage(TEXTURE_2D,0,8,1,1,0,1));check(errors.remove(0)==0x500);
         check(!texture.validateImage(TEXTURE_CUBE_MAP,0,4,4,1,0,false));check(errors.remove(0)==0x500);
         check(!texture.validateImage(POSITIVE_X,0,4,3,1,0,false));check(errors.remove(0)==0x501);
         check(!texture.validateImage(POSITIVE_X,-1,4,4,1,0,false));check(errors.remove(0)==0x501);

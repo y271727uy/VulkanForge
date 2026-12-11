@@ -11,6 +11,7 @@ import net.vulkanmod.vulkan.memory.buffer.BufferSlice;
 import net.vulkanmod.vulkan.memory.buffer.UniformBuffer;
 import net.vulkanmod.vulkan.shader.descriptor.ImageDescriptor;
 import net.vulkanmod.vulkan.shader.descriptor.StorageBufferDescriptor;
+import net.vulkanmod.vulkan.shader.descriptor.TexelBufferDescriptor;
 import net.vulkanmod.vulkan.shader.descriptor.UBO;
 import net.vulkanmod.vulkan.texture.VulkanImage;
 import org.lwjgl.system.MemoryStack;
@@ -41,6 +42,7 @@ public class DescriptorSets {
 
     private final long[] boundUBs;
     private final long[] boundStorageBuffers;
+    private final long[] boundTexelViews;
     private final ImageDescriptor.State[] boundTextures;
     private final IntBuffer dynamicOffsets;
 
@@ -50,6 +52,7 @@ public class DescriptorSets {
         this.dynamicOffsets = MemoryUtil.memAllocInt(pipeline.buffers.size());
         this.boundUBs = new long[pipeline.buffers.size()];
         this.boundStorageBuffers = new long[pipeline.getStorageBuffers().size()];
+        this.boundTexelViews = new long[pipeline.getTexelBuffers().size()];
 
         Arrays.setAll(boundTextures, i -> new ImageDescriptor.State(0, 0));
         ImageDescriptor.normalizeAliasedStorageLayouts(pipeline.imageDescriptors);
@@ -197,6 +200,12 @@ public class DescriptorSets {
             }
         }
 
+        for (int j = 0; j < pipeline.getTexelBuffers().size(); ++j) {
+            if (this.boundTexelViews[j] != pipeline.getTexelBuffers().get(j).getView()) {
+                return true;
+            }
+        }
+
         return false;
     
         } finally {
@@ -282,7 +291,8 @@ public class DescriptorSets {
 
         long phase4Writes = PerformanceProbe.start(PerformanceProbe.Cpu.DESCRIPTOR_WRITES_ALLOC);
         VkWriteDescriptorSet.Buffer descriptorWrites = VkWriteDescriptorSet.calloc(
-                pipeline.buffers.size() + pipeline.imageDescriptors.size() + pipeline.getStorageBuffers().size(), stack);
+                pipeline.buffers.size() + pipeline.imageDescriptors.size() + pipeline.getStorageBuffers().size()
+                        + pipeline.getTexelBuffers().size(), stack);
         PerformanceProbe.stop(PerformanceProbe.Cpu.DESCRIPTOR_WRITES_ALLOC, phase4Writes);
         long phase4Buffers = PerformanceProbe.start(PerformanceProbe.Cpu.DESCRIPTOR_BUFFER_INFO);
         VkDescriptorBufferInfo.Buffer[] bufferInfos = new VkDescriptorBufferInfo.Buffer[pipeline.buffers.size() + pipeline.getStorageBuffers().size()];
@@ -332,6 +342,27 @@ public class DescriptorSets {
             descriptorWrite.descriptorType(storageBuffer.getType());
             descriptorWrite.descriptorCount(1);
             descriptorWrite.pBufferInfo(bufferInfos[storageInfoIndex + j]);
+            descriptorWrite.dstSet(currentSet);
+
+            ++i;
+        }
+
+        for (int j = 0; j < pipeline.getTexelBuffers().size(); j++) {
+            TexelBufferDescriptor texelBuffer = pipeline.getTexelBuffers().get(j);
+            long view = texelBuffer.getView();
+            if (view == VK_NULL_HANDLE) {
+                throw new IllegalStateException("Texel buffer descriptor has no view: pipeline=%s name=%s binding=%d"
+                        .formatted(pipeline.name, texelBuffer.name, texelBuffer.getBinding()));
+            }
+            boundTexelViews[j] = view;
+
+            VkWriteDescriptorSet descriptorWrite = descriptorWrites.get(i);
+            descriptorWrite.sType$Default();
+            descriptorWrite.dstBinding(texelBuffer.getBinding());
+            descriptorWrite.dstArrayElement(0);
+            descriptorWrite.descriptorType(texelBuffer.getType());
+            descriptorWrite.descriptorCount(1);
+            descriptorWrite.pTexelBufferView(stack.longs(view));
             descriptorWrite.dstSet(currentSet);
 
             ++i;
@@ -506,7 +537,8 @@ public class DescriptorSets {
     }
 
     private void createDescriptorPool(MemoryStack stack) {
-        int size = pipeline.buffers.size() + pipeline.imageDescriptors.size() + pipeline.getStorageBuffers().size();
+        int size = pipeline.buffers.size() + pipeline.imageDescriptors.size() + pipeline.getStorageBuffers().size()
+                + pipeline.getTexelBuffers().size();
 
         VkDescriptorPoolSize.Buffer poolSizes = VkDescriptorPoolSize.calloc(size, stack);
 
@@ -523,6 +555,14 @@ public class DescriptorSets {
             VkDescriptorPoolSize storageBufferPoolSize = poolSizes.get(i);
             storageBufferPoolSize.type(storageBuffer.getType());
             storageBufferPoolSize.descriptorCount(this.poolSize);
+
+            ++i;
+        }
+
+        for (var texelBuffer : pipeline.getTexelBuffers()) {
+            VkDescriptorPoolSize texelBufferPoolSize = poolSizes.get(i);
+            texelBufferPoolSize.type(texelBuffer.getType());
+            texelBufferPoolSize.descriptorCount(this.poolSize);
 
             ++i;
         }

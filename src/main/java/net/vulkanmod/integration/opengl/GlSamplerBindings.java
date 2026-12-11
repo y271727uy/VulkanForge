@@ -71,6 +71,7 @@ public final class GlSamplerBindings {
                 (samplerType.target()==0x8513 && (image.arrayLayers()!=6 || image.depth()!=1)) ||
                 (samplerType.target()==0x806F && image.arrayLayers()!=1) ||
                 (samplerType.target()==0x0DE1 && (image.arrayLayers()!=1 || image.depth()!=1)) ||
+                (samplerType.target()==0x0DE0 && (image.arrayLayers()!=1 || image.depth()!=1)) ||
                 (samplerType.target()==0x8C1A && image.depth()!=1) ||
                 (image.formatFeatures()&VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)==0)return fail(errors);
         int type=numericType(image.format());

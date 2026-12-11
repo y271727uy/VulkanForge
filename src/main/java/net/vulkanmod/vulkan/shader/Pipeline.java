@@ -16,6 +16,7 @@ import net.vulkanmod.vulkan.shader.SPIRVUtils.ShaderKind;
 import net.vulkanmod.vulkan.shader.descriptor.ImageDescriptor;
 import net.vulkanmod.vulkan.shader.descriptor.ManualUBO;
 import net.vulkanmod.vulkan.shader.descriptor.StorageBufferDescriptor;
+import net.vulkanmod.vulkan.shader.descriptor.TexelBufferDescriptor;
 import net.vulkanmod.vulkan.shader.descriptor.UBO;
 import net.vulkanmod.vulkan.shader.layout.AlignedStruct;
 import net.vulkanmod.vulkan.shader.layout.PushConstants;
@@ -83,6 +84,7 @@ public abstract class Pipeline {
     protected DescriptorSets[] descriptorSets;
     protected List<UBO> buffers;
     protected List<StorageBufferDescriptor> storageBuffers;
+    protected List<TexelBufferDescriptor> texelBuffers = List.of();
     protected ManualUBO manualUBO;
     protected List<ImageDescriptor> imageDescriptors;
     protected PushConstants pushConstants;
@@ -94,7 +96,8 @@ public abstract class Pipeline {
 
     protected void createDescriptorSetLayout() {
         try (MemoryStack stack = stackPush()) {
-            int bindingsSize = this.buffers.size() + this.imageDescriptors.size() + this.storageBuffers.size();
+            int bindingsSize = this.buffers.size() + this.imageDescriptors.size() + this.storageBuffers.size()
+                    + this.texelBuffers.size();
 
             VkDescriptorSetLayoutBinding.Buffer bindings = VkDescriptorSetLayoutBinding.calloc(bindingsSize, stack);
             int descriptorIndex = 0;
@@ -124,6 +127,15 @@ public abstract class Pipeline {
                 storageLayoutBinding.descriptorType(storageBuffer.getType());
                 storageLayoutBinding.pImmutableSamplers(null);
                 storageLayoutBinding.stageFlags(storageBuffer.getStages());
+            }
+
+            for (TexelBufferDescriptor texelBuffer : this.texelBuffers) {
+                VkDescriptorSetLayoutBinding texelLayoutBinding = bindings.get(descriptorIndex++);
+                texelLayoutBinding.binding(texelBuffer.getBinding());
+                texelLayoutBinding.descriptorCount(1);
+                texelLayoutBinding.descriptorType(texelBuffer.getType());
+                texelLayoutBinding.pImmutableSamplers(null);
+                texelLayoutBinding.stageFlags(texelBuffer.getStages());
             }
 
             VkDescriptorSetLayoutCreateInfo layoutInfo = VkDescriptorSetLayoutCreateInfo.calloc(stack);
@@ -262,6 +274,10 @@ public abstract class Pipeline {
         return this.storageBuffers;
     }
 
+    public List<TexelBufferDescriptor> getTexelBuffers() {
+        return this.texelBuffers;
+    }
+
     public void bindDescriptorSets(VkCommandBuffer commandBuffer, int frame) {
         bindDescriptorSets(commandBuffer, frame, null);
     }
@@ -300,6 +316,7 @@ public abstract class Pipeline {
         final String shaderPath;
         List<UBO> UBOs;
         List<StorageBufferDescriptor> storageBuffers;
+        List<TexelBufferDescriptor> texelBuffers;
         ManualUBO manualUBO;
         PushConstants pushConstants;
         List<ImageDescriptor> imageDescriptors;
@@ -393,6 +410,11 @@ public abstract class Pipeline {
             this.UBOs = UBOs;
             this.imageDescriptors = imageDescriptors;
             this.storageBuffers = new ArrayList<>();
+        }
+
+        /** Uniform texel buffers (GLSL samplerBuffer); graphics pipelines only. */
+        public void setTexelBuffers(List<TexelBufferDescriptor> texelBuffers) {
+            this.texelBuffers = List.copyOf(texelBuffers);
         }
 
         public void setSPIRVs(SPIRV vertShaderSPIRV, SPIRV fragShaderSPIRV) {
@@ -600,6 +622,14 @@ public abstract class Pipeline {
                 if (!bindings.add(descriptor.getBinding())) {
                     throw new IllegalStateException("Duplicate descriptor binding " + descriptor.getBinding()
                             + " in pipeline " + this.shaderPath);
+                }
+            }
+            if (this.texelBuffers != null) {
+                for (TexelBufferDescriptor descriptor : this.texelBuffers) {
+                    if (!bindings.add(descriptor.getBinding())) {
+                        throw new IllegalStateException("Duplicate descriptor binding " + descriptor.getBinding()
+                                + " in pipeline " + this.shaderPath + " for texel buffer " + descriptor.name);
+                    }
                 }
             }
         }

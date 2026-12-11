@@ -34,7 +34,22 @@ public final class ColorBlendAttachmentState {
      * The Vulkan no-independentBlend requirement includes unused output entries.
      */
     public static boolean supported(int[] formats, int[] states, int[] masks, boolean independentBlend) {
+        return supported(formats, states, masks, independentBlend, 0);
+    }
+
+    /**
+     * As above, plus dual-source blending: a SRC1 factor needs the dualSrcBlend feature, and then only the
+     * first {@code dualSourceAttachments} color outputs may exist (GL INVALID_OPERATION when draw buffers
+     * exceed MAX_DUAL_SOURCE_DRAW_BUFFERS; Vulkan maxFragmentDualSrcAttachments).
+     */
+    public static boolean supported(int[] formats, int[] states, int[] masks, boolean independentBlend, int dualSourceAttachments) {
         if (formats == null || states == null || masks == null || formats.length != states.length || formats.length != masks.length) return false;
+        boolean dualSource = false;
+        for (int i = 0; i < formats.length; i++) dualSource |= effectiveEnable(formats[i], states[i]) && usesSecondSource(states[i]);
+        if (dualSource) {
+            if (dualSourceAttachments <= 0) return false;
+            for (int i = dualSourceAttachments; i < formats.length; i++) if (formats[i] != VK_FORMAT_UNDEFINED) return false;
+        }
         if (independentBlend || formats.length < 2) return true;
         boolean firstEnabled = effectiveEnable(formats[0], states[0]);
         int firstMask = formats[0] == VK_FORMAT_UNDEFINED ? 0 : masks[0] & 15;
@@ -49,6 +64,15 @@ public final class ColorBlendAttachmentState {
                     || PipelineState.BlendState.blendAlphaOp(states[i]) != PipelineState.BlendState.blendAlphaOp(states[0]))) return false;
         }
         return true;
+    }
+
+    private static boolean usesSecondSource(int state) {
+        return secondSource(PipelineState.BlendState.getSrcRgbFactor(state)) || secondSource(PipelineState.BlendState.getDstRgbFactor(state))
+                || secondSource(PipelineState.BlendState.getSrcAlphaFactor(state)) || secondSource(PipelineState.BlendState.getDstAlphaFactor(state));
+    }
+
+    private static boolean secondSource(int factor) {
+        return factor >= VK_BLEND_FACTOR_SRC1_COLOR && factor <= VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA;
     }
 
     private static boolean integerFormat(int format) {

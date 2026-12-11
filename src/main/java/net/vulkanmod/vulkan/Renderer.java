@@ -1120,7 +1120,6 @@ public class Renderer {
                 net.vulkanmod.internal.gpu.WorldCompositorManager.INSTANCE.invalidateForMemoryManagerReset();
                 ManagedGpuResourceManager.invalidateRuntimeForMemoryManagerReset();
                 net.vulkanmod.internal.overlay.OverlayRenderer.INSTANCE.invalidateForDeviceReset();
-                net.vulkanmod.integration.create.CreateDynamicObjectContract.onDeviceResourcesRecreated();
 
                 framesNum = newFramesNum;
                 MemoryManager.getInstance().freeAllBuffers();
@@ -1128,7 +1127,6 @@ public class Renderer {
                 createStagingBuffers();
                 allocateCommandBuffers();
 
-                net.vulkanmod.integration.create.CreateKineticBatchRenderer.recreateAfterDeviceResources();
                 net.vulkanmod.internal.overlay.OverlayRenderer.INSTANCE.recreateAfterDeviceResources();
 
                 Pipeline.recreateDescriptorSets(framesNum);
@@ -1176,12 +1174,14 @@ public class Renderer {
             worldRenderer.cleanUp();
         }
         destroySyncObjects();
+        // Final teardown only (not swap-chain recreation): GL query names must survive a resize.
+        net.vulkanmod.integration.opengl.GlQueryObjects.destroy();
+        net.vulkanmod.integration.opengl.GlTexelBuffers.destroy();
 
         drawer.cleanUpResources();
         mainPass.cleanUp();
         swapChain.cleanUp();
 
-        net.vulkanmod.integration.create.CreateDynamicObjectContract.shutdownPersistentResources();
         net.vulkanmod.internal.overlay.OverlayRenderer.INSTANCE.shutdown();
         PipelineManager.destroyPipelines();
         VTextureSelector.getWhiteTexture().free();

@@ -115,7 +115,9 @@ public final class GlProgramReflection {
     private static int samplerGlType(String type) {
         return switch(type){case "sampler2D"->0x8B5E;case "sampler3D"->0x8B5F;case "samplerCube"->0x8B60;case "sampler2DShadow"->0x8B62;case "sampler2DArray"->0x8DC1;case "sampler2DArrayShadow"->0x8DC4;case "samplerCubeShadow"->0x8DC5;
             case "isampler2D"->0x8DCA;case "isampler3D"->0x8DCB;case "isamplerCube"->0x8DCC;case "isampler2DArray"->0x8DCF;
-            case "usampler2D"->0x8DD2;case "usampler3D"->0x8DD3;case "usamplerCube"->0x8DD4;case "usampler2DArray"->0x8DD7;default->throw failure("unmapped sampler GL type "+type);};
+            case "usampler2D"->0x8DD2;case "usampler3D"->0x8DD3;case "usamplerCube"->0x8DD4;case "usampler2DArray"->0x8DD7;
+            case "sampler1D"->0x8B5D;case "sampler1DShadow"->0x8B61;case "isampler1D"->0x8DC9;case "usampler1D"->0x8DD1;
+            case "samplerBuffer"->0x8DC2;case "isamplerBuffer"->0x8DD0;case "usamplerBuffer"->0x8DD8;default->throw failure("unmapped sampler GL type "+type);};
     }
     private int scalarWords(int id){Shape s=shape(id);return Math.multiplyExact(s.count,s.components);}
     private int[] constant(int id,Set<Integer> visiting) {
@@ -190,21 +192,39 @@ public final class GlProgramReflection {
             int id=m.pointee(v);Type type=m.type(id);if(type.op!=30)continue;
             if(m.decoration(id,2,0)==0)throw failure("uniform struct lacks Block decoration");
             int binding=m.decoration(v.id,33,-1);if(binding<0||m.decoration(v.id,34,-1)!=0)throw failure("uniform block descriptor set/binding");
-            List<Member> members=new ArrayList<>();int size=0;
-            for(int i=0;i<type.args.length;i++) {
-                Shape shape=m.shape(type.args[i]);int offset=m.memberDecoration(id,i,35,-1);
-                int arrayStride=shape.array?m.decoration(type.args[i],6,-1):0;
-                int matrixStride=shape.columns>0?m.memberDecoration(id,i,7,-1):0;
-                boolean rowMajor=m.memberDecoration(id,i,4,0)!=0;
-                if(offset<0||shape.array&&arrayStride<=0||shape.columns>0&&matrixStride<=0)throw failure("missing native member layout decoration");
-                String name=m.memberNames.get(key(id,i));if(name==null)throw failure("layout artifact lacks member names");
-                var member=new Member(name,shape,offset,arrayStride,matrixStride,rowMajor);members.add(member);size=Math.max(size,Math.addExact(offset,member.extent()));
-            }
+            List<Member> members=new ArrayList<>();
+            int size=m.flattenMembers(id,0,"",members,new HashSet<>());
             String name=m.names.getOrDefault(id,m.names.getOrDefault(v.id,""));
             NativeBlock block=new NativeBlock(name,binding,List.copyOf(members),(size+15)/16*16,Set.copyOf(loaded.getOrDefault(v.id,Set.of())));
             if(result.putIfAbsent(binding,block)!=null)throw failure("duplicate uniform block binding");
         }
         return result;
+    }
+    /**
+     * Appends the scalar/vector/matrix leaves of struct {@code id} with absolute offsets; nested struct members
+     * are flattened to {@code member.field} names (GL's naming for struct members in blocks). Returns the end offset.
+     */
+    private int flattenMembers(int id,int base,String prefix,List<Member> members,Set<Integer> nesting) {
+        Type type=type(id);int size=base;
+        if(!nesting.add(id))throw failure("recursive struct");
+        for(int i=0;i<type.args.length;i++) {
+            int memberType=type.args[i];int offset=memberDecoration(id,i,35,-1);
+            String name=memberNames.get(key(id,i));if(name==null)throw failure("layout artifact lacks member names");
+            if(offset<0)throw failure("missing native member layout decoration");
+            offset=Math.addExact(base,offset);
+            Type t=type(memberType);
+            if(t.op==30){size=Math.max(size,flattenMembers(memberType,offset,prefix+name+".",members,nesting));continue;}
+            if(t.op==28&&t.args.length>0&&type(t.args[0]).op==30)throw failure("arrays of structs in uniform blocks are unsupported");
+            Shape shape=shape(memberType);
+            int arrayStride=shape.array?decoration(memberType,6,-1):0;
+            int matrixStride=shape.columns>0?memberDecoration(id,i,7,-1):0;
+            boolean rowMajor=memberDecoration(id,i,4,0)!=0;
+            if(shape.array&&arrayStride<=0||shape.columns>0&&matrixStride<=0)throw failure("missing native member layout decoration");
+            var member=new Member(prefix+name,shape,offset,arrayStride,matrixStride,rowMajor);members.add(member);
+            size=Math.max(size,Math.addExact(offset,member.extent()));
+        }
+        nesting.remove(id);
+        return size;
     }
     /** Match optimized member activity against the unoptimized native layout by immutable byte offset.
      * Optimizers may remove names and unused members; declaration order is never treated as activity. */

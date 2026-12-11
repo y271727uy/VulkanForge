@@ -26,6 +26,8 @@ public final class GlShaderProgramStore implements AutoCloseable {
         public int errorCode() { return errorCode; }
     }
     public static final int MAX_VERTEX_ATTRIBS=16, MAX_DRAW_BUFFERS=8, MAX_SAMPLER_UNITS=48;
+    /** GL 3.3 minimum; the second blend source of location zero only. */
+    public static final int MAX_DUAL_SOURCE_DRAW_BUFFERS=1;
     /** One active attribute: matrices occupy columns() locations per array element. */
     public record Input(int location,String name,String type,int count,boolean array) {
         public Input(int location,String name,String type) { this(location,name,type,1,false); }
@@ -137,6 +139,7 @@ public final class GlShaderProgramStore implements AutoCloseable {
         final Map<String,Integer> locations=new HashMap<>();
         final Map<String,Integer> attributeBindings=new LinkedHashMap<>();
         final Map<String,Integer> fragmentBindings=new LinkedHashMap<>();
+        final Map<String,Integer> fragmentIndices=new LinkedHashMap<>();
         Program(int id) { this.id=id; }
     }
     private record Location(Executable executable,GlProgramCompiler.Uniform uniform,int element) { }
@@ -238,13 +241,37 @@ public final class GlShaderProgramStore implements AutoCloseable {
     }
     /** API binding takes effect only on the next successful link. */
     public void bindFragDataLocation(int program,int color,CharSequence name) {
+        bindFragDataLocationIndexed(program,color,0,name);
+    }
+    /** BindFragDataLocationIndexed: index 1 names the second source of dual-source blending. */
+    public void bindFragDataLocationIndexed(int program,int color,int index,CharSequence name) {
         var p=fragmentProgram(program);
-        if(color<0||color>=MAX_DRAW_BUFFERS)throw new ApiException(INVALID_VALUE,"fragment color number out of range");
+        if(index<0||index>1)throw new ApiException(INVALID_VALUE,"fragment output index must be 0 or 1");
+        if(color<0||color>=(index==0?MAX_DRAW_BUFFERS:MAX_DUAL_SOURCE_DRAW_BUFFERS))throw new ApiException(INVALID_VALUE,"fragment color number out of range");
         if(name==null)throw new ApiException(INVALID_VALUE,"null fragment output name");
         String key=name.toString();
         if(key.startsWith("gl_"))throw new ApiException(INVALID_OPERATION,"reserved fragment output name");
         if(key.endsWith("[0]"))key=key.substring(0,key.length()-3);
         p.fragmentBindings.put(key,color);
+        p.fragmentIndices.put(key,index);
+    }
+    /** GetFragDataIndex: the index of a linked active output, -1 when the name is not one. */
+    public int getFragDataIndex(int program,CharSequence name) {
+        var p=fragmentProgram(program);
+        if(!p.linked||p.executable==null)throw new ApiException(INVALID_OPERATION,"fragment lookup requires linked program");
+        if(name==null)throw new ApiException(INVALID_VALUE,"null fragment output name");
+        String key=name.toString();if(key.startsWith("gl_"))return -1;
+        for(var output:p.executable.fragmentOutputs) {
+            if(output.name().equals(key))return output.index();
+            String prefix=output.name()+"[";
+            if(output.array()&&key.startsWith(prefix)&&key.endsWith("]")) {
+                String element=key.substring(prefix.length(),key.length()-1);
+                if(!element.matches("0|[1-9][0-9]*"))return -1;
+                try{return Integer.parseInt(element)<output.count()?output.index():-1;}
+                catch(NumberFormatException ignored){return -1;}
+            }
+        }
+        return -1;
     }
     public int getFragDataLocation(int program,CharSequence name) {
         var p=fragmentProgram(program);
@@ -282,7 +309,7 @@ public final class GlShaderProgramStore implements AutoCloseable {
                 else { if(fs!=null)throw new GlProgramCompiler.Failure("multiple fragment shaders unsupported");fs=s; }
             }
             if(vs==null||fs==null)throw new GlProgramCompiler.Failure("vertex and fragment stages required");
-            var linked=compiler().link(vs.compiledSource,fs.compiledSource,p.attributeBindings,p.fragmentBindings);
+            var linked=compiler().link(vs.compiledSource,fs.compiledSource,p.attributeBindings,p.fragmentBindings,p.fragmentIndices);
             p.lastReflection=linked.reflection();
             p.lastInputs=List.copyOf(linked.inputs());
             p.lastBlockBindings=linked.blockBindings().stream().mapToInt(Integer::intValue).toArray();

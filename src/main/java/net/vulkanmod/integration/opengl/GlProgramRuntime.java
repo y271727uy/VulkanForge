@@ -158,6 +158,19 @@ public final class GlProgramRuntime {
         try { store().bindFragDataLocation(program,color,name);VRenderSystem.getCompatState().markDrawStateChanged(); }
         catch (GlShaderProgramStore.ApiException failure) { VRenderSystem.getCompatState().errors().record(failure.errorCode()); }
     }
+    /** Dual-source binding: index 1 colors are bounded by MAX_DUAL_SOURCE_DRAW_BUFFERS in the store. */
+    public static void glBindFragDataLocationIndexed(int program,int color,int index,CharSequence name) {
+        if(index==0&&(color<0||color>=VRenderSystem.getCompatState().maxDrawBuffers())) {
+            VRenderSystem.getCompatState().errors().record(GlCompatErrors.GL_INVALID_VALUE);
+            return;
+        }
+        try { store().bindFragDataLocationIndexed(program,color,index,name);VRenderSystem.getCompatState().markDrawStateChanged(); }
+        catch (GlShaderProgramStore.ApiException failure) { VRenderSystem.getCompatState().errors().record(failure.errorCode()); }
+    }
+    public static int glGetFragDataIndex(int program,CharSequence name) {
+        try { return store().getFragDataIndex(program,name); }
+        catch (GlShaderProgramStore.ApiException failure) { VRenderSystem.getCompatState().errors().record(failure.errorCode()); return -1; }
+    }
     public static int glGetFragDataLocation(int program,CharSequence name) {
         try { return store().getFragDataLocation(program,name); }
         catch (GlShaderProgramStore.ApiException failure) { VRenderSystem.getCompatState().errors().record(failure.errorCode()); return -1; }

@@ -1342,11 +1342,6 @@ public abstract class MinecraftMixin {
     }
 
     @Inject(method = "runTick", at = @At("TAIL"))
-    private void vulkanmod$validateCreateState(boolean renderLevel, CallbackInfo ci) {
-        net.vulkanmod.integration.create.CreateStateValidation.tick((Minecraft) (Object) this);
-    }
-
-    @Inject(method = "runTick", at = @At("TAIL"))
     private void vulkanmod$visualRecoveryCaptureReadiness(boolean renderLevel, CallbackInfo ci) {
         net.vulkanmod.dev.VisualRecoveryProbe.tick((Minecraft) (Object) this);
         net.vulkanmod.dev.TextureParityProbe.tick((Minecraft) (Object) this);

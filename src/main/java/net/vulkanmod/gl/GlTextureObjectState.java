@@ -7,8 +7,8 @@ import java.util.function.IntConsumer;
 
 /** Host-side texture object description. GPU allocation is deliberately separate from GL validation. */
 public final class GlTextureObjectState {
-    public static final int TEXTURE_2D=0x0DE1, TEXTURE_3D=0x806F, TEXTURE_CUBE_MAP=0x8513,
-            TEXTURE_2D_ARRAY=0x8C1A, POSITIVE_X=0x8515, NEGATIVE_Z=0x851A;
+    public static final int TEXTURE_1D=0x0DE0, TEXTURE_2D=0x0DE1, TEXTURE_3D=0x806F, TEXTURE_CUBE_MAP=0x8513,
+            TEXTURE_2D_ARRAY=0x8C1A, TEXTURE_BUFFER=0x8C2A, POSITIVE_X=0x8515, NEGATIVE_Z=0x851A;
     private final IntConsumer errors;
     private final Map<Long,Level> levels=new HashMap<>();
     private int target,baseLevel,maxLevel=1000;
@@ -16,12 +16,19 @@ public final class GlTextureObjectState {
     private GlSamplerParameters sampler=GlSamplerParameters.defaults();
     public record Level(int width,int height,int depth,int internalFormat,boolean compressed,int byteSize) {}
     public GlTextureObjectState(IntConsumer errors){this.errors=errors;}
-    public static boolean supportedTarget(int t){return t==TEXTURE_2D||t==TEXTURE_3D||t==TEXTURE_CUBE_MAP||t==TEXTURE_2D_ARRAY;}
+    /** Image targets only, i.e. targets with levels, parameters and a Vulkan image. */
+    public static boolean supportedTarget(int t){return t==TEXTURE_1D||t==TEXTURE_2D||t==TEXTURE_3D||t==TEXTURE_CUBE_MAP||t==TEXTURE_2D_ARRAY;}
+    /** Image-specification targets of the 1D, 2D (incl. cube faces) and 3D (incl. 2D array) entry points. */
+    public static boolean imageTarget(int t,int dims){
+        return switch(dims){case 1->t==TEXTURE_1D;case 2->t==TEXTURE_2D||cubeFace(t);case 3->t==TEXTURE_3D||t==TEXTURE_2D_ARRAY;default->false;};
+    }
+    /** Every target BindTexture accepts: image targets plus buffer textures, which own no image. */
+    public static boolean bindableTarget(int t){return supportedTarget(t)||t==TEXTURE_BUFFER;}
     public static boolean cubeFace(int t){return t>=POSITIVE_X&&t<=NEGATIVE_Z;}
     public static int bindingTarget(int t){return cubeFace(t)?TEXTURE_CUBE_MAP:t;}
     private static void changed(){net.vulkanmod.integration.opengl.GlDrawStateVersion.resourceChanged();}
     public boolean bind(int t){
-        if(!supportedTarget(t)){errors.accept(0x500);return false;}
+        if(!bindableTarget(t)){errors.accept(0x500);return false;}
         if(target!=0&&target!=t){errors.accept(0x502);return false;}
         if(target!=t){target=t;changed();}return true;
     }
@@ -36,9 +43,13 @@ public final class GlTextureObjectState {
     private static long key(int t,int level){return ((long)level<<3)|face(t);}
     public Level level(int t,int level){return levels.get(key(t,level));}
     public boolean validateImage(int t,int level,int width,int height,int depth,int border,boolean threeDimensional){
-        boolean legal=threeDimensional?(t==TEXTURE_3D||t==TEXTURE_2D_ARRAY):(t==TEXTURE_2D||cubeFace(t));
-        if(!legal||bindingTarget(t)!=target){errors.accept(0x500);return false;}
-        if(level<0||level>30||width<0||height<0||depth<0||border!=0||cubeFace(t)&&width!=height){errors.accept(0x501);return false;}
+        return validateImage(t,level,width,height,depth,border,threeDimensional?3:2);
+    }
+    /** {@code dims}: 1, 2 or 3 for the TexImage1D/2D/3D family the call came from. */
+    public boolean validateImage(int t,int level,int width,int height,int depth,int border,int dims){
+        if(!imageTarget(t,dims)||bindingTarget(t)!=target){errors.accept(0x500);return false;}
+        if(level<0||level>30||width<0||height<0||depth<0||border!=0||cubeFace(t)&&width!=height
+                ||dims==1&&(height!=1||depth!=1)){errors.accept(0x501);return false;}
         return true;
     }
     public void define(int t,int level,Level description){levels.put(key(t,level),description);changed();}

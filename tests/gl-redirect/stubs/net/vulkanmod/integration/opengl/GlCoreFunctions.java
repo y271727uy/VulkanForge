@@ -213,6 +213,9 @@ public final class GlCoreFunctions {
     public static void glGetFloatv(int p0, float[] p1) { call("glGetFloatv", p0, p1); }
     public static void glGetIntegerv(int p0, int[] p1) { call("glGetIntegerv", p0, p1); }
     public static void glGetDoublev(int p0, double[] p1) { call("glGetDoublev", p0, p1); }
+    public static void nglGetPointerv(int pname, long params) { call("nglGetPointerv", pname, params); }
+    public static void glGetPointerv(int pname, org.lwjgl.PointerBuffer params) { call("glGetPointerv", pname, params); }
+    public static long glGetPointer(int pname) { call("glGetPointer", pname); return GlProgramRuntime.longResult; }
     public static long nglGetStringi(int p0, int p1) { call("nglGetStringi", p0, p1); return GlProgramRuntime.longResult; }
     public static String glGetStringi(int p0, int p1) { call("glGetStringi", p0, p1); return GlProgramRuntime.stringResult; }
     public static void nglGetBooleani_v(int p0, int p1, long p2) { call("nglGetBooleani_v", p0, p1, p2); }
@@ -241,6 +244,7 @@ public final class GlCoreFunctions {
     public static void glClampColor(int p0, int p1) { call("glClampColor", p0, p1); }
     public static void glActiveTexture(int texture) { call("glActiveTexture", texture); }
     public static void glBindTexture(int target, int texture) { call("glBindTexture", target, texture); }
+    public static void glTexBuffer(int target, int internalformat, int buffer) { call("glTexBuffer", target, internalformat, buffer); }
     public static int glGenTextures() { call("glGenTextures"); return GlProgramRuntime.intResult; }
     public static void nglGenTextures(int count, long textures) { call("nglGenTextures", count, textures); }
     public static void glGenTextures(java.nio.IntBuffer textures) { call("glGenTextures", textures); }
@@ -253,6 +257,36 @@ public final class GlCoreFunctions {
     public static void glPixelStorei(int pname, int param) { call("glPixelStorei", pname, param); }
     public static void glPixelStoref(int pname, float param) { call("glPixelStoref", pname, param); }
     public static void glGenerateMipmap(int target) { call("glGenerateMipmap", target); }
+    public static void glTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, long pixels) { call("glTexImage1D", target, level, internalFormat, width, border, format, type, pixels); }
+    public static void nglTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, long pixels) { call("nglTexImage1D", target, level, internalFormat, width, border, format, type, pixels); }
+    public static void glTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, long pixels) { call("glTexSubImage1D", target, level, xOffset, width, format, type, pixels); }
+    public static void nglTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, long pixels) { call("nglTexSubImage1D", target, level, xOffset, width, format, type, pixels); }
+    public static void glTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, java.nio.ByteBuffer pixels) { call("glTexImage1D", target, level, internalFormat, width, border, format, type, pixels); }
+    public static void glTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, java.nio.ByteBuffer pixels) { call("glTexSubImage1D", target, level, xOffset, width, format, type, pixels); }
+    public static void glTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, java.nio.ShortBuffer pixels) { call("glTexImage1D", target, level, internalFormat, width, border, format, type, pixels); }
+    public static void glTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, java.nio.ShortBuffer pixels) { call("glTexSubImage1D", target, level, xOffset, width, format, type, pixels); }
+    public static void glTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, java.nio.IntBuffer pixels) { call("glTexImage1D", target, level, internalFormat, width, border, format, type, pixels); }
+    public static void glTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, java.nio.IntBuffer pixels) { call("glTexSubImage1D", target, level, xOffset, width, format, type, pixels); }
+    public static void glTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, java.nio.FloatBuffer pixels) { call("glTexImage1D", target, level, internalFormat, width, border, format, type, pixels); }
+    public static void glTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, java.nio.FloatBuffer pixels) { call("glTexSubImage1D", target, level, xOffset, width, format, type, pixels); }
+    public static void glTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, java.nio.DoubleBuffer pixels) { call("glTexImage1D", target, level, internalFormat, width, border, format, type, pixels); }
+    public static void glTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, java.nio.DoubleBuffer pixels) { call("glTexSubImage1D", target, level, xOffset, width, format, type, pixels); }
+    public static void glTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, short[] pixels) { call("glTexImage1D", target, level, internalFormat, width, border, format, type, pixels); }
+    public static void glTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, short[] pixels) { call("glTexSubImage1D", target, level, xOffset, width, format, type, pixels); }
+    public static void glTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, int[] pixels) { call("glTexImage1D", target, level, internalFormat, width, border, format, type, pixels); }
+    public static void glTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, int[] pixels) { call("glTexSubImage1D", target, level, xOffset, width, format, type, pixels); }
+    public static void glTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, float[] pixels) { call("glTexImage1D", target, level, internalFormat, width, border, format, type, pixels); }
+    public static void glTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, float[] pixels) { call("glTexSubImage1D", target, level, xOffset, width, format, type, pixels); }
+    public static void glTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, double[] pixels) { call("glTexImage1D", target, level, internalFormat, width, border, format, type, pixels); }
+    public static void glTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, double[] pixels) { call("glTexSubImage1D", target, level, xOffset, width, format, type, pixels); }
+    public static void glCopyTexImage1D(int target, int level, int internalFormat, int x, int y, int width, int border) { call("glCopyTexImage1D", target, level, internalFormat, x, y, width, border); }
+    public static void glCopyTexSubImage1D(int target, int level, int xOffset, int x, int y, int width) { call("glCopyTexSubImage1D", target, level, xOffset, x, y, width); }
+    public static void glCompressedTexImage1D(int target, int level, int internalFormat, int width, int border, int imageSize, long data) { call("glCompressedTexImage1D", target, level, internalFormat, width, border, imageSize, data); }
+    public static void nglCompressedTexImage1D(int target, int level, int internalFormat, int width, int border, int imageSize, long data) { call("nglCompressedTexImage1D", target, level, internalFormat, width, border, imageSize, data); }
+    public static void glCompressedTexImage1D(int target, int level, int internalFormat, int width, int border, java.nio.ByteBuffer data) { call("glCompressedTexImage1D", target, level, internalFormat, width, border, data); }
+    public static void glCompressedTexSubImage1D(int target, int level, int xOffset, int width, int format, int imageSize, long data) { call("glCompressedTexSubImage1D", target, level, xOffset, width, format, imageSize, data); }
+    public static void nglCompressedTexSubImage1D(int target, int level, int xOffset, int width, int format, int imageSize, long data) { call("nglCompressedTexSubImage1D", target, level, xOffset, width, format, imageSize, data); }
+    public static void glCompressedTexSubImage1D(int target, int level, int xOffset, int width, int format, java.nio.ByteBuffer data) { call("glCompressedTexSubImage1D", target, level, xOffset, width, format, data); }
     public static void glTexImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, long pixels) { call("glTexImage2D", target, level, internalFormat, width, height, border, format, type, pixels); }
     public static void glTexSubImage2D(int target, int level, int xOffset, int yOffset, int width, int height, int format, int type, long pixels) { call("glTexSubImage2D", target, level, xOffset, yOffset, width, height, format, type, pixels); }
     public static void glTexImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, java.nio.ByteBuffer pixels) { call("glTexImage2D", target, level, internalFormat, width, height, border, format, type, pixels); }
@@ -457,6 +491,7 @@ public final class GlCoreFunctions {
     public static void glDeleteRenderbuffers(int[] names) { call("glDeleteRenderbuffers", names); }
     public static void nglDeleteRenderbuffers(int count, long names) { call("nglDeleteRenderbuffers", count, names); }
     public static boolean glIsRenderbuffer(int name) { call("glIsRenderbuffer", name); return GlProgramRuntime.intResult != 0; }
+    public static void glFramebufferTexture1D(int target, int attachment, int texTarget, int texture, int level) { call("glFramebufferTexture1D", target, attachment, texTarget, texture, level); }
     public static void glFramebufferTexture2D(int target, int attachment, int texTarget, int texture, int level) { call("glFramebufferTexture2D", target, attachment, texTarget, texture, level); }
     public static void glFramebufferTexture3D(int target, int attachment, int texTarget, int texture, int level, int zOffset) { call("glFramebufferTexture3D", target, attachment, texTarget, texture, level, zOffset); }
     public static void glFramebufferTextureLayer(int target, int attachment, int texture, int level, int layer) { call("glFramebufferTextureLayer", target, attachment, texture, level, layer); }
@@ -500,6 +535,12 @@ public final class GlCoreFunctions {
     public static int glGetFragDataLocation(int program, CharSequence name) { call("glGetFragDataLocation", program, name); return GlProgramRuntime.intResult; }
     public static void nglBindFragDataLocation(int program, int color, long name) { call("nglBindFragDataLocation", program, color, name); }
     public static int nglGetFragDataLocation(int program, long name) { call("nglGetFragDataLocation", program, name); return GlProgramRuntime.intResult; }
+    public static void glBindFragDataLocationIndexed(int program, int colorNumber, int index, java.nio.ByteBuffer name) { call("glBindFragDataLocationIndexed", program, colorNumber, index, name); }
+    public static void glBindFragDataLocationIndexed(int program, int colorNumber, int index, CharSequence name) { call("glBindFragDataLocationIndexed", program, colorNumber, index, name); }
+    public static void nglBindFragDataLocationIndexed(int program, int colorNumber, int index, long name) { call("nglBindFragDataLocationIndexed", program, colorNumber, index, name); }
+    public static int glGetFragDataIndex(int program, java.nio.ByteBuffer name) { call("glGetFragDataIndex", program, name); return GlProgramRuntime.intResult; }
+    public static int glGetFragDataIndex(int program, CharSequence name) { call("glGetFragDataIndex", program, name); return GlProgramRuntime.intResult; }
+    public static int nglGetFragDataIndex(int program, long name) { call("nglGetFragDataIndex", program, name); return GlProgramRuntime.intResult; }
     public static void glVertexAttrib1f(int p0, float p1) { call("glVertexAttrib1f", p0, p1); }
     public static void glVertexAttrib1s(int p0, short p1) { call("glVertexAttrib1s", p0, p1); }
     public static void glVertexAttrib1d(int p0, double p1) { call("glVertexAttrib1d", p0, p1); }
@@ -706,6 +747,85 @@ public final class GlCoreFunctions {
     public static void glDrawElementsInstancedBaseVertex(int mode, java.nio.ByteBuffer indices, int instances, int baseVertex) { call("glDrawElementsInstancedBaseVertex", mode, indices, instances, baseVertex); }
     public static void glDrawElementsInstancedBaseVertex(int mode, java.nio.ShortBuffer indices, int instances, int baseVertex) { call("glDrawElementsInstancedBaseVertex", mode, indices, instances, baseVertex); }
     public static void glDrawElementsInstancedBaseVertex(int mode, java.nio.IntBuffer indices, int instances, int baseVertex) { call("glDrawElementsInstancedBaseVertex", mode, indices, instances, baseVertex); }
+    public static void glDrawRangeElements(int mode, int start, int end, int count, int type, long indices) { call("glDrawRangeElements", mode, start, end, count, type, indices); }
+    public static void nglDrawRangeElements(int mode, int start, int end, int count, int type, long indices) { call("nglDrawRangeElements", mode, start, end, count, type, indices); }
+    public static void glDrawRangeElementsBaseVertex(int mode, int start, int end, int count, int type, long indices, int baseVertex) { call("glDrawRangeElementsBaseVertex", mode, start, end, count, type, indices, baseVertex); }
+    public static void nglDrawRangeElementsBaseVertex(int mode, int start, int end, int count, int type, long indices, int baseVertex) { call("nglDrawRangeElementsBaseVertex", mode, start, end, count, type, indices, baseVertex); }
+    public static void glDrawRangeElements(int mode, int start, int end, int type, java.nio.ByteBuffer indices) { call("glDrawRangeElements", mode, start, end, type, indices); }
+    public static void glDrawRangeElements(int mode, int start, int end, java.nio.ByteBuffer indices) { call("glDrawRangeElements", mode, start, end, indices); }
+    public static void glDrawRangeElements(int mode, int start, int end, java.nio.ShortBuffer indices) { call("glDrawRangeElements", mode, start, end, indices); }
+    public static void glDrawRangeElements(int mode, int start, int end, java.nio.IntBuffer indices) { call("glDrawRangeElements", mode, start, end, indices); }
+    public static void glDrawRangeElementsBaseVertex(int mode, int start, int end, int type, java.nio.ByteBuffer indices, int baseVertex) { call("glDrawRangeElementsBaseVertex", mode, start, end, type, indices, baseVertex); }
+    public static void glDrawRangeElementsBaseVertex(int mode, int start, int end, java.nio.ByteBuffer indices, int baseVertex) { call("glDrawRangeElementsBaseVertex", mode, start, end, indices, baseVertex); }
+    public static void glDrawRangeElementsBaseVertex(int mode, int start, int end, java.nio.ShortBuffer indices, int baseVertex) { call("glDrawRangeElementsBaseVertex", mode, start, end, indices, baseVertex); }
+    public static void glDrawRangeElementsBaseVertex(int mode, int start, int end, java.nio.IntBuffer indices, int baseVertex) { call("glDrawRangeElementsBaseVertex", mode, start, end, indices, baseVertex); }
+    public static void glMultiDrawArrays(int mode, java.nio.IntBuffer first, java.nio.IntBuffer count) { call("glMultiDrawArrays", mode, first, count); }
+    public static void glMultiDrawArrays(int mode, int[] first, int[] count) { call("glMultiDrawArrays", mode, first, count); }
+    public static void nglMultiDrawArrays(int mode, long first, long count, int drawcount) { call("nglMultiDrawArrays", mode, first, count, drawcount); }
+    public static void glMultiDrawElements(int mode, java.nio.IntBuffer count, int type, org.lwjgl.PointerBuffer indices) { call("glMultiDrawElements", mode, count, type, indices); }
+    public static void glMultiDrawElements(int mode, int[] count, int type, org.lwjgl.PointerBuffer indices) { call("glMultiDrawElements", mode, count, type, indices); }
+    public static void nglMultiDrawElements(int mode, long count, int type, long indices, int drawcount) { call("nglMultiDrawElements", mode, count, type, indices, drawcount); }
+    public static void glMultiDrawElementsBaseVertex(int mode, java.nio.IntBuffer count, int type, org.lwjgl.PointerBuffer indices, java.nio.IntBuffer basevertex) { call("glMultiDrawElementsBaseVertex", mode, count, type, indices, basevertex); }
+    public static void glMultiDrawElementsBaseVertex(int mode, int[] count, int type, org.lwjgl.PointerBuffer indices, int[] basevertex) { call("glMultiDrawElementsBaseVertex", mode, count, type, indices, basevertex); }
+    public static void nglMultiDrawElementsBaseVertex(int mode, long count, int type, long indices, int drawcount, long basevertex) { call("nglMultiDrawElementsBaseVertex", mode, count, type, indices, drawcount, basevertex); }
+    public static void glPointParameterf(int pname, float param) { call("glPointParameterf", pname, param); }
+    public static void glPointParameteri(int pname, int param) { call("glPointParameteri", pname, param); }
+    public static void glPointParameterfv(int pname, java.nio.FloatBuffer params) { call("glPointParameterfv", pname, params); }
+    public static void glPointParameterfv(int pname, float[] params) { call("glPointParameterfv", pname, params); }
+    public static void nglPointParameterfv(int pname, long params) { call("nglPointParameterfv", pname, params); }
+    public static void glPointParameteriv(int pname, java.nio.IntBuffer params) { call("glPointParameteriv", pname, params); }
+    public static void glPointParameteriv(int pname, int[] params) { call("glPointParameteriv", pname, params); }
+    public static void nglPointParameteriv(int pname, long params) { call("nglPointParameteriv", pname, params); }
+    public static void glGetMultisamplefv(int pname, int index, java.nio.FloatBuffer val) { call("glGetMultisamplefv", pname, index, val); }
+    public static void glGetMultisamplefv(int pname, int index, float[] val) { call("glGetMultisamplefv", pname, index, val); }
+    public static void nglGetMultisamplefv(int pname, int index, long val) { call("nglGetMultisamplefv", pname, index, val); }
+    public static float glGetMultisamplef(int pname, int index) { call("glGetMultisamplef", pname, index); return FLOAT_RESULT; }
+    public static void glReadPixels(int x, int y, int width, int height, int format, int type, long pixels) { call("glReadPixels", x, y, width, height, format, type, pixels); }
+    public static void nglReadPixels(int x, int y, int width, int height, int format, int type, long pixels) { call("nglReadPixels", x, y, width, height, format, type, pixels); }
+    public static void glReadPixels(int x, int y, int width, int height, int format, int type, java.nio.IntBuffer pixels) { call("glReadPixels", x, y, width, height, format, type, pixels); }
+    public static void glReadPixels(int x, int y, int width, int height, int format, int type, java.nio.ShortBuffer pixels) { call("glReadPixels", x, y, width, height, format, type, pixels); }
+    public static void glReadPixels(int x, int y, int width, int height, int format, int type, int[] pixels) { call("glReadPixels", x, y, width, height, format, type, pixels); }
+    public static void glReadPixels(int x, int y, int width, int height, int format, int type, short[] pixels) { call("glReadPixels", x, y, width, height, format, type, pixels); }
+    public static void glReadPixels(int x, int y, int width, int height, int format, int type, float[] pixels) { call("glReadPixels", x, y, width, height, format, type, pixels); }
+    public static int glGenQueries() { call("glGenQueries"); return GlProgramRuntime.intResult; }
+    public static void glGenQueries(java.nio.IntBuffer ids) { call("glGenQueries", ids); }
+    public static void glGenQueries(int[] ids) { call("glGenQueries", ids); }
+    public static void nglGenQueries(int n, long ids) { call("nglGenQueries", n, ids); }
+    public static void glDeleteQueries(int id) { call("glDeleteQueries", id); }
+    public static void glDeleteQueries(java.nio.IntBuffer ids) { call("glDeleteQueries", ids); }
+    public static void glDeleteQueries(int[] ids) { call("glDeleteQueries", ids); }
+    public static void nglDeleteQueries(int n, long ids) { call("nglDeleteQueries", n, ids); }
+    public static boolean glIsQuery(int id) { call("glIsQuery", id); return GlProgramRuntime.intResult != 0; }
+    public static void glBeginQuery(int target, int id) { call("glBeginQuery", target, id); }
+    public static void glEndQuery(int target) { call("glEndQuery", target); }
+    public static void glQueryCounter(int id, int target) { call("glQueryCounter", id, target); }
+    public static int glGetQueryi(int target, int pname) { call("glGetQueryi", target, pname); return GlProgramRuntime.intResult; }
+    public static void glGetQueryiv(int target, int pname, java.nio.IntBuffer params) { call("glGetQueryiv", target, pname, params); }
+    public static void glGetQueryiv(int target, int pname, int[] params) { call("glGetQueryiv", target, pname, params); }
+    public static void nglGetQueryiv(int target, int pname, long params) { call("nglGetQueryiv", target, pname, params); }
+    public static int glGetQueryObjecti(int id, int pname) { call("glGetQueryObjecti", id, pname); return GlProgramRuntime.intResult; }
+    public static void glGetQueryObjectiv(int id, int pname, java.nio.IntBuffer params) { call("glGetQueryObjectiv", id, pname, params); }
+    public static void glGetQueryObjectiv(int id, int pname, int[] params) { call("glGetQueryObjectiv", id, pname, params); }
+    public static void glGetQueryObjectiv(int id, int pname, long params) { call("glGetQueryObjectiv", id, pname, params); }
+    public static void nglGetQueryObjectiv(int id, int pname, long params) { call("nglGetQueryObjectiv", id, pname, params); }
+    public static int glGetQueryObjectui(int id, int pname) { call("glGetQueryObjectui", id, pname); return GlProgramRuntime.intResult; }
+    public static void glGetQueryObjectuiv(int id, int pname, java.nio.IntBuffer params) { call("glGetQueryObjectuiv", id, pname, params); }
+    public static void glGetQueryObjectuiv(int id, int pname, int[] params) { call("glGetQueryObjectuiv", id, pname, params); }
+    public static void glGetQueryObjectuiv(int id, int pname, long params) { call("glGetQueryObjectuiv", id, pname, params); }
+    public static void nglGetQueryObjectuiv(int id, int pname, long params) { call("nglGetQueryObjectuiv", id, pname, params); }
+    public static long glGetQueryObjecti64(int id, int pname) { call("glGetQueryObjecti64", id, pname); return GlProgramRuntime.longResult; }
+    public static void glGetQueryObjecti64v(int id, int pname, java.nio.LongBuffer params) { call("glGetQueryObjecti64v", id, pname, params); }
+    public static void glGetQueryObjecti64v(int id, int pname, long[] params) { call("glGetQueryObjecti64v", id, pname, params); }
+    public static void glGetQueryObjecti64v(int id, int pname, long params) { call("glGetQueryObjecti64v", id, pname, params); }
+    public static void nglGetQueryObjecti64v(int id, int pname, long params) { call("nglGetQueryObjecti64v", id, pname, params); }
+    public static long glGetQueryObjectui64(int id, int pname) { call("glGetQueryObjectui64", id, pname); return GlProgramRuntime.longResult; }
+    public static void glGetQueryObjectui64v(int id, int pname, java.nio.LongBuffer params) { call("glGetQueryObjectui64v", id, pname, params); }
+    public static void glGetQueryObjectui64v(int id, int pname, long[] params) { call("glGetQueryObjectui64v", id, pname, params); }
+    public static void glGetQueryObjectui64v(int id, int pname, long params) { call("glGetQueryObjectui64v", id, pname, params); }
+    public static void nglGetQueryObjectui64v(int id, int pname, long params) { call("nglGetQueryObjectui64v", id, pname, params); }
+    public static long nglGetString(int name) { call("nglGetString", name); return GlProgramRuntime.longResult; }
+    public static void glGenVertexArrays(int[] arrays) { call("glGenVertexArrays", arrays); }
+    public static void glDeleteVertexArrays(int[] arrays) { call("glDeleteVertexArrays", arrays); }
     public static long glFenceSync(int condition, int flags) { call("glFenceSync", condition, flags); return GlProgramRuntime.longResult; }
     public static int glClientWaitSync(long sync, int flags, long timeout) { call("glClientWaitSync", sync, flags, timeout); return GlProgramRuntime.intResult; }
     public static int nglClientWaitSync(long sync, int flags, long timeout) { call("nglClientWaitSync", sync, flags, timeout); return GlProgramRuntime.intResult; }

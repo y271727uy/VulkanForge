@@ -101,26 +101,21 @@ public class Drawer {
     public void draw(ByteBuffer vertexData, ByteBuffer indexData, VertexFormat.Mode mode, VertexFormat vertexFormat,
                      int vertexCount, int indexCount, VertexFormat.IndexType indexType) {
         VertexBuffer vertexBuffer = this.vertexBuffers[this.currentFrame];
-        boolean measuredCreateUpload = net.vulkanmod.dev.CreateFallbackPerfProbe.beginDynamicRawUpload();
-        try {
-            if (Renderer.getInstance().getBoundPipeline() instanceof net.vulkanmod.vulkan.shader.GraphicsPipeline graphics
-                    && graphics.getVertexFormat() != null
-                    && net.vulkanmod.render.vertex.ShaderEntityVertices.extended(graphics.getVertexFormat())) {
-                ByteBuffer expanded = net.vulkanmod.render.vertex.ShaderEntityVertices.expand(vertexData, mode, vertexCount, vertexFormat);
-                try { vertexBuffer.copyBuffer(expanded, expanded.remaining()); }
-                finally { org.lwjgl.system.MemoryUtil.memFree(expanded); }
-            } else if (Renderer.getInstance().getBoundPipeline() instanceof net.vulkanmod.vulkan.shader.GraphicsPipeline graphics
-                    && graphics.getVertexInputLayout() == null
-                    && net.vulkanmod.render.vertex.VertexFormatRepack.needed(vertexFormat, graphics.getVertexFormat())) {
-                ByteBuffer repacked = net.vulkanmod.render.vertex.VertexFormatRepack.repack(vertexData, vertexFormat, graphics.getVertexFormat(), vertexCount);
-                try { vertexBuffer.copyBuffer(repacked, repacked.remaining()); }
-                finally { org.lwjgl.system.MemoryUtil.memFree(repacked); }
-            } else {
-                int size = vertexFormat.getVertexSize() * vertexCount;
-                vertexBuffer.copyBuffer(vertexData, size);
-            }
-        } finally {
-            if (measuredCreateUpload) net.vulkanmod.dev.CreateFallbackPerfProbe.endDynamicRawUpload();
+        if (Renderer.getInstance().getBoundPipeline() instanceof net.vulkanmod.vulkan.shader.GraphicsPipeline graphics
+                && graphics.getVertexFormat() != null
+                && net.vulkanmod.render.vertex.ShaderEntityVertices.extended(graphics.getVertexFormat())) {
+            ByteBuffer expanded = net.vulkanmod.render.vertex.ShaderEntityVertices.expand(vertexData, mode, vertexCount, vertexFormat);
+            try { vertexBuffer.copyBuffer(expanded, expanded.remaining()); }
+            finally { org.lwjgl.system.MemoryUtil.memFree(expanded); }
+        } else if (Renderer.getInstance().getBoundPipeline() instanceof net.vulkanmod.vulkan.shader.GraphicsPipeline graphics
+                && graphics.getVertexInputLayout() == null
+                && net.vulkanmod.render.vertex.VertexFormatRepack.needed(vertexFormat, graphics.getVertexFormat())) {
+            ByteBuffer repacked = net.vulkanmod.render.vertex.VertexFormatRepack.repack(vertexData, vertexFormat, graphics.getVertexFormat(), vertexCount);
+            try { vertexBuffer.copyBuffer(repacked, repacked.remaining()); }
+            finally { org.lwjgl.system.MemoryUtil.memFree(repacked); }
+        } else {
+            int size = vertexFormat.getVertexSize() * vertexCount;
+            vertexBuffer.copyBuffer(vertexData, size);
         }
 
         if (indexData != null) {

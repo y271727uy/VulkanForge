@@ -53,7 +53,10 @@ public final class StateQueryRegressionTest {
             GlCompatQueries.writeBoolean(0x0C23,MemoryUtil.memAddress(nativeOut));
             check(nativeOut.get(0)==1&&nativeOut.get(1)==1&&nativeOut.get(2)==1&&nativeOut.get(3)==1,"GLboolean writes one byte per component");
             errorsAndOutputs(nativeOut);indexedAndBuffers(nativeOut);conversionBoundaries();directOutputOrder();
-            check(GlCompatQueries.glGetStringi(0x1F03,0)==null,"zero extensions returns no string");error(GL_INVALID_VALUE,"extension index0 invalid");
+            check("GL_ARB_shader_bit_encoding".equals(GlCompatQueries.glGetStringi(0x1F03,0)),"extension index0 is the one advertised extension");error(GL_NO_ERROR,"extension index0 valid");
+            check(GlCompatQueries.scalar(0x821D)==1&&GlCompatQueries.scalar(0x821B)==3&&GlCompatQueries.scalar(0x821C)==3,"GL_NUM_EXTENSIONS 1, version 3.3");
+            check(GlCompatQueries.scalar(0x9126)==1&&GlCompatQueries.scalar(0x821E)==0,"core profile mask, no context flags");
+            check(GlCompatQueries.glGetStringi(0x1F03,1)==null,"index past GL_NUM_EXTENSIONS returns no string");error(GL_INVALID_VALUE,"extension index1 invalid");
             GlCompatQueries.glGetStringi(0x1F03,-1);error(GL_INVALID_VALUE,"unsigned extension index out of range");
             GlCompatQueries.glGetStringi(-1,-1);error(GL_INVALID_ENUM,"unknown string name validated before index");
             error(GL_NO_ERROR,"no pending query errors");
