@@ -90,6 +90,9 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
 
     @Override
     public boolean supportsTexture(TextureFormat format, int usage, int width, int height, int mipLevels) {
+        if ((usage & GpuTexture.USAGE_STORAGE) != 0) {
+            return false;
+        }
         int limit = GL11.glGetInteger(GL11.GL_MAX_TEXTURE_SIZE);
         return width <= limit && height <= limit;
     }
@@ -137,6 +140,12 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
                         : (usage & GpuBuffer.USAGE_COPY_DST) != 0 ? GL15.GL_DYNAMIC_DRAW : GL15.GL_STATIC_DRAW);
         GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
         return new GlBuffer(usage, data.remaining(), id);
+    }
+
+    /** GL uploads are complete when glTexSubImage returns. */
+    @Override
+    public void onTextureWritesComplete(Runnable callback) {
+        callback.run();
     }
 
     @Override

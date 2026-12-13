@@ -14,6 +14,8 @@ public abstract class GpuTexture implements AutoCloseable {
     public static final int USAGE_TEXTURE_BINDING = 1 << 1;
     public static final int USAGE_RENDER_ATTACHMENT = 1 << 2;
     public static final int USAGE_COPY_SRC = 1 << 3;
+    /** Written by shaders as a storage image. Vulkan only: OpenGL reports it unsupported. */
+    public static final int USAGE_STORAGE = 1 << 4;
 
     private final String label;
     private final int usage;

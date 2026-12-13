@@ -62,6 +62,7 @@ final class VkTexture extends GpuTexture {
         }
         if ((image.usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0) usage |= USAGE_COPY_SRC;
         if ((image.usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) != 0) usage |= USAGE_COPY_DST;
+        if ((image.usage & VK_IMAGE_USAGE_STORAGE_BIT) != 0) usage |= USAGE_STORAGE;
         return usage;
     }
 
@@ -97,6 +98,7 @@ final class VkTexture extends GpuTexture {
         }
         if ((usage & USAGE_COPY_SRC) != 0) flags |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
         if ((usage & USAGE_COPY_DST) != 0) flags |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        if ((usage & USAGE_STORAGE) != 0) flags |= VK_IMAGE_USAGE_STORAGE_BIT;
         return flags;
     }
 

@@ -39,6 +39,8 @@ public interface GpuDeviceBackend {
 
     /** Tightly packed rows in the destination texture format. */
     /** {@code rowLength}: pixels from one source row to the next, at least {@code width}. */
+    void onTextureWritesComplete(Runnable callback);
+
     void writeToTexture(GpuTexture texture, ByteBuffer pixels, int mipLevel, int x, int y, int width, int height,
                         int rowLength);
 

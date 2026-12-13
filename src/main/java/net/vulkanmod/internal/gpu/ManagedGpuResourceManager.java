@@ -36,7 +36,7 @@ import static org.lwjgl.vulkan.VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
 public final class ManagedGpuResourceManager {
     private static final ManagedGpuResourceManager INSTANCE = new ManagedGpuResourceManager(
             new VulkanManagedGpuBackend(), RenderSystem::isOnRenderThread, DeviceRequirementRegistry.INSTANCE,
-            new VulkanManagedGpuImageBackend(),
+            new GpuApiManagedImageBackend(),
             () -> MemoryManager.getInstance() != null
                     && UploadManager.INSTANCE != null
                     && Vulkan.getVkDevice() != null);
@@ -131,14 +131,14 @@ public final class ManagedGpuResourceManager {
     }
 
     /** Resolves a ready managed image for one render-thread descriptor update. */
-    public static net.vulkanmod.vulkan.texture.VulkanImage resolveOverlayTexture(ManagedGpuImage publicImage) {
+    public static net.vulkanmod.gpu.blaze3d.textures.GpuTexture resolveOverlayTexture(ManagedGpuImage publicImage) {
         if (!(publicImage instanceof ManagedGpuImageImpl image)
                 || image.manager() != INSTANCE
                 || image.state() != GpuResourceState.ACTIVE
                 || !image.contentReady()) {
             return null;
         }
-        return image.vulkanImage();
+        return image.texture();
     }
 
     private GpuResourceAccess accessFor(String ownerId) {
@@ -525,7 +525,7 @@ public final class ManagedGpuResourceManager {
     }
 
     private static int imageUsageFlags(GpuImageDescriptor descriptor) {
-        return VulkanManagedGpuImageBackend.usageFlags(descriptor);
+        return GpuApiManagedImageBackend.usageFlags(descriptor);
     }
 
     private void requireCapabilityEnabled(DeviceCapability capability) {

@@ -73,6 +73,14 @@ public final class CommandEncoder implements AutoCloseable {
         }
     }
 
+    /**
+     * Runs {@code callback} on the render thread once every texture write recorded so far has reached the GPU
+     * (at once on OpenGL, whose uploads are synchronous).
+     */
+    public void onTextureWritesComplete(Runnable callback) {
+        this.device.onTextureWritesComplete(java.util.Objects.requireNonNull(callback, "callback"));
+    }
+
     /** Writes a whole RGBA {@link NativeImage} at (x, y). */
     public void writeToTexture(GpuTexture texture, NativeImage image, int x, int y) {
         this.writeToTexture(texture, image, 0, x, y);

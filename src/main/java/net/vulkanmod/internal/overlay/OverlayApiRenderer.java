@@ -15,10 +15,9 @@ import net.vulkanmod.gpu.blaze3d.systems.GpuDevice;
 import net.vulkanmod.gpu.blaze3d.systems.RenderPass;
 import net.vulkanmod.gpu.blaze3d.pipeline.RenderPipeline;
 import net.vulkanmod.gpu.blaze3d.shaders.UniformType;
-import net.vulkanmod.gpu.blaze3d.vulkan.VulkanTextures;
+import net.vulkanmod.gpu.blaze3d.textures.GpuTexture;
 import net.vulkanmod.internal.gpu.ManagedGpuResourceManager;
 import net.vulkanmod.vulkan.Renderer;
-import net.vulkanmod.vulkan.texture.VulkanImage;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 
@@ -119,11 +118,11 @@ final class OverlayApiRenderer {
                 if (drawCount <= 0) {
                     continue;
                 }
-                VulkanImage texture = ManagedGpuResourceManager.resolveOverlayTexture(command.batch().texture());
+                GpuTexture texture = ManagedGpuResourceManager.resolveOverlayTexture(command.batch().texture());
                 if (texture == null) {
                     continue;
                 }
-                pass.bindTexture("Sampler0", VulkanTextures.wrap(texture, "vulkanmod overlay batch"));
+                pass.bindTexture("Sampler0", device.createTextureView(texture));
                 pass.setUniform("InstanceBase", firstInstances.get(command.batch()));
                 applyScissor(pass, command.scissor(), context);
                 pass.drawIndexed(0, 0, 6, drawCount);

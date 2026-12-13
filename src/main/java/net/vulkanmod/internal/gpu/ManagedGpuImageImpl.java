@@ -105,8 +105,13 @@ final class ManagedGpuImageImpl implements ManagedGpuImage {
         return backendImage;
     }
 
+    net.vulkanmod.gpu.blaze3d.textures.GpuTexture texture() {
+        return (net.vulkanmod.gpu.blaze3d.textures.GpuTexture) backendImage;
+    }
+
+    /** The Vulkan image behind the texture, for the Vulkan-only compositor and ray-tracing services. */
     net.vulkanmod.vulkan.texture.VulkanImage vulkanImage() {
-        return (net.vulkanmod.vulkan.texture.VulkanImage) backendImage;
+        return net.vulkanmod.gpu.blaze3d.vulkan.VulkanTextures.image(texture());
     }
 
     boolean initialUploadComplete() {

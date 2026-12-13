@@ -137,15 +137,19 @@ public final class VkDeviceBackend implements GpuDeviceBackend {
                 : new VkGpuBuffer(usage, data);
     }
 
+    /** Runs once the upload batch holding the writes recorded so far has completed on the GPU. */
+    @Override
+    public void onTextureWritesComplete(Runnable callback) {
+        ImageUploadHelper.INSTANCE.addCompletionCallback(callback);
+    }
+
     @Override
     public void writeToTexture(GpuTexture texture, ByteBuffer pixels, int mipLevel, int x, int y, int width, int height,
                                int rowLength) {
         VkTexture vkTexture = (VkTexture) texture;
         vkTexture.image.uploadSubTextureAsync(mipLevel, width, height, x, y, 0, 0, rowLength, pixels);
-        if (vkTexture.external()) {
-            // As VTextureSelector's uploads: the owner's image goes back to shader-read before it is sampled.
-            net.vulkanmod.render.texture.SpriteUpdateUtil.addTransitionedLayout(vkTexture.image);
-        }
+        // As VTextureSelector's uploads: the image goes back to shader-read with the upload batch.
+        net.vulkanmod.render.texture.SpriteUpdateUtil.addTransitionedLayout(vkTexture.image);
         vkTexture.markWritten(mipLevel);
     }
 
