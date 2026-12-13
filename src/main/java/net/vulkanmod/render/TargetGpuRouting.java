@@ -35,9 +35,11 @@ import static org.lwjgl.vulkan.VK10.VK_FORMAT_D32_SFLOAT;
 /**
  * Routes Vulkan offscreen render targets through the GPU API. GL names remain available to vanilla and mods.
  * Unsupported attachments and operations can continue to use the compatibility implementation.
+ * On by default on Vulkan; {@code -Dvulkanmod.targetGpuApi=false} restores the direct compatibility path.
  */
 public final class TargetGpuRouting {
-    public static final boolean ENABLED = Boolean.getBoolean("vulkanmod.targetGpuApi") && BackendSelection.isVulkan();
+    public static final boolean ENABLED = Boolean.parseBoolean(System.getProperty("vulkanmod.targetGpuApi", "true"))
+            && BackendSelection.isVulkan();
 
     private static final int ATTACHMENT_USAGE = GpuTexture.USAGE_RENDER_ATTACHMENT | GpuTexture.USAGE_TEXTURE_BINDING
             | GpuTexture.USAGE_COPY_SRC | GpuTexture.USAGE_COPY_DST;

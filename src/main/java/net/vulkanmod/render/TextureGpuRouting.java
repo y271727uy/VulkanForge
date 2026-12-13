@@ -14,10 +14,11 @@ import java.nio.ByteBuffer;
 /**
  * Sends vanilla's texture uploads ({@code NativeImage._upload}), texture downloads and screenshot readbacks through
  * the GPU API instead of straight to VulkanMod's images. Texture creation, sampling state and lifetime stay with the
- * GL texture registry. Off unless {@code -Dvulkanmod.textureGpuApi=true}; Vulkan only.
+ * GL texture registry. On by default on Vulkan; {@code -Dvulkanmod.textureGpuApi=false} restores the direct path.
  */
 public final class TextureGpuRouting {
-    public static final boolean ENABLED = Boolean.getBoolean("vulkanmod.textureGpuApi") && BackendSelection.isVulkan();
+    public static final boolean ENABLED = Boolean.parseBoolean(System.getProperty("vulkanmod.textureGpuApi", "true"))
+            && BackendSelection.isVulkan();
 
     private static CommandEncoder encoder;
 
@@ -35,9 +36,14 @@ public final class TextureGpuRouting {
         return ENABLED && RenderSystem.isOnRenderThread();
     }
 
-    /** {@link #active()}, for an image that can be written ({@code write}) or read back. */
+    /**
+     * {@link #active()}, for an image that can be written ({@code write}) or read back. Images whose format the
+     * GPU API cannot describe (its pixel size would be wrong) and depth images being written stay on the direct path.
+     */
     public static boolean active(VulkanImage image, boolean write) {
-        return active() && image != null && (image.usage & (write
+        return active() && image != null && VulkanTextures.supports(image)
+                && !(write && image.format == org.lwjgl.vulkan.VK10.VK_FORMAT_D32_SFLOAT)
+                && (image.usage & (write
                 ? org.lwjgl.vulkan.VK10.VK_IMAGE_USAGE_TRANSFER_DST_BIT
                 : org.lwjgl.vulkan.VK10.VK_IMAGE_USAGE_TRANSFER_SRC_BIT)) != 0;
     }

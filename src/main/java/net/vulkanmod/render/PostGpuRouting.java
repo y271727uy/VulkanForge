@@ -45,9 +45,14 @@ import java.util.function.IntSupplier;
 
 import static org.lwjgl.vulkan.VK10.VK_FORMAT_D32_SFLOAT;
 
-/** Routes Vulkan post effects into GPU API texture passes when their inputs and attachments are representable. */
+/**
+ * Routes Vulkan post effects into GPU API texture passes when their inputs and attachments are representable.
+ * On by default on Vulkan; {@code -Dvulkanmod.postGpuApi=false} restores the legacy post path. Enabled, it also
+ * makes the main depth D32 (see {@code Vulkan.setupDepthFormat}), which is what allows Fabulous graphics.
+ */
 public final class PostGpuRouting {
-    public static final boolean ENABLED = Boolean.getBoolean("vulkanmod.postGpuApi") && BackendSelection.isVulkan();
+    public static final boolean ENABLED = Boolean.parseBoolean(System.getProperty("vulkanmod.postGpuApi", "true"))
+            && BackendSelection.isVulkan();
     private static long nextPipelineId;
 
     static {

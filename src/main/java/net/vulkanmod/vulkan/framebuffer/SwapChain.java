@@ -60,6 +60,7 @@ public class SwapChain extends Framebuffer {
 
     public void recreate() {
         if (this.depthAttachment != null) {
+            net.vulkanmod.gpu.blaze3d.vulkan.VulkanTextures.closeWrapper(this.depthAttachment);
             this.depthAttachment.free();
             this.depthAttachment = null;
         }
@@ -90,7 +91,7 @@ public class SwapChain extends Framebuffer {
 
             if (extent.width() == 0 && extent.height() == 0) {
                 if (this.swapChainId != VK_NULL_HANDLE) {
-                    this.swapChainImages.forEach(image -> vkDestroyImageView(device, image.getImageView(), null));
+                    this.swapChainImages.forEach(SwapChain::releaseImage);
                     vkDestroySwapchainKHR(device, this.swapChainId, null);
                     this.swapChainId = VK_NULL_HANDLE;
                 }
@@ -154,7 +155,7 @@ public class SwapChain extends Framebuffer {
             createInfo.clipped(true);
 
             if (this.swapChainId != VK_NULL_HANDLE) {
-                this.swapChainImages.forEach(image -> vkDestroyImageView(device, image.getImageView(), null));
+                this.swapChainImages.forEach(SwapChain::releaseImage);
                 vkDestroySwapchainKHR(device, this.swapChainId, null);
             }
 
@@ -253,9 +254,19 @@ public class SwapChain extends Framebuffer {
         }
 
         vkDestroySwapchainKHR(device, this.swapChainId, null);
-        this.swapChainImages.forEach(image -> vkDestroyImageView(device, image.getImageView(), null));
+        this.swapChainImages.forEach(SwapChain::releaseImage);
 
+        net.vulkanmod.gpu.blaze3d.vulkan.VulkanTextures.closeWrapper(this.depthAttachment);
         this.depthAttachment.free();
+    }
+
+    /**
+     * Drops the GPU API wrapper (and the render targets cached on it) before the image view goes; the image
+     * itself belongs to the swapchain.
+     */
+    private static void releaseImage(VulkanImage image) {
+        net.vulkanmod.gpu.blaze3d.vulkan.VulkanTextures.closeWrapper(image);
+        vkDestroyImageView(Vulkan.getVkDevice(), image.getImageView(), null);
     }
 
     public long getId() {
