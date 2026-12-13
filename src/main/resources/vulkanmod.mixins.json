@@ -89,7 +89,6 @@
     "render.frapi.BlockRenderDispatcherAccessor",
     "render.frapi.BlockRenderManagerM",
     "render.frapi.ItemRendererM",
-    "render.shader.RenderPipelineM",
     "render.target.MainTargetMixin",
     "render.target.RenderTargetMixin",
     "render.vertex.BufferBuilderM",
