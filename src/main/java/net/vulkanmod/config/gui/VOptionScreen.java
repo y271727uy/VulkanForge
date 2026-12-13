@@ -66,6 +66,12 @@ public class VOptionScreen extends Screen {
         this.optionPages.add(page);
 
         page = new OptionPage(
+                Component.translatable("vulkanmod.options.pages.renderer").getString(),
+                Options.getRendererOpts()
+        );
+        this.optionPages.add(page);
+
+        page = new OptionPage(
                 Component.translatable("vulkanmod.options.pages.graphics").getString(),
                 Options.getGraphicsOpts()
         );

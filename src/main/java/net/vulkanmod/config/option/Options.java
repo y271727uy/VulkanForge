@@ -12,15 +12,19 @@ import net.vulkanmod.config.gui.OptionBlock;
 import net.vulkanmod.config.video.VideoModeManager;
 import net.vulkanmod.config.video.VideoModeSet;
 import net.vulkanmod.config.video.WindowMode;
+import net.vulkanmod.gpu.GpuDevice;
 import net.vulkanmod.render.chunk.WorldRenderer;
 import net.vulkanmod.render.chunk.build.light.LightMode;
 import net.vulkanmod.render.vertex.TerrainRenderType;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.device.DeviceManager;
 
+import java.util.regex.Pattern;
 import java.util.stream.IntStream;
 
 public abstract class Options {
+    private static final Pattern OPENGL_VERSION = Pattern.compile("^\\d+\\.\\d+");
+
     public static boolean fullscreenDirty = false;
     static Config config = Initializer.CONFIG;
     static Minecraft minecraft = Minecraft.getInstance();
@@ -73,7 +77,8 @@ public abstract class Options {
                         fullscreenDirty = true;
                 },
                 () -> VideoModeManager.selectedVideoMode.refreshRate)
-                .setTranslator(refreshRate -> Component.nullToEmpty(refreshRate.toString()));
+                .setTranslator(refreshRate -> Component.nullToEmpty(refreshRate.toString()))
+                .setTooltip(Component.translatable("vulkanmod.options.refreshRate.tooltip"));
 
         Option<VideoModeSet> resolutionOption = new CyclingOption<>(
                 Component.translatable("options.fullscreen.resolution"),
@@ -91,7 +96,8 @@ public abstract class Options {
 
                     return selectedVideoModeSet != null ? selectedVideoModeSet : VideoModeSet.getDummy();
                 })
-                .setTranslator(resolution -> Component.nullToEmpty(resolution.toString()));
+                .setTranslator(resolution -> Component.nullToEmpty(resolution.toString()))
+                .setTooltip(Component.translatable("vulkanmod.options.resolution.tooltip"));
 
         resolutionOption.setOnChange(() -> {
             var newVideoMode = resolutionOption.getNewValue();
@@ -103,7 +109,6 @@ public abstract class Options {
 
         return new OptionBlock[]{
                 new OptionBlock("", new Option<?>[]{
-                        backendOption(),
                         resolutionOption,
                         RefreshRate,
                         windowModeOption(),
@@ -124,7 +129,29 @@ public abstract class Options {
                     fullscreenDirty = true;
                 },
                 () -> WindowMode.fromValue(config.windowMode))
-                .setTranslator(value -> Component.translatable(WindowMode.getComponentName(value))));
+                .setTranslator(value -> Component.translatable(WindowMode.getComponentName(value)))
+                .setTooltip(Component.translatable("vulkanmod.options.windowMode.tooltip")));
+    }
+
+    public static OptionBlock[] getRendererOpts() {
+        Component running = Component.translatable("vulkanmod.options.backend.running");
+        Component restart = Component.translatable("vulkanmod.options.backend.restartRequired");
+        Component version = Component.translatable(BackendSelection.isVulkan()
+                ? "vulkanmod.options.vulkanVersion" : "vulkanmod.options.openGlVersion");
+        Component automatic = Component.translatable("vulkanmod.options.apiVersion.auto");
+        return new OptionBlock[]{
+                new OptionBlock("", new Option<?>[]{
+                        backendOption(),
+                        new ReadOnlyOption(version, () -> automatic)
+                                .setUnavailable(Component.translatable("vulkanmod.options.apiVersion.unavailable"))
+                }),
+                new OptionBlock("", new Option<?>[]{
+                        new ReadOnlyOption(Component.translatable("vulkanmod.options.backend.status"),
+                                () -> BackendSelection.restartRequired() ? restart : running)
+                                .setTooltip(Component.translatable("vulkanmod.options.backend.status.tooltip")),
+                        runningBackendOption()
+                })
+        };
     }
 
     /** Rendering backend selection. Applied on the next launch (cold switch), see {@link BackendSelection}. */
@@ -135,6 +162,25 @@ public abstract class Options {
                 BackendSelection::next)
                 .setTranslator(value -> Component.translatable(value.translationKey()))
                 .setTooltip(Component.translatable("vulkanmod.options.backend.tooltip"));
+    }
+
+    private static Option<?> runningBackendOption() {
+        RenderBackend backend = BackendSelection.active();
+        var value = Component.translatable(backend.translationKey());
+        value.append(" (LWJGL" + org.lwjgl.Version.VERSION_MAJOR + ") ");
+        if (backend == RenderBackend.VULKAN) {
+            // The logical device's API version can be lower than the loader's supported version.
+            int api = DeviceManager.vkDevice.getCapabilities().apiVersion;
+            value.append(org.lwjgl.vulkan.VK10.VK_API_VERSION_MAJOR(api) + "."
+                    + org.lwjgl.vulkan.VK10.VK_API_VERSION_MINOR(api));
+        } else {
+            var version = OPENGL_VERSION.matcher(GpuDevice.getDeviceInfo().version());
+            Component number = version.find() ? Component.literal(version.group())
+                    : Component.translatable("vulkanmod.options.unknown");
+            value.append(number);
+        }
+        return new ReadOnlyOption(Component.translatable("vulkanmod.options.backend.runningOn"), () -> value)
+                .setTooltip(Component.translatable("vulkanmod.options.backend.runningOn.tooltip", value));
     }
 
     private static Option<?> framerateLimitOption() {
@@ -243,7 +289,6 @@ public abstract class Options {
     private static OptionBlock[] getOpenGlVideoOpts() {
         return new OptionBlock[]{
                 new OptionBlock("", new Option<?>[]{
-                        backendOption(),
                         new SwitchOption(Component.translatable("options.fullscreen"),
                                          value -> minecraftOptions.fullscreen().set(value),
                                          () -> minecraftOptions.fullscreen().get()).markVanilla("fullscreen"),
@@ -273,7 +318,8 @@ public abstract class Options {
                                             PrioritizeChunkUpdates.values(),
                                             value -> minecraftOptions.prioritizeChunkUpdates().set(value),
                                             () -> minecraftOptions.prioritizeChunkUpdates().get())
-                                .setTranslator(value -> Component.translatable(value.getKey())),
+                                .setTranslator(value -> Component.translatable(value.getKey()))
+                                .setTooltip(Component.translatable("vulkanmod.options.chunkUpdates.tooltip")),
                 }),
                 new OptionBlock("", new Option<?>[]{
                         new CyclingOption<>(Component.translatable("options.graphics"),
@@ -283,7 +329,9 @@ public abstract class Options {
                                                     : new GraphicsStatus[]{GraphicsStatus.FAST, GraphicsStatus.FANCY},
                                             value -> minecraftOptions.graphicsMode().set(value),
                                             () -> minecraftOptions.graphicsMode().get())
-                                .setTranslator(graphicsMode -> Component.translatable(graphicsMode.getKey())).markVanilla("graphics_mode"),
+                                .setTranslator(graphicsMode -> Component.translatable(graphicsMode.getKey()))
+                                .setTooltip(Component.translatable("vulkanmod.options.graphics.tooltip"))
+                                .markVanilla("graphics_mode"),
                         new CyclingOption<>(Component.translatable("options.particles"),
                                             new ParticleStatus[]{ParticleStatus.MINIMAL, ParticleStatus.DECREASED, ParticleStatus.ALL},
                                             value -> minecraftOptions.particles().set(value),
@@ -406,7 +454,8 @@ public abstract class Options {
                                          value -> {
                                              config.textureAnimations = value;
                                          },
-                                         () -> config.textureAnimations)),
+                                         () -> config.textureAnimations)
+                                .setTooltip(Component.translatable("vulkanmod.options.textureAnimations.tooltip"))),
                 }),
                 new OptionBlock("", new Option[]{
                         BackendSelection.isOpenGl()

@@ -2,7 +2,10 @@ package net.vulkanmod.render.chunk.build.task;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ItemBlockRenderTypes;
+import net.minecraft.client.renderer.ViewArea;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
+import net.minecraft.client.renderer.chunk.ChunkRenderDispatcher.RenderChunk;
+import net.minecraft.client.renderer.chunk.ChunkRenderDispatcher.RenderChunk.RebuildTask;
 import net.minecraft.client.renderer.chunk.VisGraph;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.RenderShape;
@@ -36,6 +39,7 @@ import java.util.EnumMap;
 public class BuildTask extends ChunkTask {
     @Nullable
     protected RenderRegion region;
+    @Nullable private final RenderChunk vanillaChunk;
 
     private final SceneSectionKey sceneKey;
     private final long sceneGeneration;
@@ -47,6 +51,9 @@ public class BuildTask extends ChunkTask {
                      TerrainSurfaceSectionKey terrainSurfaceKey, long terrainSurfaceGeneration) {
         super(renderSection);
         this.region = renderRegion;
+        ViewArea view = Minecraft.getInstance().levelRenderer.viewArea;
+        this.vanillaChunk = view == null ? null : view.getRenderChunkAt(
+                new BlockPos(renderSection.xOffset(), renderSection.yOffset(), renderSection.zOffset()));
         this.highPriority = highPriority;
         this.sceneKey = sceneKey;
         this.sceneGeneration = sceneGeneration;
@@ -135,6 +142,7 @@ public class BuildTask extends ChunkTask {
         FluidRenderer fluidRenderer = builderResources.fluidRenderer;
 
         BlockPos.MutableBlockPos blockPos = new BlockPos.MutableBlockPos();
+        BlockEntityCollector collector = null;
 
         for (int y = 0; y < 16; ++y) {
             for (int z = 0; z < 16; ++z) {
@@ -149,8 +157,11 @@ public class BuildTask extends ChunkTask {
 
                     if (blockState.hasBlockEntity()) {
                         BlockEntity blockEntity = this.region.getBlockEntity(blockPos);
-                        if (blockEntity != null) {
-                            this.handleBlockEntity(compileResult, blockEntity);
+                        if (blockEntity != null && !blockEntity.isRemoved()) {
+                            if (collector == null) {
+                                collector = new BlockEntityCollector(vanillaChunk, highPriority);
+                            }
+                            collector.add(blockEntity);
                         }
                     }
 
@@ -174,6 +185,11 @@ public class BuildTask extends ChunkTask {
                     }
                 }
             }
+        }
+
+        if (collector != null) {
+            compileResult.blockEntities.addAll(collector.result.blockEntities);
+            compileResult.globalBlockEntities.addAll(collector.result.globalBlockEntities);
         }
 
         if (terrainSurfaceCapture != null) {
@@ -209,6 +225,29 @@ public class BuildTask extends ChunkTask {
         } finally { net.vulkanmod.dev.Phase4Chunks.end(); }
     }
 
+    // Use vanilla's cancellable collection hook without scheduling a second mesh build.
+    // The view's chunk is only the enclosing instance. Each build owns its task and lists.
+    private static final class BlockEntityCollector {
+        private final RebuildTask.CompileResults result = new RebuildTask.CompileResults();
+        @Nullable private final RebuildTask task;
+
+        BlockEntityCollector(@Nullable RenderChunk chunk, boolean highPriority) {
+            task = chunk == null ? null : chunk.new RebuildTask(null, 0.0, null, highPriority);
+        }
+
+        <E extends BlockEntity> void add(E entity) {
+            if (task != null) {
+                task.handleBlockEntity(result, entity);
+                return;
+            }
+            // A build outside the active view has no vanilla task owner.
+            BlockEntityRenderer<E> renderer = Minecraft.getInstance().getBlockEntityRenderDispatcher().getRenderer(entity);
+            if (renderer != null) {
+                (renderer.shouldRenderOffScreen(entity) ? result.globalBlockEntities : result.blockEntities).add(entity);
+            }
+        }
+    }
+
     private void setupBufferBuilders(ThreadBuilderPack builderPack) {
         for (TerrainRenderType renderType : TerrainRenderType.VALUES) {
             TerrainBuilder bufferBuilder = builderPack.builder(renderType);
@@ -238,17 +277,4 @@ public class BuildTask extends ChunkTask {
         return renderType;
     }
 
-    private <E extends BlockEntity> void handleBlockEntity(CompileResult compileResult, E blockEntity) {
-        if (blockEntity.isRemoved()) {
-            return;
-        }
-        BlockEntityRenderer<E> blockEntityRenderer = Minecraft.getInstance().getBlockEntityRenderDispatcher().getRenderer(blockEntity);
-        if (blockEntityRenderer != null) {
-            compileResult.blockEntities.add(blockEntity);
-            if (blockEntityRenderer.shouldRenderOffScreen(blockEntity)) {
-                compileResult.globalBlockEntities.add(blockEntity);
-            }
-        }
-
-    }
 }

@@ -4,11 +4,15 @@ import com.google.common.collect.ImmutableList;
 import me.jellysquid.mods.sodium.client.gui.options.OptionGroup;
 import me.jellysquid.mods.sodium.client.gui.options.OptionImpl;
 import me.jellysquid.mods.sodium.client.gui.options.OptionPage;
+import me.jellysquid.mods.sodium.client.gui.options.control.Control;
+import me.jellysquid.mods.sodium.client.gui.options.control.ControlElement;
 import me.jellysquid.mods.sodium.client.gui.options.control.CyclingControl;
 import me.jellysquid.mods.sodium.client.gui.options.control.SliderControl;
 import me.jellysquid.mods.sodium.client.gui.options.control.TickBoxControl;
 import me.jellysquid.mods.sodium.client.gui.options.storage.OptionStorage;
+import me.jellysquid.mods.sodium.client.util.Dim2i;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 import net.vulkanmod.Initializer;
 import net.vulkanmod.backend.BackendSelection;
@@ -17,6 +21,7 @@ import net.vulkanmod.config.option.CyclingOption;
 import net.vulkanmod.config.option.Option;
 import net.vulkanmod.config.option.Options;
 import net.vulkanmod.config.option.RangeOption;
+import net.vulkanmod.config.option.ReadOnlyOption;
 import net.vulkanmod.config.option.SwitchOption;
 import org.embeddedt.embeddium.api.OptionGUIConstructionEvent;
 import org.embeddedt.embeddium.client.gui.options.OptionIdentifier;
@@ -52,6 +57,7 @@ final class EmbeddiumOptionPages {
                 }
             }
             add(event, "video", "vulkanmod.options.pages.video", Options::getVideoOpts, vulkan);
+            add(event, "renderer", "vulkanmod.options.pages.renderer", Options::getRendererOpts, vulkan);
             add(event, "graphics", "vulkanmod.options.pages.graphics", Options::getGraphicsOpts, vulkan);
             add(event, "optimizations", "vulkanmod.options.pages.optimizations", Options::getOptimizationOpts, vulkan);
             add(event, "other", "vulkanmod.options.pages.other", Options::getOtherOpts, vulkan);
@@ -67,13 +73,14 @@ final class EmbeddiumOptionPages {
             OptionGroup.Builder group = OptionGroup.createBuilder()
                     .setId(OptionIdentifier.create(NAMESPACE, id + "/" + b));
             boolean groupHasOptions = false;
-            Option<?>[] options = optionBlocks[b].options();
-            for (int i = 0; i < options.length; i++) {
-                Option<?> option = options[i];
+            // Keep the original video option IDs after moving the backend selector to its own page.
+            int optionIndex = id.equals("video") && b == 0 ? 1 : 0;
+            for (Option<?> option : optionBlocks[b].options()) {
+                String path = id + "/" + b + "/" + optionIndex++;
                 if (shownByEmbeddium(option, vulkan)) {
                     continue;
                 }
-                var converted = convert(option, id + "/" + b + "/" + i);
+                var converted = convert(option, path);
                 if (converted != null) {
                     group.add(converted);
                     groupHasOptions = true;
@@ -93,6 +100,12 @@ final class EmbeddiumOptionPages {
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static me.jellysquid.mods.sodium.client.gui.options.Option<?> convert(Option<?> option, String path) {
+        if (option instanceof ReadOnlyOption readOnly) {
+            return builder(Component.class, option, path)
+                    .setBinding((storage, value) -> {}, storage -> readOnly.currentValue())
+                    .setControl(control -> new ReadOnlyControl(control, readOnly))
+                    .build();
+        }
         if (option instanceof SwitchOption toggle) {
             return builder(Boolean.class, option, path)
                     .setBinding((storage, value) -> toggle.applyValue(value), storage -> toggle.currentValue())
@@ -136,6 +149,33 @@ final class EmbeddiumOptionPages {
         }
         Initializer.LOGGER.warn("No Embeddium control for VulkanMod option {}", option.getName().getString());
         return null;
+    }
+
+    private record ReadOnlyControl(me.jellysquid.mods.sodium.client.gui.options.Option<Component> option,
+                                   ReadOnlyOption source)
+            implements Control<Component> {
+        @Override
+        public me.jellysquid.mods.sodium.client.gui.options.Option<Component> getOption() {
+            return this.option;
+        }
+
+        @Override
+        public ControlElement<Component> createElement(Dim2i bounds) {
+            return new ControlElement<>(this.option, bounds) {
+                @Override
+                public void render(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
+                    super.render(graphics, mouseX, mouseY, delta);
+                    Component value = source.currentValue();
+                    int x = bounds.getLimitX() - 6 - this.font.width(value);
+                    this.drawString(graphics, value, x, bounds.getCenterY() - 4, 0xFFA0A0A0);
+                }
+            };
+        }
+
+        @Override
+        public int getMaxWidth() {
+            return Minecraft.getInstance().font.width(source.currentValue());
+        }
     }
 
     /**
@@ -234,7 +274,7 @@ final class EmbeddiumOptionPages {
         return OptionImpl.<Object, T>createBuilder(type, Storage.INSTANCE)
                 .setId(OptionIdentifier.create(NAMESPACE, path, type))
                 .setName(option.getName())
-                .setTooltip(tooltip != null ? tooltip : Component.empty())
+                .setTooltip(tooltip == null || tooltip.getString().isBlank() ? option.getName() : tooltip)
                 .setEnabledPredicate(() -> option.isAvailable() && option.isActivatable());
     }
 
