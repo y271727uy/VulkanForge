@@ -8,13 +8,11 @@ import net.vulkanmod.vulkan.memory.buffer.IndexBuffer;
 import net.vulkanmod.vulkan.memory.buffer.VertexBuffer;
 import net.vulkanmod.vulkan.memory.buffer.index.AutoIndexBuffer;
 import net.minecraft.client.renderer.ShaderInstance;
-import net.vulkanmod.gl.VkGlProgram;
 import net.vulkanmod.interfaces.ShaderMixed;
 import net.vulkanmod.vulkan.shader.GraphicsPipeline;
 import net.vulkanmod.vulkan.shader.Pipeline;
 import net.vulkanmod.vulkan.VRenderSystem;
 import net.vulkanmod.vulkan.texture.VTextureSelector;
-import org.joml.Matrix4f;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 
@@ -201,80 +199,6 @@ public class VBO {
                 selection.requested == null || selection.requested.getVertexFormat() == null
                         ? "<none>" : selection.requested.getVertexFormat().toString(),
                 selection.route, this.vertexCount, this.indexCount);
-    }
-
-    public void drawWithShader(Matrix4f modelView, Matrix4f projection, ShaderInstance shader) {
-        if (this.indexCount == 0) {
-            return;
-        }
-
-        RenderSystem.assertOnRenderThread();
-        RenderSystem.setShader(() -> shader);
-        net.vulkanmod.gpu.blaze3d.shaders.VanillaShaders.applyRenderSystemSamplers(shader);
-        net.vulkanmod.gpu.blaze3d.shaders.VanillaShaders.applyRenderSystemUniforms(shader);
-        shader.apply();
-
-        GraphicsPipeline graphicsPipeline = ShaderMixed.of(shader).getPipeline();
-        if (graphicsPipeline == null) {
-            VkGlProgram program = VkGlProgram.getBoundProgram();
-            if (program != null && program.getPipeline() instanceof GraphicsPipeline boundPipeline) {
-                graphicsPipeline = boundPipeline;
-            }
-        }
-
-        if (graphicsPipeline == null) {
-            shader.clear();
-            return;
-        }
-
-        if (shader.MODEL_VIEW_MATRIX != null) {
-            shader.MODEL_VIEW_MATRIX.set(modelView);
-        }
-
-        if (shader.PROJECTION_MATRIX != null) {
-            shader.PROJECTION_MATRIX.set(projection);
-        }
-
-        drawWithShader(modelView, projection, graphicsPipeline, shader.getName(),
-                graphicsPipeline == ShaderMixed.of(shader).getPipeline());
-        shader.clear();
-    }
-
-    public void drawWithShader(Matrix4f modelView, Matrix4f projection, GraphicsPipeline pipeline) {
-        drawWithShader(modelView, projection, pipeline, null, false);
-    }
-
-    private void drawWithShader(Matrix4f modelView, Matrix4f projection, GraphicsPipeline pipeline,
-                                String shaderName, boolean shaderResourcesPrepared) {
-        if (this.indexCount == 0) {
-            return;
-        }
-
-        RenderSystem.assertOnRenderThread();
-
-        PipelineSelection selection = selectPipeline(pipeline);
-        recordRoute(selection, shaderName);
-        boolean prepareTextures = !shaderResourcesPrepared || selection.pipeline != pipeline;
-        pipeline = selection.pipeline;
-        if (pipeline == null) return;
-
-        VRenderSystem.applyMVP(modelView, projection);
-        VRenderSystem.setPrimitiveTopologyGL(this.mode.asGLMode);
-
-        Renderer renderer = Renderer.getInstance();
-        renderer.bindGraphicsPipeline(pipeline);
-        if (prepareTextures) {
-            VTextureSelector.bindShaderTextures(pipeline);
-        }
-        renderer.uploadAndBindUBOs(pipeline);
-
-        if (this.indexBuffer != null) {
-            Renderer.getDrawer().drawIndexed(verticesFor(pipeline), this.indexBuffer, this.indexCount);
-        } else {
-            Renderer.getDrawer().draw(verticesFor(pipeline), this.vertexCount);
-        }
-
-        VRenderSystem.applyMVP(RenderSystem.getModelViewMatrix(), RenderSystem.getProjectionMatrix());
     }
 
     public void draw() {

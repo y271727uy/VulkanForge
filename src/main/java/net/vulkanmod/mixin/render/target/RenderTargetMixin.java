@@ -77,7 +77,7 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
     private void vulkanmod$createBuffers(int width, int height, boolean onMac, CallbackInfo ci) {
         if (!this.vulkanmod$primaryMain) {
             if (this.vulkanmod$storage != null) this.vulkanmod$destroyStorage();
-            if (TargetGpuRouting.ENABLED && !((RenderTarget) (Object) this).isStencilEnabled()) {
+            if (!((RenderTarget) (Object) this).isStencilEnabled()) {
                 TargetGpuRouting.Storage storage = TargetGpuRouting.createStorage(width, height, this.useDepth);
                 if (storage != null) {
                     this.vulkanmod$storage = storage;
@@ -194,7 +194,7 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
 
         var source = srcTexture.getVulkanImage();
         var destination = dstTexture.getVulkanImage();
-        if (TargetGpuRouting.ENABLED && (source == destination || source.format != destination.format
+        if ((source == destination || source.format != destination.format
                 || (source.usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) == 0
                 || (destination.usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0)) {
             return;

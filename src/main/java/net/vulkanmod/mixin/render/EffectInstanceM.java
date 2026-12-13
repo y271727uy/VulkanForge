@@ -100,13 +100,11 @@ public abstract class EffectInstanceM implements EffectMixed {
 
         String vertexName = GsonHelper.getAsString(config, "vertex");
         String fragmentName = GsonHelper.getAsString(config, "fragment");
-        if (PostGpuRouting.ENABLED) {
-            try {
-                this.vulkanmod$gpuPostEffect = PostGpuRouting.describe(effectName, config, vertexName, fragmentName,
-                        program.sourcePackId().equals("vanilla"));
-            } catch (RuntimeException failure) {
-                VULKANMOD$LOGGER.warn("Using the legacy Vulkan post effect for {}", effectName, failure);
-            }
+        try {
+            this.vulkanmod$gpuPostEffect = PostGpuRouting.describe(effectName, config, vertexName, fragmentName,
+                    program.sourcePackId().equals("vanilla"));
+        } catch (RuntimeException failure) {
+            VULKANMOD$LOGGER.warn("Using the legacy Vulkan post effect for {}", effectName, failure);
         }
         String vertexSource = this.vulkanmod$readShaderSource(resourceManager, vertexName, ".vsh");
         String fragmentSource = this.vulkanmod$readShaderSource(resourceManager, fragmentName, ".fsh");

@@ -14,7 +14,6 @@ import net.minecraft.client.renderer.EffectInstance;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.GsonHelper;
 import net.vulkanmod.Initializer;
-import net.vulkanmod.backend.BackendSelection;
 import net.vulkanmod.gl.VkGlTexture;
 import net.vulkanmod.gpu.blaze3d.pipeline.BlendFunction;
 import net.vulkanmod.gpu.blaze3d.pipeline.DepthTestFunction;
@@ -47,24 +46,17 @@ import static org.lwjgl.vulkan.VK10.VK_FORMAT_D32_SFLOAT;
 
 /**
  * Routes Vulkan post effects into GPU API texture passes when their inputs and attachments are representable.
- * On by default on Vulkan; {@code -Dvulkanmod.postGpuApi=false} restores the legacy post path. Enabled, it also
- * makes the main depth D32 (see {@code Vulkan.setupDepthFormat}), which is what allows Fabulous graphics.
+ * Passes that cannot be represented use the legacy post path. The main depth is D32 so that vanilla transparency
+ * (Fabulous) can copy it into GL depth targets; see {@code Vulkan.setupDepthFormat}.
  */
 public final class PostGpuRouting {
-    public static final boolean ENABLED = Boolean.parseBoolean(System.getProperty("vulkanmod.postGpuApi", "true"))
-            && BackendSelection.isVulkan();
     private static long nextPipelineId;
 
-    static {
-        if (ENABLED) {
-            Initializer.LOGGER.info("Offscreen post effects go through the GPU API");
-        }
-    }
 
     private PostGpuRouting() {}
 
     public static boolean supportsTransparency() {
-        return ENABLED && Vulkan.getDefaultDepthFormat() == VK_FORMAT_D32_SFLOAT;
+        return Vulkan.getDefaultDepthFormat() == VK_FORMAT_D32_SFLOAT;
     }
 
     public static Effect describe(String name, JsonObject config, String vertexName, String fragmentName,
@@ -153,7 +145,7 @@ public final class PostGpuRouting {
                                   float time, List<IntSupplier> auxAssets, List<String> auxNames,
                                   List<Integer> auxWidths, List<Integer> auxHeights) {
         // The main target uses a different viewport orientation and has no ordinary GL framebuffer.
-        if (!ENABLED || net.vulkanmod.interfaces.PrimaryMainTarget.isPrimary(output) || !Renderer.isRecording() || projection == null) {
+        if (net.vulkanmod.interfaces.PrimaryMainTarget.isPrimary(output) || !Renderer.isRecording() || projection == null) {
             return false;
         }
         EffectMixed access = EffectMixed.of(effect);

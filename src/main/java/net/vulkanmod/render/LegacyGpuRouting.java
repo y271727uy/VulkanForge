@@ -4,7 +4,6 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.client.renderer.ShaderInstance;
-import net.vulkanmod.backend.BackendSelection;
 import net.vulkanmod.gpu.blaze3d.systems.CommandEncoder;
 import net.vulkanmod.gpu.blaze3d.systems.DynamicTransforms;
 import net.vulkanmod.gpu.blaze3d.buffers.GpuBuffer;
@@ -20,22 +19,15 @@ import java.nio.ByteBuffer;
 /**
  * Sends vanilla's immediate draws ({@code BufferUploader}) and vertex buffers ({@code VertexBuffer}) through the
  * GPU API with {@link RenderPipeline.Legacy} pipelines, instead of straight to VulkanMod's renderer. The recorded
- * commands are the same; only the route differs. On by default on Vulkan ({@code -Dvulkanmod.legacyGpuApi=false}
- * restores the direct path); the OpenGL backend keeps vanilla's own draw entry points.
+ * commands are the same as VulkanMod's former direct path. Vulkan only: the OpenGL backend keeps vanilla's own draw
+ * entry points.
  */
 public final class LegacyGpuRouting {
-    public static final boolean ENABLED = Boolean.parseBoolean(System.getProperty("vulkanmod.legacyGpuApi", "true"))
-            && BackendSelection.isVulkan();
 
     private static CommandEncoder encoder;
     /** A legacy draw is being recorded on {@link #encoder}; a draw issued from inside it gets its own encoder. */
     private static boolean drawing;
 
-    static {
-        if (ENABLED) {
-            net.vulkanmod.Initializer.LOGGER.info("Vanilla immediate draws and vertex buffers go through the GPU API");
-        }
-    }
 
     private LegacyGpuRouting() {
     }

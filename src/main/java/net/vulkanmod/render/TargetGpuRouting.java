@@ -5,7 +5,6 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.resources.ResourceLocation;
-import net.vulkanmod.backend.BackendSelection;
 import net.vulkanmod.gl.VkGlFramebuffer;
 import net.vulkanmod.gl.VkGlTexture;
 import net.vulkanmod.gpu.blaze3d.pipeline.BlendFunction;
@@ -35,27 +34,19 @@ import static org.lwjgl.vulkan.VK10.VK_FORMAT_D32_SFLOAT;
 /**
  * Routes Vulkan offscreen render targets through the GPU API. GL names remain available to vanilla and mods.
  * Unsupported attachments and operations can continue to use the compatibility implementation.
- * On by default on Vulkan; {@code -Dvulkanmod.targetGpuApi=false} restores the direct compatibility path.
  */
 public final class TargetGpuRouting {
-    public static final boolean ENABLED = Boolean.parseBoolean(System.getProperty("vulkanmod.targetGpuApi", "true"))
-            && BackendSelection.isVulkan();
 
     private static final int ATTACHMENT_USAGE = GpuTexture.USAGE_RENDER_ATTACHMENT | GpuTexture.USAGE_TEXTURE_BINDING
             | GpuTexture.USAGE_COPY_SRC | GpuTexture.USAGE_COPY_DST;
     private static CommandEncoder encoder;
 
-    static {
-        if (ENABLED) {
-            net.vulkanmod.Initializer.LOGGER.info("Offscreen render targets go through the GPU API");
-        }
-    }
 
     private TargetGpuRouting() {
     }
 
     private static boolean active() {
-        return ENABLED && onRecordingThread();
+        return onRecordingThread();
     }
 
     private static boolean onRecordingThread() {
@@ -85,7 +76,7 @@ public final class TargetGpuRouting {
     }
 
     public static @Nullable Storage createStorage(int width, int height, boolean useDepth) {
-        if (!ENABLED || !RenderSystem.isOnRenderThread() || width <= 0 || height <= 0
+        if (!RenderSystem.isOnRenderThread() || width <= 0 || height <= 0
                 || width > RenderSystem.maxSupportedTextureSize() || height > RenderSystem.maxSupportedTextureSize()) {
             return null;
         }
@@ -187,7 +178,7 @@ public final class TargetGpuRouting {
 
     /** {@code RenderTarget.copyDepthFrom}: the overlapping top-left region of two depth textures of one format. */
     public static boolean copyDepth(int sourceId, int destinationId, int width, int height, boolean sourceIsMain) {
-        if (!(ENABLED || (sourceIsMain && PostGpuRouting.supportsTransparency())) || !onRecordingThread()) {
+        if (!onRecordingThread()) {
             return false;
         }
         GpuTexture source = texture(sourceId, GpuTexture.USAGE_COPY_SRC);

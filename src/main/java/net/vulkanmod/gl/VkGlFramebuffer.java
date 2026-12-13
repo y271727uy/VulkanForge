@@ -3,7 +3,6 @@ package net.vulkanmod.gl;
 import it.unimi.dsi.fastutil.ints.Int2ReferenceOpenHashMap;
 import net.vulkanmod.gpu.blaze3d.vulkan.VkTarget;
 import net.vulkanmod.gpu.blaze3d.vulkan.VulkanTextures;
-import net.vulkanmod.render.TargetGpuRouting;
 import net.vulkanmod.integration.opengl.*;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.VRenderSystem;
@@ -28,7 +27,7 @@ public class VkGlFramebuffer {
     private static int[] defaultDraw={0x402,0,0,0,0,0,0,0};
     private static int defaultDrawQuery=0x405,defaultRead=0x402,defaultReadQuery=0x405;
     private static final GlAttachmentLifetime<VulkanImage> ATTACHMENT_LIFETIME=new GlAttachmentLifetime<>(image->{
-        if(TargetGpuRouting.ENABLED)VulkanTextures.closeWrapper(image);image.free();
+        VulkanTextures.closeWrapper(image);image.free();
     });
     private static final Map<VulkanImage,Runnable> BORROWED_RETIREMENTS=new IdentityHashMap<>();
     private static void drawResourceChanged(){GlDrawStateVersion.resourceChanged();}
@@ -444,7 +443,7 @@ public class VkGlFramebuffer {
         for(int i=1;i<8;i++)legacy&=refs[i]==null&&drawBuffers[i]==0;
         if(refs[8]!=null)legacy&=refs[8].level==0&&!refs[8].layered;
         legacy&=build.plan().samples()==0;
-        if(TargetGpuRouting.ENABLED&&legacy){apiTarget=VulkanTextures.compatibilityTarget(colorAttachment,depthAttachment);if(apiTarget!=null){framebuffer=apiTarget.framebuffer();needsUpdate=false;return;}}
+        if(legacy){apiTarget=VulkanTextures.compatibilityTarget(colorAttachment,depthAttachment);if(apiTarget!=null){framebuffer=apiTarget.framebuffer();needsUpdate=false;return;}}
         VulkanImage[] images=build.plan().physicalAttachments().stream().map(a->(VulkanImage)a.identity()).toArray(VulkanImage[]::new);
         framebuffer=Framebuffer.builder(build.plan(),images).build();framebuffer.glRowOrder=glRowOrder;
         loadRenderPass=RenderPass.builder(framebuffer).setLoadOp(VK_ATTACHMENT_LOAD_OP_LOAD).build();

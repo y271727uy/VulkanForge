@@ -1,7 +1,6 @@
 package net.vulkanmod.render;
 
 import com.mojang.blaze3d.systems.RenderSystem;
-import net.vulkanmod.backend.BackendSelection;
 import net.vulkanmod.gpu.blaze3d.systems.CommandEncoder;
 import net.vulkanmod.gpu.blaze3d.systems.GpuDevice;
 import net.vulkanmod.gpu.blaze3d.textures.GpuTexture;
@@ -14,26 +13,19 @@ import java.nio.ByteBuffer;
 /**
  * Sends vanilla's texture uploads ({@code NativeImage._upload}), texture downloads and screenshot readbacks through
  * the GPU API instead of straight to VulkanMod's images. Texture creation, sampling state and lifetime stay with the
- * GL texture registry. On by default on Vulkan; {@code -Dvulkanmod.textureGpuApi=false} restores the direct path.
+ * GL texture registry; images the GPU API cannot describe stay on the direct path.
  */
 public final class TextureGpuRouting {
-    public static final boolean ENABLED = Boolean.parseBoolean(System.getProperty("vulkanmod.textureGpuApi", "true"))
-            && BackendSelection.isVulkan();
 
     private static CommandEncoder encoder;
 
-    static {
-        if (ENABLED) {
-            net.vulkanmod.Initializer.LOGGER.info("Vanilla texture uploads and readbacks go through the GPU API");
-        }
-    }
 
     private TextureGpuRouting() {
     }
 
-    /** True when this call can go through the API: switched on and on the render thread (not the init phase). */
+    /** True when this call can go through the API: on the render thread (not the init phase). */
     public static boolean active() {
-        return ENABLED && RenderSystem.isOnRenderThread();
+        return RenderSystem.isOnRenderThread();
     }
 
     /**
