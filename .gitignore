@@ -46,6 +46,7 @@ Desktop.ini
 /.dream-loop/
 /tasks/
 /skills-lock.json
+.claude/
 
 # Local runtime control files and generated source snapshots
 /bliss-*.properties.json
@@ -62,3 +63,4 @@ Desktop.ini
 # Local compile-only mod jars (not redistributed)
 /libs/
 gradle/
+refar/
