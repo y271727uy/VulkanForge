@@ -137,6 +137,25 @@ public final class VkDeviceBackend implements GpuDeviceBackend {
                 : new VkGpuBuffer(usage, data);
     }
 
+    /** The main pass's current colour image and depth buffer, while a frame is recorded. */
+    @Override
+    public @Nullable net.vulkanmod.gpu.blaze3d.backend.MainTargets mainTargets() {
+        if (!Renderer.isRecording()) {
+            return null;
+        }
+        var mainPass = Renderer.getInstance().getMainPass();
+        GpuTexture color = mainPass.getColorAttachment();
+        if (color == null || color.isClosed()) {
+            return null;
+        }
+        GpuTexture depth = mainPass.getDepthAttachment();
+        boolean depthUsable = depth != null && !depth.isClosed() && depth.format().isDepth()
+                && depth.width() == color.width() && depth.height() == color.height();
+        return new net.vulkanmod.gpu.blaze3d.backend.MainTargets(
+                new net.vulkanmod.api.gpu.texture.GpuTextureView(color, 0, 1),
+                depthUsable ? new net.vulkanmod.api.gpu.texture.GpuTextureView(depth, 0, 1) : null);
+    }
+
     /** Runs once the upload batch holding the writes recorded so far has completed on the GPU. */
     @Override
     public void onTextureWritesComplete(Runnable callback) {

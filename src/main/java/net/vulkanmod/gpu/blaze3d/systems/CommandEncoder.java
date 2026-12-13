@@ -25,6 +25,7 @@ public final class CommandEncoder implements net.vulkanmod.api.gpu.command.Comma
     private final CommandEncoderBackend backend;
     private final DebugGroups debugGroups = new DebugGroups();
     private boolean inRenderPass;
+    @Nullable private RenderPass openPass;
     private boolean closed;
 
     @org.jetbrains.annotations.ApiStatus.Internal
@@ -235,6 +236,13 @@ public final class CommandEncoder implements net.vulkanmod.api.gpu.command.Comma
         this.debugGroups.pop();
     }
 
+    /** Closes a render pass its user left open (e.g. after an exception), restoring the renderer's target. */
+    public void closeOpenPass() {
+        if (this.openPass != null) {
+            this.openPass.close();
+        }
+    }
+
     /** Optional lifecycle check for callers that use encoder debug groups. */
     @Override
     public void close() {
@@ -321,13 +329,15 @@ public final class CommandEncoder implements net.vulkanmod.api.gpu.command.Comma
             }
             var pass = this.backend.createRenderPass(color, clearColor, depth, clearDepth);
             this.inRenderPass = true;
-            return new RenderPass(pass, this.device, () -> {
+            this.openPass = new RenderPass(pass, this.device, () -> {
                 try {
                     scope.close();
                 } finally {
                     this.inRenderPass = false;
+                    this.openPass = null;
                 }
             });
+            return this.openPass;
         } catch (RuntimeException | Error failure) {
             scope.close();
             throw failure;

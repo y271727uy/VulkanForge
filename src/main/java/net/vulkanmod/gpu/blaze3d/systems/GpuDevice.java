@@ -103,6 +103,12 @@ public final class GpuDevice {
         }
     }
 
+    /** The main image and depth buffer being rendered now, borrowed for the current frame; {@code null} if none. */
+    public @Nullable net.vulkanmod.gpu.blaze3d.backend.MainTargets mainTargets() {
+        RenderSystem.assertOnRenderThread();
+        return this.backend.mainTargets();
+    }
+
     public String getBackendName() {
         return this.backend.getBackendName();
     }

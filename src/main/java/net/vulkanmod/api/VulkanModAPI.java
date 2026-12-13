@@ -22,7 +22,8 @@ public final class VulkanModAPI {
             "gpu.buffers",
             "gpu.textures",
             "gpu.render_pass",
-            "gpu.pipelines.custom"
+            "gpu.pipelines.custom",
+            "gpu.render_events"
     );
 
     private VulkanModAPI() {

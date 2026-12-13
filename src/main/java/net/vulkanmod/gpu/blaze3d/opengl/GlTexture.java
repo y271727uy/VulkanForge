@@ -20,10 +20,21 @@ final class GlTexture extends GpuTexture {
     private final Map<MipRange, MipCopy> mipCopies = new HashMap<>();
     private long revision;
     private boolean closed;
+    /** Borrowed from its owner (the main RenderTarget): attachments only, never deleted here. */
+    private final boolean borrowed;
+
+    /** Wraps a texture owned elsewhere as a render attachment. */
+    GlTexture(GlDeviceBackend device, String label, int id, TextureFormat format, int width, int height) {
+        super(label, USAGE_RENDER_ATTACHMENT, format, width, height, 1);
+        this.device = device;
+        this.id = id;
+        this.borrowed = true;
+    }
 
     GlTexture(GlDeviceBackend device, String label, int usage, TextureFormat format, int width, int height, int mipLevels) {
         super(label, usage, format, width, height, mipLevels);
         this.device = device;
+        this.borrowed = false;
         this.id = GlStateManager._genTexture();
         int previous = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         int unpackBuffer = GL11.glGetInteger(GL21.GL_PIXEL_UNPACK_BUFFER_BINDING);
@@ -46,6 +57,9 @@ final class GlTexture extends GpuTexture {
 
     @Override
     protected void applySampler() {
+        if (this.borrowed) {
+            throw new UnsupportedOperationException("Sampling of borrowed texture " + this.label() + " belongs to its owner");
+        }
         int previous = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         try {
             GlStateManager._bindTexture(this.id);
@@ -121,7 +135,9 @@ final class GlTexture extends GpuTexture {
             this.mipCopies.values().forEach(copy -> copy.texture.close());
             this.mipCopies.clear();
             this.device.onTextureClosed(this);
-            GlStateManager._deleteTexture(this.id);
+            if (!this.borrowed) {
+                GlStateManager._deleteTexture(this.id);
+            }
         }
     }
 

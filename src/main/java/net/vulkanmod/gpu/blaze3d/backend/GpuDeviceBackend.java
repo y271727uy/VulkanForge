@@ -41,6 +41,10 @@ public interface GpuDeviceBackend {
     /** {@code rowLength}: pixels from one source row to the next, at least {@code width}. */
     void onTextureWritesComplete(Runnable callback);
 
+    /** The main image and depth buffer being rendered now, or {@code null} if there is none to draw into. */
+    @Nullable
+    MainTargets mainTargets();
+
     void writeToTexture(GpuTexture texture, ByteBuffer pixels, int mipLevel, int x, int y, int width, int height,
                         int rowLength);
 

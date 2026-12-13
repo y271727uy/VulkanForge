@@ -142,6 +142,43 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
         return new GlBuffer(usage, data.remaining(), id);
     }
 
+    @Nullable private GlTexture mainColor;
+    @Nullable private GlTexture mainDepth;
+
+    /** The main RenderTarget's colour and depth textures, borrowed (never deleted here). */
+    @Override
+    public @Nullable net.vulkanmod.gpu.blaze3d.backend.MainTargets mainTargets() {
+        var target = net.minecraft.client.Minecraft.getInstance().getMainRenderTarget();
+        if (target == null || target.getColorTextureId() <= 0) {
+            return null;
+        }
+        this.mainColor = this.borrowed(this.mainColor, "main color", target.getColorTextureId(), TextureFormat.RGBA8,
+                target.width, target.height);
+        this.mainDepth = target.useDepth && target.getDepthTextureId() > 0
+                ? this.borrowed(this.mainDepth, "main depth", target.getDepthTextureId(), TextureFormat.DEPTH32F,
+                target.width, target.height)
+                : this.release(this.mainDepth);
+        return new net.vulkanmod.gpu.blaze3d.backend.MainTargets(
+                new net.vulkanmod.api.gpu.texture.GpuTextureView(this.mainColor, 0, 1),
+                this.mainDepth == null ? null : new net.vulkanmod.api.gpu.texture.GpuTextureView(this.mainDepth, 0, 1));
+    }
+
+    /** Reuses the wrapper while the RenderTarget keeps its texture; a resize gives new textures and new wrappers. */
+    private GlTexture borrowed(@Nullable GlTexture current, String label, int id, TextureFormat format, int width, int height) {
+        if (current != null && !current.isClosed() && current.id == id && current.width() == width && current.height() == height) {
+            return current;
+        }
+        this.release(current);
+        return new GlTexture(this, label, id, format, width, height);
+    }
+
+    private @Nullable GlTexture release(@Nullable GlTexture texture) {
+        if (texture != null) {
+            texture.close();
+        }
+        return null;
+    }
+
     /** GL uploads are complete when glTexSubImage returns. */
     @Override
     public void onTextureWritesComplete(Runnable callback) {
