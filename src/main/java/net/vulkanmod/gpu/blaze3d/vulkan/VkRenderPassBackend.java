@@ -280,7 +280,8 @@ final class VkRenderPassBackend implements RenderPassBackend {
                 }
                 VRenderSystem.setPrimitiveTopologyGL(pipeline.vertexFormatMode().asGLMode);
                 renderer.bindGraphicsPipeline(graphicsPipeline);
-                if (graphicsPipeline != requested) {
+                // As VBO.draw: anything but the pipeline already bound needs its shader textures.
+                if (graphicsPipeline != bound) {
                     VTextureSelector.bindShaderTextures(graphicsPipeline);
                 }
             }

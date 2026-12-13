@@ -20,13 +20,16 @@ import java.nio.ByteBuffer;
 /**
  * Sends vanilla's immediate draws ({@code BufferUploader}) and vertex buffers ({@code VertexBuffer}) through the
  * GPU API with {@link RenderPipeline.Legacy} pipelines, instead of straight to VulkanMod's renderer. The recorded
- * commands are the same; only the route differs. Off unless {@code -Dvulkanmod.legacyGpuApi=true}, and Vulkan
- * only: the OpenGL backend keeps vanilla's own draw entry points.
+ * commands are the same; only the route differs. On by default on Vulkan ({@code -Dvulkanmod.legacyGpuApi=false}
+ * restores the direct path); the OpenGL backend keeps vanilla's own draw entry points.
  */
 public final class LegacyGpuRouting {
-    public static final boolean ENABLED = Boolean.getBoolean("vulkanmod.legacyGpuApi") && BackendSelection.isVulkan();
+    public static final boolean ENABLED = Boolean.parseBoolean(System.getProperty("vulkanmod.legacyGpuApi", "true"))
+            && BackendSelection.isVulkan();
 
     private static CommandEncoder encoder;
+    /** A legacy draw is being recorded on {@link #encoder}; a draw issued from inside it gets its own encoder. */
+    private static boolean drawing;
 
     static {
         if (ENABLED) {
@@ -45,11 +48,25 @@ public final class LegacyGpuRouting {
     }
 
     /**
-     * {@code BufferUploader.drawWithShader} ({@code withShader}) or {@code BufferUploader.draw}. The caller releases
-     * the buffer.
+     * Records {@code draw} in a pass into the current framebuffer. Re-entrant: code run by a draw (a mod's
+     * {@code ShaderInstance.apply} hook, say) may draw again, which the shared encoder's open pass would refuse.
+     */
+    private static void inPass(java.util.function.Consumer<RenderPass> draw) {
+        boolean nested = drawing;
+        CommandEncoder target = nested ? GpuDevice.get().createCommandEncoder() : encoder();
+        drawing = true;
+        try (RenderPass pass = target.createRenderPass()) {
+            draw.accept(pass);
+        } finally {
+            drawing = nested;
+        }
+    }
+
+    /**
+     * {@code BufferUploader.drawWithShader} ({@code withShader}) or {@code BufferUploader.draw}, after the caller let
+     * the GL program runtime claim the draw. The caller releases the buffer.
      */
     public static void drawImmediate(BufferBuilder.RenderedBuffer renderedBuffer, boolean withShader) {
-        if (!withShader && net.vulkanmod.integration.opengl.GlProgramRuntime.drawIfSelected(renderedBuffer)) return;
         BufferBuilder.DrawState drawState = renderedBuffer.drawState();
         if (drawState.vertexCount() <= 0) {
             return;
@@ -69,11 +86,13 @@ public final class LegacyGpuRouting {
             ByteBuffer explicit = renderedBuffer.indexBuffer();
             indices = explicit != null && explicit.hasRemaining() ? explicit : null;
         }
-        try (RenderPass pass = encoder().createRenderPass()) {
-            pass.setPipeline(pipeline);
-            pass.drawStreamed(renderedBuffer.vertexBuffer(), drawState.vertexCount(), indices, drawState.indexType(),
-                    drawState.indexCount());
-        }
+        ByteBuffer explicitIndices = indices;
+        RenderPipeline routed = pipeline;
+        inPass(pass -> {
+            pass.setPipeline(routed);
+            pass.drawStreamed(renderedBuffer.vertexBuffer(), drawState.vertexCount(), explicitIndices,
+                    drawState.indexType(), drawState.indexCount());
+        });
     }
 
     /** The contents of one vanilla {@code VertexBuffer}. */
@@ -139,7 +158,7 @@ public final class LegacyGpuRouting {
         }
 
         private void draw(RenderPipeline pipeline, @Nullable Matrix4f modelView, @Nullable Matrix4f projection) {
-            try (RenderPass pass = encoder().createRenderPass()) {
+            inPass(pass -> {
                 pass.setPipeline(pipeline);
                 if (projection != null) {
                     pass.setProjection(projection);
@@ -154,7 +173,7 @@ public final class LegacyGpuRouting {
                 } else {
                     pass.draw(0, this.vertexCount, 1);
                 }
-            }
+            });
         }
 
         private void releaseBuffers() {
