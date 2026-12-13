@@ -225,6 +225,7 @@ public abstract class ShaderInstanceM implements ShaderMixed {
      */
     @Overwrite
     public void close() {
+        net.vulkanmod.gpu.blaze3d.pipeline.LegacyPipelines.forget((ShaderInstance) (Object) this);
         if (this.vulkanmod$pipeline != null) {
             this.vulkanmod$pipeline.scheduleCleanUp();
             this.vulkanmod$pipeline = null;

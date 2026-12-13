@@ -12,7 +12,8 @@ import java.util.Map;
 
 /**
  * Cached {@link RenderPipeline.Legacy} pipelines for code that adapts legacy draws, keyed by shader instance
- * identity, vertex format and mode. Emptied on resource reload, which replaces the shader instances. Render thread only.
+ * identity, vertex format and mode. A shader instance's entries go when it is closed, and all of them on resource
+ * reload, so closed instances are not kept alive.
  */
 public final class LegacyPipelines {
     private static final Map<ShaderInstance, Map<Key, RenderPipeline>> SHADER = new IdentityHashMap<>();
@@ -21,20 +22,24 @@ public final class LegacyPipelines {
     private LegacyPipelines() {
     }
 
-    public static RenderPipeline of(ShaderInstance shader, VertexFormat format, VertexFormat.Mode mode) {
+    public static synchronized RenderPipeline of(ShaderInstance shader, VertexFormat format, VertexFormat.Mode mode) {
         return SHADER.computeIfAbsent(shader, ignored -> new HashMap<>()).computeIfAbsent(new Key(format, mode),
                 key -> RenderPipeline.legacyShader(location("legacy/" + shader.getName()), shader, format, mode));
     }
 
-    public static RenderPipeline bound(VertexFormat format, VertexFormat.Mode mode) {
+    public static synchronized RenderPipeline bound(VertexFormat format, VertexFormat.Mode mode) {
         return BOUND.computeIfAbsent(new Key(format, mode),
                 key -> RenderPipeline.legacyBound(location("legacy/bound"), format, mode));
     }
 
     /** Drops pipelines of shader instances a resource reload replaced. */
-    @org.jetbrains.annotations.ApiStatus.Internal
-    public static void clear() {
+    public static synchronized void clear() {
         SHADER.clear();
+    }
+
+    /** Drops the pipelines of a shader instance being closed. */
+    public static synchronized void forget(ShaderInstance shader) {
+        SHADER.remove(shader);
     }
 
     private static ResourceLocation location(String path) {

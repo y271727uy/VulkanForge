@@ -2,6 +2,8 @@ package net.vulkanmod.gpu.blaze3d.vulkan;
 
 import com.mojang.blaze3d.vertex.VertexFormat;
 import net.vulkanmod.vulkan.Renderer;
+import net.vulkanmod.vulkan.Synchronization;
+import net.vulkanmod.vulkan.device.DeviceManager;
 import net.vulkanmod.gpu.blaze3d.buffers.GpuBuffer;
 import net.vulkanmod.vulkan.memory.MemoryTypes;
 import net.vulkanmod.vulkan.memory.buffer.Buffer;
@@ -17,6 +19,10 @@ import static org.lwjgl.vulkan.VK10.*;
  * VulkanMod's own VBOs do), so earlier draws keep their contents and nothing waits on the GPU. The host copy also
  * feeds VulkanMod's streamed path for pipelines that need expanded vertices.
  * <p>
+ * A buffer that cannot be rewritten (no {@link #USAGE_COPY_DST}, not streamed), such as a {@code VertexBuffer}'s,
+ * drops its host copy once uploaded. Only the rare later draw that needs vertices on the CPU (generated tangents)
+ * reads them back, once, and keeps that copy.
+ * <p>
  * {@link #USAGE_STREAM} buffers instead keep one host-visible copy per frame in flight. A draw refreshes the current
  * frame's copy if the contents changed; that copy's earlier frame has finished, so it is overwritten in place. Only
  * a second change within one frame, after a draw already used the copy, falls back to a fresh allocation.
@@ -24,6 +30,11 @@ import static org.lwjgl.vulkan.VK10.*;
 final class VkGpuBuffer extends GpuBuffer {
     private final int vkUsage;
     private ByteBuffer contents;
+    /** No writes after creation: the host copy can go once the device buffer holds the contents. */
+    private final boolean immutable;
+    /** The CPU side reads the contents (slice/expanded); keep the host copy. */
+    private boolean hostNeeded;
+    private boolean closed;
     private Buffer device;
     private boolean dirty = true;
     private final boolean stream;
@@ -43,6 +54,7 @@ final class VkGpuBuffer extends GpuBuffer {
         if ((usage & USAGE_STORAGE) != 0) vkUsage |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
         this.vkUsage = vkUsage;
         this.stream = (usage & USAGE_STREAM) != 0;
+        this.immutable = !this.stream && (usage & USAGE_COPY_DST) == 0;
         this.contents = MemoryUtil.memAlloc(source.remaining());
         MemoryUtil.memCopy(source, this.contents);
     }
@@ -62,12 +74,16 @@ final class VkGpuBuffer extends GpuBuffer {
             if (this.device != null) {
                 this.device.scheduleFree();
             }
-            int size = this.contents.capacity();
+            int size = (int) this.size();
             Buffer buffer = new Buffer(this.vkUsage, MemoryTypes.GPU_MEM);
             buffer.createBuffer(size);
             buffer.copyBuffer(MemoryUtil.memSlice(this.contents, 0, size), size, 0);
             this.device = buffer;
             this.dirty = false;
+            if (this.immutable && !this.hostNeeded) {
+                MemoryUtil.memFree(this.contents);
+                this.contents = null;
+            }
         }
         return this.device;
     }
@@ -91,7 +107,7 @@ final class VkGpuBuffer extends GpuBuffer {
                 copy.scheduleFree();
                 copy = null;
             }
-            int size = this.contents.capacity();
+            int size = (int) this.size();
             if (copy == null) {
                 copy = new Buffer(this.vkUsage, MemoryTypes.HOST_MEM);
                 copy.createBuffer(size);
@@ -124,9 +140,10 @@ final class VkGpuBuffer extends GpuBuffer {
             if (this.expanded != null) {
                 this.expanded.scheduleFree();
             }
-            int vertexCount = this.contents.capacity() / format.getVertexSize();
+            ByteBuffer contents = this.hostContents();
+            int vertexCount = contents.capacity() / format.getVertexSize();
             ByteBuffer data = net.vulkanmod.render.vertex.ShaderEntityVertices.expand(
-                    MemoryUtil.memSlice(this.contents, 0, vertexCount * format.getVertexSize()), mode, vertexCount, format);
+                    MemoryUtil.memSlice(contents, 0, vertexCount * format.getVertexSize()), mode, vertexCount, format);
             try {
                 Buffer buffer = new Buffer(VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
                         this.stream ? MemoryTypes.HOST_MEM : MemoryTypes.GPU_MEM);
@@ -142,19 +159,43 @@ final class VkGpuBuffer extends GpuBuffer {
     }
 
     ByteBuffer slice(int offset, int length) {
-        return MemoryUtil.memSlice(this.contents, offset, length);
+        return MemoryUtil.memSlice(this.hostContents(), offset, length);
+    }
+
+    /** The host copy, read back from the device buffer if it was dropped; kept from then on. */
+    private ByteBuffer hostContents() {
+        this.hostNeeded = true;
+        if (this.contents == null) {
+            int size = (int) this.size();
+            // The device buffer's upload and this copy are separate transfer submissions: let the upload finish.
+            Synchronization.INSTANCE.waitFences();
+            Buffer staging = new Buffer(VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryTypes.HOST_MEM);
+            staging.createBuffer(size);
+            try {
+                DeviceManager.getTransferQueue().copyBufferCmd(this.device.getId(), 0, staging.getId(), 0, size);
+                Synchronization.INSTANCE.waitFences();
+                this.contents = MemoryUtil.memAlloc(size);
+                MemoryUtil.memCopy(staging.getDataPtr(), MemoryUtil.memAddress(this.contents), size);
+            } finally {
+                staging.scheduleFree();
+            }
+        }
+        return this.contents;
     }
 
     @Override
     public boolean isClosed() {
-        return this.contents == null;
+        return this.closed;
     }
 
     @Override
     public void close() {
-        if (this.contents != null) {
-            MemoryUtil.memFree(this.contents);
-            this.contents = null;
+        if (!this.closed) {
+            this.closed = true;
+            if (this.contents != null) {
+                MemoryUtil.memFree(this.contents);
+                this.contents = null;
+            }
             if (this.device != null) {
                 this.device.scheduleFree();
                 this.device = null;
