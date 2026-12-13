@@ -28,14 +28,13 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The standard overlay renderer on the GPU API (phase 1 of moving VulkanMod's own draw code onto it). Same output
- * as {@link OverlayRenderer}'s direct Vulkan path, selected with {@code -Dvulkanmod.overlayGpuApi=true}.
+ * The standard overlay renderer, on the GPU API. Each dispatch writes the streamed instance buffer afresh; a second
+ * dispatch in one frame (HUD, then SCREEN) gets a new per-frame copy instead of overwriting data still to be drawn.
  * <p>
  * All batches of a dispatch go into one streamed storage buffer; each draw finds its batch through the
  * {@code InstanceBase} uniform rather than a first-instance offset, which OpenGL shaders cannot see.
  */
 final class OverlayApiRenderer {
-    static final boolean ENABLED = Boolean.getBoolean("vulkanmod.overlayGpuApi");
     static final OverlayApiRenderer INSTANCE = new OverlayApiRenderer();
 
     private static final int INITIAL_CAPACITY = 2048;
@@ -198,8 +197,16 @@ final class OverlayApiRenderer {
         this.capacity = capacity;
     }
 
-    /** After a device reset the old Vulkan objects are gone with the device: forget them without freeing. */
+    /**
+     * Before the renderer rebuilds its memory manager (frame count change): live buffers are not freed by that
+     * rebuild, so close them now, while their frees can still be drained; they are recreated on the next dispatch.
+     */
     void invalidateForDeviceReset() {
+        for (GpuBuffer buffer : new GpuBuffer[]{this.quad, this.quadIndices, this.instances}) {
+            if (buffer != null) {
+                buffer.close();
+            }
+        }
         this.quad = null;
         this.quadIndices = null;
         this.instances = null;
@@ -207,11 +214,6 @@ final class OverlayApiRenderer {
     }
 
     void shutdown() {
-        for (GpuBuffer buffer : new GpuBuffer[]{this.quad, this.quadIndices, this.instances}) {
-            if (buffer != null) {
-                buffer.close();
-            }
-        }
         this.invalidateForDeviceReset();
         if (this.staging != null) {
             MemoryUtil.memFree(this.staging);

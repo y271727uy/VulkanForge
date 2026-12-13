@@ -11,7 +11,6 @@ import net.vulkanmod.render.vertex.CustomVertexFormat;
 import net.vulkanmod.render.vertex.TerrainRenderType;
 import net.vulkanmod.vulkan.shader.GraphicsPipeline;
 import net.vulkanmod.vulkan.shader.Pipeline;
-import net.vulkanmod.vulkan.memory.buffer.StorageBuffer;
 
 import java.util.function.Function;
 
@@ -63,22 +62,6 @@ public abstract class PipelineManager {
         positionTexLightmapColorPipeline = createCorePipeline("position_tex_lightmap_color", DefaultVertexFormat.POSITION_TEX_LIGHTMAP_COLOR);
         positionTexColorNormalPipeline = createPipeline("minecraft/core", "position_tex_color_normal", DefaultVertexFormat.POSITION_TEX_COLOR_NORMAL);
         particlePipeline = createPipeline("minecraft/core", "particle", DefaultVertexFormat.PARTICLE);
-    }
-
-    /** Core-owned standard textured 2D pipeline used by the addon overlay queue. */
-    public static GraphicsPipeline createOverlayPipeline(StorageBuffer instanceBuffer) {
-        String configName = "overlay_2d";
-        Pipeline.Builder pipelineBuilder = new Pipeline.Builder(DefaultVertexFormat.POSITION_COLOR_TEX, configName);
-        final String path = ShaderLoadUtil.resolveShaderPath("core");
-        JsonObject config = ShaderLoadUtil.getJsonConfig(path, configName);
-        pipelineBuilder.parseBindings(config);
-        pipelineBuilder.addStorageBuffer(4, org.lwjgl.vulkan.VK10.VK_SHADER_STAGE_VERTEX_BIT, instanceBuffer);
-        ShaderLoadUtil.loadShaders(pipelineBuilder, config, configName, path);
-        GraphicsPipeline pipeline = pipelineBuilder.createGraphicsPipeline();
-        for (var buffer : pipeline.getBuffers()) {
-            buffer.setUseGlobalBuffer(true);
-        }
-        return pipeline;
     }
 
     private static GraphicsPipeline createPipeline(String configName, VertexFormat vertexFormat) {

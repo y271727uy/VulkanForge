@@ -1127,8 +1127,6 @@ public class Renderer {
                 createStagingBuffers();
                 allocateCommandBuffers();
 
-                net.vulkanmod.internal.overlay.OverlayRenderer.INSTANCE.recreateAfterDeviceResources();
-
                 Pipeline.recreateDescriptorSets(framesNum);
 
                 drawer.createResources(framesNum);

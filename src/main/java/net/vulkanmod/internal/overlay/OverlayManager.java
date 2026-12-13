@@ -53,7 +53,6 @@ public final class OverlayManager {
     public static void activateRuntime() {
         INSTANCE.runtimeReady = true;
         INSTANCE.shuttingDown = false;
-        OverlayRenderer.INSTANCE.initialize();
     }
 
     public static void shutdownRuntime() {
