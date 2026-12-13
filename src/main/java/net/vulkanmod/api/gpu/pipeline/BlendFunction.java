@@ -1,9 +1,11 @@
-package net.vulkanmod.gpu.blaze3d.pipeline;
+package net.vulkanmod.api.gpu.pipeline;
 
+import org.jetbrains.annotations.ApiStatus;
 import com.mojang.blaze3d.platform.GlStateManager.DestFactor;
 import com.mojang.blaze3d.platform.GlStateManager.SourceFactor;
 import org.lwjgl.opengl.GL14;
 
+@ApiStatus.Experimental
 public record BlendFunction(SourceFactor sourceColor, DestFactor destColor, SourceFactor sourceAlpha, DestFactor destAlpha, Operation operation) {
     public static final BlendFunction TRANSLUCENT = new BlendFunction(
             SourceFactor.SRC_ALPHA, DestFactor.ONE_MINUS_SRC_ALPHA, SourceFactor.ONE, DestFactor.ONE_MINUS_SRC_ALPHA);

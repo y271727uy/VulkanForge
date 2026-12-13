@@ -1,6 +1,6 @@
 package net.vulkanmod.gpu.blaze3d.shaders;
 
-import net.vulkanmod.gpu.blaze3d.pipeline.RenderPipeline;
+import net.vulkanmod.api.gpu.pipeline.RenderPipeline;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceProvider;

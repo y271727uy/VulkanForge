@@ -3,7 +3,7 @@ package net.vulkanmod.gpu.blaze3d.backend;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceProvider;
 import net.vulkanmod.Initializer;
-import net.vulkanmod.gpu.blaze3d.pipeline.RenderPipeline;
+import net.vulkanmod.api.gpu.pipeline.RenderPipeline;
 import net.vulkanmod.gpu.blaze3d.shaders.ShaderSources;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;

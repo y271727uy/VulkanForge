@@ -3,7 +3,7 @@ package net.vulkanmod.gpu.blaze3d.vulkan;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.vulkanmod.gpu.blaze3d.systems.GpuDevice;
 import net.vulkanmod.gpu.blaze3d.textures.GpuTexture;
-import net.vulkanmod.gpu.blaze3d.textures.GpuTextureView;
+import net.vulkanmod.api.gpu.texture.GpuTextureView;
 import net.vulkanmod.vulkan.texture.VulkanImage;
 import org.jetbrains.annotations.Nullable;
 

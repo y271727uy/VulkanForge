@@ -1,5 +1,8 @@
 package net.vulkanmod.gpu.blaze3d.textures;
 
+import net.vulkanmod.api.gpu.texture.AddressMode;
+import net.vulkanmod.api.gpu.texture.FilterMode;
+import net.vulkanmod.api.gpu.texture.TextureFormat;
 import net.vulkanmod.gpu.blaze3d.systems.GpuDevice;
 import net.vulkanmod.gpu.blaze3d.systems.CommandEncoder;
 import java.util.Objects;
@@ -9,13 +12,15 @@ import java.util.Objects;
  * data (what {@link CommandEncoder#writeToTexture} writes first), in both backends. Sampling defaults to nearest
  * filtering and clamping.
  */
-public abstract class GpuTexture implements AutoCloseable {
-    public static final int USAGE_COPY_DST = 1;
-    public static final int USAGE_TEXTURE_BINDING = 1 << 1;
-    public static final int USAGE_RENDER_ATTACHMENT = 1 << 2;
-    public static final int USAGE_COPY_SRC = 1 << 3;
-    /** Written by shaders as a storage image. Vulkan only: OpenGL reports it unsupported. */
-    public static final int USAGE_STORAGE = 1 << 4;
+public abstract class GpuTexture implements net.vulkanmod.api.gpu.texture.GpuTexture {
+    /** The implementation behind a public texture; every texture is one. */
+    public static GpuTexture of(net.vulkanmod.api.gpu.texture.GpuTexture texture) {
+        if (texture == null || texture instanceof GpuTexture) {
+            return (GpuTexture) texture;
+        }
+        throw new IllegalArgumentException("Not a VulkanMod GPU texture: " + texture);
+    }
+
 
     private final String label;
     private final int usage;

@@ -3,7 +3,7 @@ package net.vulkanmod.vulkan.pass;
 import net.vulkanmod.gl.VkGlTexture;
 import net.vulkanmod.gpu.blaze3d.systems.GpuDevice;
 import net.vulkanmod.gpu.blaze3d.textures.GpuTexture;
-import net.vulkanmod.gpu.blaze3d.textures.GpuTextureView;
+import net.vulkanmod.api.gpu.texture.GpuTextureView;
 import net.vulkanmod.gpu.blaze3d.vulkan.VulkanTextures;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.framebuffer.Framebuffer;

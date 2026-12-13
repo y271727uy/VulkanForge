@@ -1,7 +1,9 @@
-package net.vulkanmod.gpu.blaze3d.pipeline;
+package net.vulkanmod.api.gpu.pipeline;
 
+import org.jetbrains.annotations.ApiStatus;
 import org.lwjgl.opengl.GL11;
 
+@ApiStatus.Experimental
 public enum DepthTestFunction {
     NO_DEPTH_TEST(GL11.GL_ALWAYS),
     EQUAL_DEPTH_TEST(GL11.GL_EQUAL),

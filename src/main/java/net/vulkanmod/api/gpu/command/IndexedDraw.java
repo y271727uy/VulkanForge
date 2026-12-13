@@ -1,7 +1,8 @@
-package net.vulkanmod.gpu.blaze3d.systems;
+package net.vulkanmod.api.gpu.command;
 
-import net.vulkanmod.gpu.blaze3d.buffers.GpuBuffer;
-import net.vulkanmod.gpu.blaze3d.shaders.UniformValue;
+import org.jetbrains.annotations.ApiStatus;
+import net.vulkanmod.api.gpu.buffer.GpuBuffer;
+import net.vulkanmod.api.gpu.shader.UniformValue;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import org.jetbrains.annotations.Nullable;
 
@@ -9,6 +10,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /** A draw's buffer bindings and optional per-draw transform and shader values. */
+@ApiStatus.Experimental
 public record IndexedDraw(GpuBuffer vertexBuffer, GpuBuffer indexBuffer, VertexFormat.IndexType indexType,
                           int baseVertex, int firstIndex, int indexCount,
                           @Nullable DynamicTransforms transforms, Map<String, UniformValue> uniforms) {

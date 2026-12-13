@@ -1,9 +1,9 @@
 package net.vulkanmod.gpu.blaze3d.systems;
 
-import net.vulkanmod.gpu.blaze3d.buffers.GpuBuffer;
-import net.vulkanmod.gpu.blaze3d.textures.GpuTexture;
-import net.vulkanmod.gpu.blaze3d.textures.GpuTextureView;
-import net.vulkanmod.gpu.blaze3d.textures.TextureFormat;
+import net.vulkanmod.api.gpu.buffer.GpuBuffer;
+import net.vulkanmod.api.gpu.texture.GpuTexture;
+import net.vulkanmod.api.gpu.texture.GpuTextureView;
+import net.vulkanmod.api.gpu.texture.TextureFormat;
 import net.vulkanmod.gpu.blaze3d.backend.CommandEncoderBackend;
 import net.vulkanmod.gpu.blaze3d.backend.GpuDeviceBackend;
 import org.jetbrains.annotations.Nullable;
@@ -20,7 +20,7 @@ import java.util.OptionalInt;
 import java.util.function.Supplier;
 
 /** Records GPU work. Only one render pass may be open at a time. */
-public final class CommandEncoder implements AutoCloseable {
+public final class CommandEncoder implements net.vulkanmod.api.gpu.command.CommandEncoder {
     private final GpuDeviceBackend device;
     private final CommandEncoderBackend backend;
     private final DebugGroups debugGroups = new DebugGroups();
@@ -69,7 +69,7 @@ public final class CommandEncoder implements AutoCloseable {
         ByteBuffer data = pixels.slice();
         data.limit((int) (pixelCount * bytesPerPixel));
         try (var ignored = this.debugGroups.open(this.device)) {
-            this.device.writeToTexture(texture, data, mipLevel, x, y, width, height, rowLength);
+            this.device.writeToTexture(net.vulkanmod.gpu.blaze3d.textures.GpuTexture.of(texture), data, mipLevel, x, y, width, height, rowLength);
         }
     }
 
@@ -133,7 +133,7 @@ public final class CommandEncoder implements AutoCloseable {
         checkRegion(source, sourceMipLevel, srcX, srcY, width, height);
         checkRegion(destination, destinationMipLevel, dstX, dstY, width, height);
         try (var ignored = this.debugGroups.open(this.device)) {
-            this.device.copyTextureToTexture(source, destination, sourceMipLevel, destinationMipLevel,
+            this.device.copyTextureToTexture(net.vulkanmod.gpu.blaze3d.textures.GpuTexture.of(source), net.vulkanmod.gpu.blaze3d.textures.GpuTexture.of(destination), sourceMipLevel, destinationMipLevel,
                     srcX, srcY, dstX, dstY, width, height);
         }
     }
@@ -148,11 +148,12 @@ public final class CommandEncoder implements AutoCloseable {
         this.copyTextureToBuffer(src, dst, offset, onDone, 0, x, y, width, height);
     }
 
-    public void copyTextureToBuffer(GpuTexture src, GpuBuffer dst, long offset, Runnable onDone,
+    public void copyTextureToBuffer(GpuTexture src, GpuBuffer target, long offset, Runnable onDone,
                                     int mipLevel, int x, int y, int width, int height) {
         RenderSystem.assertOnRenderThread();
         this.checkNoRenderPass();
         Objects.requireNonNull(onDone, "onDone");
+        net.vulkanmod.gpu.blaze3d.buffers.GpuBuffer dst = net.vulkanmod.gpu.blaze3d.buffers.GpuBuffer.of(Objects.requireNonNull(target, "target"));
         checkTexture(src, GpuTexture.USAGE_COPY_SRC, "USAGE_COPY_SRC");
         checkRegion(src, mipLevel, x, y, width, height);
         if (dst.isClosed() || (dst.usage() & (GpuBuffer.USAGE_COPY_DST | GpuBuffer.USAGE_MAP_READ))
@@ -168,7 +169,7 @@ public final class CommandEncoder implements AutoCloseable {
         dst.checkNoPendingReadback();
         dst.beginReadback();
         try (var ignored = this.debugGroups.open(this.device)) {
-            this.device.copyTextureToBuffer(src, dst, offset, () -> dst.notifyReadback(onDone),
+            this.device.copyTextureToBuffer(net.vulkanmod.gpu.blaze3d.textures.GpuTexture.of(src), dst, offset, () -> dst.notifyReadback(onDone),
                     dst::finishReadback, mipLevel, x, y, width, height);
         } catch (RuntimeException | Error exception) {
             dst.finishReadback();
@@ -193,7 +194,7 @@ public final class CommandEncoder implements AutoCloseable {
                     * source.format().bytesPerPixel() + " bytes");
         }
         try (var ignored = this.debugGroups.open(this.device)) {
-            this.device.readTexture(source, mipLevel, x, y, width, height, destination);
+            this.device.readTexture(net.vulkanmod.gpu.blaze3d.textures.GpuTexture.of(source), mipLevel, x, y, width, height, destination);
         }
     }
 
@@ -256,14 +257,14 @@ public final class CommandEncoder implements AutoCloseable {
         if ((buffer.usage() & GpuBuffer.USAGE_COPY_DST) == 0) {
             throw new IllegalArgumentException("Buffer was not created with USAGE_COPY_DST");
         }
-        buffer.checkNoPendingReadback();
+        net.vulkanmod.gpu.blaze3d.buffers.GpuBuffer.of(buffer).checkNoPendingReadback();
         if (offset < 0 || offset > buffer.size() - data.remaining()) {
             throw new IllegalArgumentException("Write of " + data.remaining() + " bytes at " + offset
                     + " is outside the buffer (" + buffer.size() + " bytes)");
         }
         if (data.hasRemaining()) {
             try (var ignored = this.debugGroups.open(this.device)) {
-                this.device.writeToBuffer(buffer, offset, data);
+                this.device.writeToBuffer(net.vulkanmod.gpu.blaze3d.buffers.GpuBuffer.of(buffer), offset, data);
             }
         }
     }

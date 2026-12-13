@@ -1,10 +1,12 @@
 package net.vulkanmod.gpu.blaze3d.systems;
 
-import net.vulkanmod.gpu.blaze3d.buffers.GpuBuffer;
-import net.vulkanmod.gpu.blaze3d.textures.GpuTexture;
-import net.vulkanmod.gpu.blaze3d.textures.GpuTextureView;
-import net.vulkanmod.gpu.blaze3d.pipeline.RenderPipeline;
-import net.vulkanmod.gpu.blaze3d.shaders.UniformValue;
+import net.vulkanmod.api.gpu.command.IndexedDraw;
+import net.vulkanmod.api.gpu.command.DynamicTransforms;
+import net.vulkanmod.api.gpu.buffer.GpuBuffer;
+import net.vulkanmod.api.gpu.texture.GpuTexture;
+import net.vulkanmod.api.gpu.texture.GpuTextureView;
+import net.vulkanmod.api.gpu.pipeline.RenderPipeline;
+import net.vulkanmod.api.gpu.shader.UniformValue;
 import net.minecraft.client.Minecraft;
 import net.vulkanmod.gpu.blaze3d.backend.DrawUniforms;
 import net.vulkanmod.gpu.blaze3d.backend.GpuDeviceBackend;
@@ -31,21 +33,21 @@ import java.util.Objects;
  * Shader values: the projection ({@link #setProjection}) and the {@link DynamicTransforms} belong to the pass and
  * are not shared with legacy rendering. Unset, a draw takes them from RenderSystem as it is at that draw.
  */
-public final class RenderPass implements AutoCloseable {
+public final class RenderPass implements net.vulkanmod.api.gpu.command.RenderPass {
     private final RenderPassBackend backend;
     private final Runnable onClose;
     private final GpuDeviceBackend device;
     private final DebugGroups.Scope debugGroups = new DebugGroups.Scope();
     private RenderPipeline pipeline;
-    private GpuBuffer vertexBuffer;
-    private GpuBuffer indexBuffer;
+    private net.vulkanmod.gpu.blaze3d.buffers.GpuBuffer vertexBuffer;
+    private net.vulkanmod.gpu.blaze3d.buffers.GpuBuffer indexBuffer;
     private VertexFormat.IndexType indexType;
     @Nullable private Matrix4fc projection;
     @Nullable private DynamicTransforms transforms;
     private final Map<String, GpuTextureView> textureBindings = new HashMap<>();
     private final String[] samplerNames = new String[12];
     private final Map<String, UniformValue> uniformOverrides = new HashMap<>();
-    private final Map<String, GpuBuffer> storageBuffers = new HashMap<>();
+    private final Map<String, net.vulkanmod.gpu.blaze3d.buffers.GpuBuffer> storageBuffers = new HashMap<>();
     private boolean closed;
 
     @org.jetbrains.annotations.ApiStatus.Internal
@@ -141,7 +143,7 @@ public final class RenderPass implements AutoCloseable {
             return;
         }
         checkDrawBuffer(buffer, GpuBuffer.USAGE_STORAGE, "STORAGE");
-        this.storageBuffers.put(name, buffer);
+        this.storageBuffers.put(name, net.vulkanmod.gpu.blaze3d.buffers.GpuBuffer.of(buffer));
     }
 
     /** Overrides a custom uniform for subsequent draws in this pass. Matrix components are column-major. */
@@ -175,8 +177,8 @@ public final class RenderPass implements AutoCloseable {
     public void setVertexBuffer(GpuBuffer buffer) {
         this.checkOpen();
         checkDrawBuffer(buffer, GpuBuffer.USAGE_VERTEX, "VERTEX");
-        this.backend.setVertexBuffer(buffer);
-        this.vertexBuffer = buffer;
+        this.vertexBuffer = net.vulkanmod.gpu.blaze3d.buffers.GpuBuffer.of(buffer);
+        this.backend.setVertexBuffer(this.vertexBuffer);
     }
 
     /** Index buffer for {@link #drawIndexed}. */
@@ -184,8 +186,8 @@ public final class RenderPass implements AutoCloseable {
         this.checkOpen();
         Objects.requireNonNull(indexType, "indexType");
         checkDrawBuffer(buffer, GpuBuffer.USAGE_INDEX, "INDEX");
-        this.backend.setIndexBuffer(buffer, indexType);
-        this.indexBuffer = buffer;
+        this.indexBuffer = net.vulkanmod.gpu.blaze3d.buffers.GpuBuffer.of(buffer);
+        this.backend.setIndexBuffer(this.indexBuffer, indexType);
         this.indexType = indexType;
     }
 
@@ -248,8 +250,8 @@ public final class RenderPass implements AutoCloseable {
         try {
             for (int i = 0; i < entries.size(); i++) {
                 IndexedDraw draw = entries.get(i);
-                this.backend.setVertexBuffer(draw.vertexBuffer());
-                this.backend.setIndexBuffer(draw.indexBuffer(), draw.indexType());
+                this.backend.setVertexBuffer(net.vulkanmod.gpu.blaze3d.buffers.GpuBuffer.of(draw.vertexBuffer()));
+                this.backend.setIndexBuffer(net.vulkanmod.gpu.blaze3d.buffers.GpuBuffer.of(draw.indexBuffer()), draw.indexType());
                 this.backend.drawIndexed(draw.baseVertex(), draw.firstIndex(), draw.indexCount(), 1, uniformValues.get(i));
             }
         } finally {
@@ -330,7 +332,7 @@ public final class RenderPass implements AutoCloseable {
                 throw new IllegalArgumentException("Undeclared draw uniform '" + name + "' for " + this.pipeline.location());
             }
         }
-        List<GpuBuffer> storage = this.resolveStorageBuffers();
+        List<net.vulkanmod.gpu.blaze3d.buffers.GpuBuffer> storage = this.resolveStorageBuffers();
         if (this.pipeline.uniforms().isEmpty()) {
             return new DrawUniforms(projection, resolvedTransforms, Map.of(), storage);
         }
@@ -352,14 +354,14 @@ public final class RenderPass implements AutoCloseable {
         return new DrawUniforms(projection, resolvedTransforms, Map.copyOf(resolved), storage);
     }
 
-    private List<GpuBuffer> resolveStorageBuffers() {
+    private List<net.vulkanmod.gpu.blaze3d.buffers.GpuBuffer> resolveStorageBuffers() {
         List<String> names = this.pipeline.storageBuffers();
         if (names.isEmpty()) {
             return List.of();
         }
-        List<GpuBuffer> buffers = new ArrayList<>(names.size());
+        List<net.vulkanmod.gpu.blaze3d.buffers.GpuBuffer> buffers = new ArrayList<>(names.size());
         for (String name : names) {
-            GpuBuffer buffer = this.storageBuffers.get(name);
+            net.vulkanmod.gpu.blaze3d.buffers.GpuBuffer buffer = this.storageBuffers.get(name);
             if (buffer == null || buffer.isClosed()) {
                 throw new IllegalStateException("Storage buffer '" + name + "' for pipeline " + this.pipeline.location()
                         + " is not bound; call bindStorageBuffer before drawing");

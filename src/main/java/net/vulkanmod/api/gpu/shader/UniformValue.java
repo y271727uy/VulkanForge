@@ -1,10 +1,12 @@
-package net.vulkanmod.gpu.blaze3d.shaders;
+package net.vulkanmod.api.gpu.shader;
 
+import org.jetbrains.annotations.ApiStatus;
 import org.joml.Matrix4fc;
 
 import java.nio.ByteBuffer;
 
 /** A snapshot of a single pass uniform value. */
+@ApiStatus.Experimental
 public final class UniformValue {
     private final UniformType type;
     private final float[] floats;

@@ -9,9 +9,9 @@ import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
 import net.vulkanmod.gpu.blaze3d.buffers.GpuBuffer;
 import net.vulkanmod.gpu.blaze3d.textures.GpuTexture;
-import net.vulkanmod.gpu.blaze3d.textures.GpuTextureView;
-import net.vulkanmod.gpu.blaze3d.pipeline.RenderPipeline;
-import net.vulkanmod.gpu.blaze3d.textures.TextureFormat;
+import net.vulkanmod.api.gpu.texture.GpuTextureView;
+import net.vulkanmod.api.gpu.pipeline.RenderPipeline;
+import net.vulkanmod.api.gpu.texture.TextureFormat;
 import net.vulkanmod.gpu.blaze3d.backend.CommandEncoderBackend;
 import net.vulkanmod.gpu.blaze3d.backend.GpuDeviceBackend;
 import net.vulkanmod.gpu.blaze3d.backend.ShaderPipelineCache;
@@ -58,12 +58,12 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
     }
 
     @Override
-    public net.vulkanmod.gpu.blaze3d.systems.GpuDeviceInfo getDeviceInfo() {
+    public net.vulkanmod.api.gpu.device.GpuDeviceInfo getDeviceInfo() {
         return readDeviceInfo();
     }
 
     /** Only reads the caller's current context, without registering a backend frame listener. */
-    public static net.vulkanmod.gpu.blaze3d.systems.GpuDeviceInfo readDeviceInfo() {
+    public static net.vulkanmod.api.gpu.device.GpuDeviceInfo readDeviceInfo() {
         if (org.lwjgl.glfw.GLFW.glfwGetCurrentContext() == 0L) {
             throw new IllegalStateException("OpenGL device information requires a current context");
         }
@@ -79,7 +79,7 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
         int maxTextureSize = org.lwjgl.opengl.GL11C.glGetInteger(GL11.GL_MAX_TEXTURE_SIZE);
         long alignment = capabilities.OpenGL31
                 ? org.lwjgl.opengl.GL11C.glGetInteger(org.lwjgl.opengl.GL31.GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT) : 1L;
-        return new net.vulkanmod.gpu.blaze3d.systems.GpuDeviceInfo("OpenGL", vendor, renderer, version, version, version,
+        return new net.vulkanmod.api.gpu.device.GpuDeviceInfo("OpenGL", vendor, renderer, version, version, version,
                 glsl, maxTextureSize, alignment);
     }
 

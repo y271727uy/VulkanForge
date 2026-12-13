@@ -14,7 +14,16 @@ import net.vulkanmod.internal.extension.ExtensionManagerImpl;
  */
 public final class VulkanModAPI {
     /** Current public extension API version. */
-    public static final String API_VERSION = "1.9.0";
+    public static final String API_VERSION = "1.10.0";
+
+    /** Optional services this installation provides; experimental ones may still change. */
+    public static final java.util.Set<String> CAPABILITIES = java.util.Set.of(
+            "gpu.device",
+            "gpu.buffers",
+            "gpu.textures",
+            "gpu.render_pass",
+            "gpu.pipelines.custom"
+    );
 
     private VulkanModAPI() {
     }
@@ -34,6 +43,14 @@ public final class VulkanModAPI {
     /** Convenience overload matching the most common addon declaration style. */
     public static boolean register(VulkanExtension extension, ExtensionMetadata metadata) {
         return register(metadata, extension);
+    }
+
+    public static String version() {
+        return API_VERSION;
+    }
+
+    public static boolean supports(String capability) {
+        return capability != null && CAPABILITIES.contains(capability);
     }
 
     /** Returns the read-only extension manager view. */

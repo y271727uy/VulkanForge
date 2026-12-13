@@ -1,6 +1,6 @@
 package net.vulkanmod.gpu.blaze3d.backend;
 
-import net.vulkanmod.gpu.blaze3d.textures.GpuTextureView;
+import net.vulkanmod.api.gpu.texture.GpuTextureView;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.OptionalDouble;

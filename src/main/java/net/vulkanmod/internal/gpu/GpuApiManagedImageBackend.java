@@ -3,10 +3,10 @@ package net.vulkanmod.internal.gpu;
 import net.vulkanmod.api.gpu.GpuImageDescriptor;
 import net.vulkanmod.api.gpu.GpuImageUsage;
 import net.vulkanmod.gpu.blaze3d.systems.GpuDevice;
-import net.vulkanmod.gpu.blaze3d.textures.AddressMode;
-import net.vulkanmod.gpu.blaze3d.textures.FilterMode;
+import net.vulkanmod.api.gpu.texture.AddressMode;
+import net.vulkanmod.api.gpu.texture.FilterMode;
 import net.vulkanmod.gpu.blaze3d.textures.GpuTexture;
-import net.vulkanmod.gpu.blaze3d.textures.TextureFormat;
+import net.vulkanmod.api.gpu.texture.TextureFormat;
 import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;

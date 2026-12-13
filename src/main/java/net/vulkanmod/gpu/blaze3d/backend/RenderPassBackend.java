@@ -4,8 +4,8 @@ import org.jetbrains.annotations.Nullable;
 import java.nio.ByteBuffer;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import net.vulkanmod.gpu.blaze3d.buffers.GpuBuffer;
-import net.vulkanmod.gpu.blaze3d.textures.GpuTextureView;
-import net.vulkanmod.gpu.blaze3d.pipeline.RenderPipeline;
+import net.vulkanmod.api.gpu.texture.GpuTextureView;
+import net.vulkanmod.api.gpu.pipeline.RenderPipeline;
 
 public interface RenderPassBackend {
     void enableScissor(int x, int y, int width, int height);

@@ -1,5 +1,6 @@
-package net.vulkanmod.gpu.blaze3d.systems;
+package net.vulkanmod.api.gpu.command;
 
+import org.jetbrains.annotations.ApiStatus;
 import com.mojang.blaze3d.systems.RenderSystem;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
@@ -13,6 +14,7 @@ import org.joml.Vector4fc;
  * {@code ColorModulator}, {@code ChunkOffset} (26.1: {@code ModelOffset}), {@code TextureMat} and
  * {@code LineWidth}. Values are copied, so later changes to the arguments do not affect a pass.
  */
+@ApiStatus.Experimental
 public record DynamicTransforms(Matrix4fc modelView, Vector4fc colorModulator, Vector3fc modelOffset,
                                 Matrix4fc textureMatrix, float lineWidth) {
     private static final Matrix4fc IDENTITY = new Matrix4f();

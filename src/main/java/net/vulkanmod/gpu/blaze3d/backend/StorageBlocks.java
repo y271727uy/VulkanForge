@@ -1,6 +1,6 @@
 package net.vulkanmod.gpu.blaze3d.backend;
 
-import net.vulkanmod.gpu.blaze3d.pipeline.RenderPipeline;
+import net.vulkanmod.api.gpu.pipeline.RenderPipeline;
 
 import java.util.LinkedHashSet;
 import java.util.List;

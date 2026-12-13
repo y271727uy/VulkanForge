@@ -1,5 +1,8 @@
-package net.vulkanmod.gpu.blaze3d.textures;
+package net.vulkanmod.api.gpu.texture;
 
+import org.jetbrains.annotations.ApiStatus;
+
+@ApiStatus.Experimental
 public enum TextureFormat {
     RGBA8(false, 4),
     DEPTH32F(true, 4),

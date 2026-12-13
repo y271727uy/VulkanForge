@@ -11,18 +11,14 @@ import java.nio.ByteBuffer;
  * A block of GPU-visible memory. Created and owned through {@link GpuDevice}; backends subclass it. Contents can
  * be replaced with {@link CommandEncoder#writeToBuffer} if the buffer has {@link #USAGE_COPY_DST}.
  */
-public abstract class GpuBuffer implements AutoCloseable {
-    public static final int USAGE_VERTEX = 1;
-    public static final int USAGE_INDEX = 1 << 1;
-    public static final int USAGE_COPY_DST = 1 << 2;
-    public static final int USAGE_MAP_READ = 1 << 3;
-    /** Readable by shaders as a storage buffer; requires {@link GpuDevice#supportsStorageBuffers()}. */
-    public static final int USAGE_STORAGE = 1 << 4;
-    /**
-     * Hint: rewritten often, typically every frame. Kept in memory the CPU writes directly, with one copy per frame
-     * in flight, so a rewrite costs a copy instead of a new allocation. Best written once per frame before its draws.
-     */
-    public static final int USAGE_STREAM = 1 << 5;
+public abstract class GpuBuffer implements net.vulkanmod.api.gpu.buffer.GpuBuffer {
+    /** The implementation behind a public buffer; every buffer is one. */
+    public static GpuBuffer of(net.vulkanmod.api.gpu.buffer.GpuBuffer buffer) {
+        if (buffer == null || buffer instanceof GpuBuffer) {
+            return (GpuBuffer) buffer;
+        }
+        throw new IllegalArgumentException("Not a VulkanMod GPU buffer: " + buffer);
+    }
 
     private final int usage;
     private final long size;

@@ -1,6 +1,7 @@
-package net.vulkanmod.gpu.blaze3d.pipeline;
+package net.vulkanmod.api.gpu.pipeline;
 
-import net.vulkanmod.gpu.blaze3d.shaders.UniformType;
+import org.jetbrains.annotations.ApiStatus;
+import net.vulkanmod.api.gpu.shader.UniformType;
 import java.util.ArrayList;
 import java.util.List;
 import com.mojang.blaze3d.vertex.VertexFormat;
@@ -25,6 +26,7 @@ import java.util.Optional;
  * @param legacy         how a pipeline adapting legacy rendering gets its program; see {@link Legacy}
  * @param shaderInstance the program of a {@link Legacy#SHADER} pipeline
  */
+@ApiStatus.Experimental
 public record RenderPipeline(
         ResourceLocation location,
         String shader,
@@ -50,6 +52,7 @@ public record RenderPipeline(
      * rendering set them, and are neither applied nor restored around the draw. Uniforms come from the shader
      * instance as legacy code left it, overridden only by a projection or transforms the pass sets explicitly.
      */
+    @ApiStatus.Internal
     public enum Legacy {
         /** An ordinary pipeline. */
         NONE,
@@ -119,6 +122,7 @@ public record RenderPipeline(
     }
 
     /** See {@link Legacy#SHADER}; prefer {@link LegacyPipelines#of}, which caches these. */
+    @ApiStatus.Internal
     public static RenderPipeline legacyShader(ResourceLocation location, ShaderInstance shader, VertexFormat format,
                                               VertexFormat.Mode mode) {
         return new RenderPipeline(location, shader.getName(), format, mode, Optional.empty(),
@@ -127,6 +131,7 @@ public record RenderPipeline(
     }
 
     /** See {@link Legacy#BOUND}. */
+    @ApiStatus.Internal
     public static RenderPipeline legacyBound(ResourceLocation location, VertexFormat format, VertexFormat.Mode mode) {
         return new RenderPipeline(location, null, format, mode, Optional.empty(),
                 DepthTestFunction.NO_DEPTH_TEST, false, false, false, false, null, null, Map.of(), Set.of(), List.of(),
@@ -136,7 +141,7 @@ public record RenderPipeline(
     private static final java.util.regex.Pattern SAMPLER_NAME = java.util.regex.Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
     private static final java.util.regex.Pattern NUMBERED_SAMPLER = java.util.regex.Pattern.compile("Sampler(?:[0-9]|1[01])");
 
-    @org.jetbrains.annotations.ApiStatus.Internal
+    @ApiStatus.Internal
     public static void validateSamplerName(String name) {
         if (name == null || !SAMPLER_NAME.matcher(name).matches()) {
             throw new IllegalArgumentException("Invalid sampler name: " + name);

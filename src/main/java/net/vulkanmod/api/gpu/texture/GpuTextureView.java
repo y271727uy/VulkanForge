@@ -1,8 +1,10 @@
-package net.vulkanmod.gpu.blaze3d.textures;
+package net.vulkanmod.api.gpu.texture;
 
+import org.jetbrains.annotations.ApiStatus;
 import java.util.Objects;
 
 /** A contiguous mip range. Render attachments use the view's base level. */
+@ApiStatus.Experimental
 public record GpuTextureView(GpuTexture texture, int baseMipLevel, int mipLevelCount) {
     public GpuTextureView {
         Objects.requireNonNull(texture, "texture");

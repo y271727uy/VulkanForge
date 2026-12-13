@@ -1,10 +1,10 @@
 package net.vulkanmod.gpu.blaze3d.vulkan;
 
-import net.vulkanmod.gpu.blaze3d.textures.AddressMode;
-import net.vulkanmod.gpu.blaze3d.textures.FilterMode;
+import net.vulkanmod.api.gpu.texture.AddressMode;
+import net.vulkanmod.api.gpu.texture.FilterMode;
 import net.vulkanmod.gpu.blaze3d.textures.GpuTexture;
-import net.vulkanmod.gpu.blaze3d.textures.GpuTextureView;
-import net.vulkanmod.gpu.blaze3d.textures.TextureFormat;
+import net.vulkanmod.api.gpu.texture.GpuTextureView;
+import net.vulkanmod.api.gpu.texture.TextureFormat;
 import net.vulkanmod.vulkan.Vulkan;
 import net.vulkanmod.vulkan.device.DeviceManager;
 import net.vulkanmod.vulkan.memory.MemoryManager;

@@ -1,7 +1,7 @@
 package net.vulkanmod.gpu.blaze3d.shaders;
 
-import net.vulkanmod.gpu.blaze3d.systems.DynamicTransforms;
-import net.vulkanmod.gpu.blaze3d.pipeline.RenderPipeline;
+import net.vulkanmod.api.gpu.command.DynamicTransforms;
+import net.vulkanmod.api.gpu.pipeline.RenderPipeline;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.client.Minecraft;

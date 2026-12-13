@@ -1,10 +1,11 @@
 package net.vulkanmod.gpu.blaze3d.systems;
 
+import net.vulkanmod.api.gpu.device.GpuDeviceInfo;
 import net.vulkanmod.gpu.blaze3d.buffers.GpuBuffer;
 import net.vulkanmod.gpu.blaze3d.textures.GpuTexture;
-import net.vulkanmod.gpu.blaze3d.textures.GpuTextureView;
-import net.vulkanmod.gpu.blaze3d.textures.TextureFormat;
-import net.vulkanmod.gpu.blaze3d.pipeline.RenderPipeline;
+import net.vulkanmod.api.gpu.texture.GpuTextureView;
+import net.vulkanmod.api.gpu.texture.TextureFormat;
+import net.vulkanmod.api.gpu.pipeline.RenderPipeline;
 import net.vulkanmod.gpu.blaze3d.pipeline.LegacyPipelines;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
@@ -24,6 +25,7 @@ import java.util.function.Supplier;
  */
 public final class GpuDevice {
     private static GpuDevice instance;
+    private static volatile boolean shutDown;
     private static volatile GpuDeviceInfo deviceInfo;
 
     private final GpuDeviceBackend backend;
@@ -64,11 +66,17 @@ public final class GpuDevice {
      * them and should be closed by them before this.
      */
     public static void shutdown() {
+        shutDown = true;
         if (instance != null) {
             instance.backend.close();
             instance = null;
         }
         // Keep immutable metadata for compatibility queries during the remaining shutdown callbacks.
+    }
+
+    /** Whether the renderer is up (Vulkan: device created) and the device has not been shut down. */
+    public static boolean isRunning() {
+        return !shutDown && (!BackendSelection.isVulkan() || net.vulkanmod.vulkan.Vulkan.getVkDevice() != null);
     }
 
     public static void registerShaderReloadListener(RegisterClientReloadListenersEvent event) {

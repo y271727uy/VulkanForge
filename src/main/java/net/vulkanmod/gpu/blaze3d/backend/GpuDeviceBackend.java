@@ -2,9 +2,9 @@ package net.vulkanmod.gpu.blaze3d.backend;
 
 import net.minecraft.server.packs.resources.ResourceProvider;
 import net.vulkanmod.gpu.blaze3d.buffers.GpuBuffer;
-import net.vulkanmod.gpu.blaze3d.pipeline.RenderPipeline;
+import net.vulkanmod.api.gpu.pipeline.RenderPipeline;
 import net.vulkanmod.gpu.blaze3d.textures.GpuTexture;
-import net.vulkanmod.gpu.blaze3d.textures.TextureFormat;
+import net.vulkanmod.api.gpu.texture.TextureFormat;
 import org.jetbrains.annotations.Nullable;
 
 import java.nio.ByteBuffer;
@@ -14,7 +14,7 @@ import java.util.function.Supplier;
 public interface GpuDeviceBackend {
     String getBackendName();
 
-    net.vulkanmod.gpu.blaze3d.systems.GpuDeviceInfo getDeviceInfo();
+    net.vulkanmod.api.gpu.device.GpuDeviceInfo getDeviceInfo();
 
     CommandEncoderBackend createCommandEncoder();
 

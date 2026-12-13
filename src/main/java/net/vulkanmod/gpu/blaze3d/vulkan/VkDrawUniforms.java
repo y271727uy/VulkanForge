@@ -1,7 +1,7 @@
 package net.vulkanmod.gpu.blaze3d.vulkan;
 
 import com.mojang.blaze3d.systems.RenderSystem;
-import net.vulkanmod.gpu.blaze3d.systems.DynamicTransforms;
+import net.vulkanmod.api.gpu.command.DynamicTransforms;
 import net.vulkanmod.vulkan.VRenderSystem;
 import net.vulkanmod.vulkan.util.MappedBuffer;
 import org.joml.Matrix4f;

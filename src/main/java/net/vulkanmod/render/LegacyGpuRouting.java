@@ -5,12 +5,12 @@ import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.vulkanmod.gpu.blaze3d.systems.CommandEncoder;
-import net.vulkanmod.gpu.blaze3d.systems.DynamicTransforms;
+import net.vulkanmod.api.gpu.command.DynamicTransforms;
 import net.vulkanmod.gpu.blaze3d.buffers.GpuBuffer;
 import net.vulkanmod.gpu.blaze3d.systems.GpuDevice;
 import net.vulkanmod.gpu.blaze3d.pipeline.LegacyPipelines;
 import net.vulkanmod.gpu.blaze3d.systems.RenderPass;
-import net.vulkanmod.gpu.blaze3d.pipeline.RenderPipeline;
+import net.vulkanmod.api.gpu.pipeline.RenderPipeline;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 

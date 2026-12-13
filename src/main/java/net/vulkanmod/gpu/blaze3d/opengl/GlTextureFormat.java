@@ -1,6 +1,6 @@
 package net.vulkanmod.gpu.blaze3d.opengl;
 
-import net.vulkanmod.gpu.blaze3d.textures.TextureFormat;
+import net.vulkanmod.api.gpu.texture.TextureFormat;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL30;
 

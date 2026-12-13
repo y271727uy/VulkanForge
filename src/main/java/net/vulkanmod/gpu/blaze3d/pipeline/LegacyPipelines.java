@@ -1,5 +1,6 @@
 package net.vulkanmod.gpu.blaze3d.pipeline;
 
+import net.vulkanmod.api.gpu.pipeline.RenderPipeline;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.resources.ResourceLocation;

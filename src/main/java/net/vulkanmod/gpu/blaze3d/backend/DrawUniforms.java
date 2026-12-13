@@ -1,7 +1,7 @@
 package net.vulkanmod.gpu.blaze3d.backend;
 
-import net.vulkanmod.gpu.blaze3d.systems.DynamicTransforms;
-import net.vulkanmod.gpu.blaze3d.shaders.UniformValue;
+import net.vulkanmod.api.gpu.command.DynamicTransforms;
+import net.vulkanmod.api.gpu.shader.UniformValue;
 import org.joml.Matrix4fc;
 
 import java.util.Map;
