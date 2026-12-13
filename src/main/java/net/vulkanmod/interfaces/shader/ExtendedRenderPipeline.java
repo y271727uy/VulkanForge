@@ -1,7 +1,7 @@
 package net.vulkanmod.interfaces.shader;
 
 import com.mojang.blaze3d.pipeline.RenderPipeline;
-import net.vulkanmod.render.engine.EGlProgram;
+import net.vulkanmod.legacy.engine.EGlProgram;
 import net.vulkanmod.vulkan.shader.GraphicsPipeline;
 
 public interface ExtendedRenderPipeline {

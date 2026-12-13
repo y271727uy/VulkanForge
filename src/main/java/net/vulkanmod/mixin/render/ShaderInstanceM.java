@@ -389,6 +389,6 @@ public abstract class ShaderInstanceM implements ShaderMixed {
         }
 
         ResourceLocation sourceLocation = ResourceLocation.tryBuild(shaderId.getNamespace(), "shaders/core/" + shaderId.getPath() + extension);
-        return net.vulkanmod.gpu.ShaderSources.loadSource(resourceProvider, sourceLocation);
+        return net.vulkanmod.gpu.blaze3d.shaders.ShaderSources.loadSource(resourceProvider, sourceLocation);
     }
 }

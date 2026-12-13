@@ -2,7 +2,7 @@ package net.vulkanmod.mixin.render.shader;
 
 import com.mojang.blaze3d.pipeline.RenderPipeline;
 import net.vulkanmod.interfaces.shader.ExtendedRenderPipeline;
-import net.vulkanmod.render.engine.EGlProgram;
+import net.vulkanmod.legacy.engine.EGlProgram;
 import net.vulkanmod.vulkan.shader.GraphicsPipeline;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;

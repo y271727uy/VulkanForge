@@ -48,7 +48,6 @@ Desktop.ini
 /skills-lock.json
 .claude/
 
-# Local runtime control files and generated source snapshots
 /bliss-*.properties.json
 /ice-userlike-*.properties.json
 /recover-aborted.properties.json

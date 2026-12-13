@@ -2,7 +2,7 @@ package net.vulkanmod.mixin.render;
 
 import net.vulkanmod.backend.BackendSelection;
 import net.vulkanmod.backend.VulkanStartFailure;
-import net.vulkanmod.gpu.GpuDevice;
+import net.vulkanmod.gpu.blaze3d.systems.GpuDevice;
 import net.vulkanmod.integration.opengl.GlCompatRuntime;
 import com.mojang.blaze3d.pipeline.RenderCall;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -12,7 +12,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.resources.ResourceLocation;
 import net.vulkanmod.gl.VkGlTexture;
-import net.vulkanmod.render.engine.VkGpuDevice;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.VRenderSystem;
 import net.vulkanmod.vulkan.texture.VTextureSelector;
@@ -67,7 +66,6 @@ public abstract class RenderSystemMixin {
                 throw new IllegalStateException("Simulated Vulkan start failure (-Dvulkanmod.devFailVulkanStart)");
             }
             VRenderSystem.initRenderer();
-            new VkGpuDevice(debugVerbosity, debugSync);
             apiDescription = GpuDevice.getDeviceInfo().implementationInformation();
 
             Renderer.initRenderer();

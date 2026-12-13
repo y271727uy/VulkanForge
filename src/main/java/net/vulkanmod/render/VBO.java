@@ -210,8 +210,8 @@ public class VBO {
 
         RenderSystem.assertOnRenderThread();
         RenderSystem.setShader(() -> shader);
-        net.vulkanmod.gpu.VanillaShaders.applyRenderSystemSamplers(shader);
-        net.vulkanmod.gpu.VanillaShaders.applyRenderSystemUniforms(shader);
+        net.vulkanmod.gpu.blaze3d.shaders.VanillaShaders.applyRenderSystemSamplers(shader);
+        net.vulkanmod.gpu.blaze3d.shaders.VanillaShaders.applyRenderSystemUniforms(shader);
         shader.apply();
 
         GraphicsPipeline graphicsPipeline = ShaderMixed.of(shader).getPipeline();

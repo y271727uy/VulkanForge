@@ -1,9 +1,10 @@
 package net.vulkanmod.vulkan.pass;
 
-import net.vulkanmod.integration.blaze3d.textures.GpuTexture;
-import net.vulkanmod.integration.blaze3d.textures.GpuTextureView;
-import net.vulkanmod.render.engine.VkGpuDevice;
-import net.vulkanmod.render.engine.VkGpuTexture;
+import net.vulkanmod.gl.VkGlTexture;
+import net.vulkanmod.gpu.blaze3d.systems.GpuDevice;
+import net.vulkanmod.gpu.blaze3d.textures.GpuTexture;
+import net.vulkanmod.gpu.blaze3d.textures.GpuTextureView;
+import net.vulkanmod.gpu.blaze3d.vulkan.VulkanTextures;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.framebuffer.Framebuffer;
 import net.vulkanmod.vulkan.framebuffer.RenderPass;
@@ -28,9 +29,10 @@ public class DefaultMainPass implements MainPass {
     private RenderPass mainRenderPass;
     private RenderPass auxRenderPass;
 
-    private GpuTexture[] colorAttachmentTextures;
-    private GpuTextureView[] colorAttachmentTextureViews;
-    private GpuTexture depthAttachmentTexture;
+    /** Borrowed GL names of the swapchain images, by image index; kept across resizes and retargeted. */
+    private int[] colorAttachmentGlIds = new int[0];
+    /** Borrowed GL name of the swapchain depth image; 0 = not allocated yet. */
+    private int depthAttachmentGlId;
     /** GL name aliasing the current swapchain image; allocated on first request (0 = none handed out). */
     private int colorAliasId;
 
@@ -180,22 +182,41 @@ public class DefaultMainPass implements MainPass {
 
     @Override
     public GpuTexture getColorAttachment() {
-        return this.colorAttachmentTextures[Renderer.getCurrentImage()];
+        VulkanImage image = currentColorImage();
+        return image == null ? null : VulkanTextures.texture(image);
     }
 
     @Override
     public GpuTextureView getColorAttachmentView() {
-        return this.colorAttachmentTextureViews[Renderer.getCurrentImage()];
+        GpuTexture texture = this.getColorAttachment();
+        return texture == null ? null : GpuDevice.get().createTextureView(texture);
     }
 
     @Override
     public GpuTexture getDepthAttachment() {
-        return this.depthAttachmentTexture;
+        VulkanImage image = Renderer.getInstance().getSwapChain().getDepthAttachment();
+        return image == null ? null : VulkanTextures.texture(image);
+    }
+
+    @Override
+    public int colorAttachmentGlId() {
+        int index = Renderer.getCurrentImage();
+        return index >= 0 && index < this.colorAttachmentGlIds.length && this.colorAttachmentGlIds[index] != 0
+                ? this.colorAttachmentGlIds[index] : -1;
+    }
+
+    @Override
+    public int depthAttachmentGlId() {
+        return this.depthAttachmentGlId != 0 ? this.depthAttachmentGlId : -1;
+    }
+
+    private static VulkanImage currentColorImage() {
+        var images = Renderer.getInstance().getSwapChain().getImages();
+        int index = Renderer.getCurrentImage();
+        return index >= 0 && index < images.size() ? images.get(index) : null;
     }
 
     private void createAttachmentTextures() {
-        VkGpuDevice device = getRenderDevice();
-
         SwapChain swapChain = Renderer.getInstance().getSwapChain();
         var swapChainImages = swapChain.getImages();
 
@@ -203,25 +224,27 @@ public class DefaultMainPass implements MainPass {
             return;
 
         int imageCount = swapChainImages.size();
-        this.colorAttachmentTextures = new GpuTexture[imageCount];
-        this.colorAttachmentTextureViews = new GpuTextureView[imageCount];
-
+        if (this.colorAttachmentGlIds.length != imageCount) {
+            this.colorAttachmentGlIds = java.util.Arrays.copyOf(this.colorAttachmentGlIds, imageCount);
+        }
         for (int i = 0; i < imageCount; ++i) {
-            VkGpuTexture attachmentTexture = device.gpuTextureFromVulkanImage(swapChainImages.get(i));
-            GpuTextureView attachmentTextureView = device.createTextureView(attachmentTexture);
-            this.colorAttachmentTextures[i] = attachmentTexture;
-            this.colorAttachmentTextureViews[i] = attachmentTextureView;
+            this.colorAttachmentGlIds[i] = bindGlName(this.colorAttachmentGlIds[i], swapChainImages.get(i));
         }
 
-        this.depthAttachmentTexture = device.gpuTextureFromVulkanImage(swapChain.getDepthAttachment());
+        this.depthAttachmentGlId = bindGlName(this.depthAttachmentGlId, swapChain.getDepthAttachment());
     }
 
-    private static VkGpuDevice getRenderDevice() {
-        VkGpuDevice device = VkGpuDevice.getActive();
-        if (device == null) {
-            throw new IllegalStateException("Unable to resolve Vulkan render device");
+    /**
+     * Points a GL name at a swapchain-owned image without taking ownership: deleting the name never frees the
+     * image. The name survives resizes, so GL code that cached it follows the recreated image.
+     */
+    private static int bindGlName(int id, VulkanImage image) {
+        if (id == 0) {
+            id = VkGlTexture.genTextureId();
+            VkGlTexture.bindBorrowedImage(id, image);
+        } else {
+            VkGlTexture.retargetBorrowed(id, image);
         }
-
-        return device;
+        return id;
     }
 }

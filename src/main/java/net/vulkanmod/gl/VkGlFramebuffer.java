@@ -1,8 +1,8 @@
 package net.vulkanmod.gl;
 
 import it.unimi.dsi.fastutil.ints.Int2ReferenceOpenHashMap;
-import net.vulkanmod.gpu.vulkan.VkTarget;
-import net.vulkanmod.gpu.vulkan.VulkanTextures;
+import net.vulkanmod.gpu.blaze3d.vulkan.VkTarget;
+import net.vulkanmod.gpu.blaze3d.vulkan.VulkanTextures;
 import net.vulkanmod.render.TargetGpuRouting;
 import net.vulkanmod.integration.opengl.*;
 import net.vulkanmod.vulkan.Renderer;
@@ -294,8 +294,8 @@ public class VkGlFramebuffer {
             view=image.getSubresourceView(type,aspect,ref.level,1,ref.layered?0:ref.layer,ref.layered?layers:1,VK_COMPONENT_SWIZZLE_IDENTITY,VK_COMPONENT_SWIZZLE_IDENTITY,VK_COMPONENT_SWIZZLE_IDENTITY,VK_COMPONENT_SWIZZLE_IDENTITY);}
         return new GlFramebufferPlan.Attachment(ref.type,ref.name,image,ref.textureTarget,ref.level,ref.layer,ref.layered,layers,width,height,samples,true,image==null?0:image.format,category(image),aspect,image==null?0:image.getId(),view,renderable);
     }
-    private static VulkanImage mainColor(){Renderer r=Renderer.getInstance();if(r==null)return null;if(r.getMainPass()!=null&&r.getMainPass().getColorAttachment() instanceof net.vulkanmod.render.engine.VkGpuTexture t)return t.getVulkanImage();return r.getSwapChain()==null?null:r.getSwapChain().getColorAttachment();}
-    private static VulkanImage mainDepth(){Renderer r=Renderer.getInstance();if(r==null)return null;if(r.getMainPass()!=null&&r.getMainPass().getDepthAttachment() instanceof net.vulkanmod.render.engine.VkGpuTexture t)return t.getVulkanImage();return r.getSwapChain()==null?null:r.getSwapChain().getDepthAttachment();}
+    private static VulkanImage mainColor(){Renderer r=Renderer.getInstance();if(r==null)return null;if(r.getMainPass()!=null&&r.getMainPass().getColorAttachment()!=null)return VulkanTextures.image(r.getMainPass().getColorAttachment());return r.getSwapChain()==null?null:r.getSwapChain().getColorAttachment();}
+    private static VulkanImage mainDepth(){Renderer r=Renderer.getInstance();if(r==null)return null;if(r.getMainPass()!=null&&r.getMainPass().getDepthAttachment()!=null)return VulkanTextures.image(r.getMainPass().getDepthAttachment());return r.getSwapChain()==null?null:r.getSwapChain().getDepthAttachment();}
     private static GlFramebufferPlan.Attachment defaultAttachment(VulkanImage image,boolean views){
         if(image==null)return null;long view=views?image.getSubresourceView(VK_IMAGE_VIEW_TYPE_2D,image.aspect,0,1,0,1,VK_COMPONENT_SWIZZLE_IDENTITY,VK_COMPONENT_SWIZZLE_IDENTITY,VK_COMPONENT_SWIZZLE_IDENTITY,VK_COMPONENT_SWIZZLE_IDENTITY):0;
         return new GlFramebufferPlan.Attachment(0x1702,1,image,0xDE1,0,0,false,1,image.width,image.height,image.samples==1?0:image.samples,true,image.format,category(image),image.aspect,image.getId(),view,true);

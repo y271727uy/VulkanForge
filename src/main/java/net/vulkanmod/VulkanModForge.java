@@ -2,7 +2,7 @@ package net.vulkanmod;
 
 import net.vulkanmod.backend.BackendFallbackNotice;
 import net.vulkanmod.backend.BackendSelection;
-import net.vulkanmod.gpu.GpuDevice;
+import net.vulkanmod.gpu.blaze3d.systems.GpuDevice;
 import org.apache.logging.log4j.LogManager;
 
 import net.minecraft.client.gui.screens.MenuScreens;

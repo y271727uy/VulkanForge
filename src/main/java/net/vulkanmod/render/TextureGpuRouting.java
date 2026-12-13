@@ -2,10 +2,10 @@ package net.vulkanmod.render;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.vulkanmod.backend.BackendSelection;
-import net.vulkanmod.gpu.CommandEncoder;
-import net.vulkanmod.gpu.GpuDevice;
-import net.vulkanmod.gpu.GpuTexture;
-import net.vulkanmod.gpu.vulkan.VulkanTextures;
+import net.vulkanmod.gpu.blaze3d.systems.CommandEncoder;
+import net.vulkanmod.gpu.blaze3d.systems.GpuDevice;
+import net.vulkanmod.gpu.blaze3d.textures.GpuTexture;
+import net.vulkanmod.gpu.blaze3d.vulkan.VulkanTextures;
 import net.vulkanmod.vulkan.texture.VulkanImage;
 import org.lwjgl.system.MemoryUtil;
 

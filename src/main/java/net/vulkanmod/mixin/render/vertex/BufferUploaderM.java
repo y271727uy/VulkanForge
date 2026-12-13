@@ -46,8 +46,8 @@ public class BufferUploaderM {
                 return;
             }
 
-            net.vulkanmod.gpu.VanillaShaders.applyRenderSystemSamplers(shader);
-            net.vulkanmod.gpu.VanillaShaders.applyRenderSystemUniforms(shader);
+            net.vulkanmod.gpu.blaze3d.shaders.VanillaShaders.applyRenderSystemSamplers(shader);
+            net.vulkanmod.gpu.blaze3d.shaders.VanillaShaders.applyRenderSystemUniforms(shader);
             shader.apply();
 
             GraphicsPipeline pipeline = ShaderMixed.of(shader).getPipeline();

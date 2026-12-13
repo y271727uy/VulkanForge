@@ -1,0 +1,180 @@
+package net.vulkanmod.gpu.blaze3d.systems;
+
+import net.vulkanmod.gpu.blaze3d.buffers.GpuBuffer;
+import net.vulkanmod.gpu.blaze3d.textures.GpuTexture;
+import net.vulkanmod.gpu.blaze3d.textures.GpuTextureView;
+import net.vulkanmod.gpu.blaze3d.textures.TextureFormat;
+import net.vulkanmod.gpu.blaze3d.pipeline.RenderPipeline;
+import net.vulkanmod.gpu.blaze3d.pipeline.LegacyPipelines;
+import com.mojang.blaze3d.systems.RenderSystem;
+import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
+import net.minecraftforge.client.event.RegisterClientReloadListenersEvent;
+import net.vulkanmod.backend.BackendSelection;
+import net.vulkanmod.gpu.blaze3d.backend.GpuDeviceBackend;
+import org.jetbrains.annotations.Nullable;
+import org.lwjgl.system.MemoryUtil;
+
+import java.nio.ByteBuffer;
+import java.util.Objects;
+import java.util.function.Supplier;
+
+/**
+ * Entry point of the backend-neutral GPU API. The backend follows the cold backend switch and is fixed for the
+ * session; call {@link #get()} on the render thread once the renderer is initialised.
+ */
+public final class GpuDevice {
+    private static GpuDevice instance;
+    private static volatile GpuDeviceInfo deviceInfo;
+
+    private final GpuDeviceBackend backend;
+
+    private GpuDevice(GpuDeviceBackend backend) {
+        this.backend = backend;
+    }
+
+    /** Queries metadata on the render thread without constructing a resource backend. */
+    public static GpuDeviceInfo getDeviceInfo() {
+        if (deviceInfo == null) {
+            RenderSystem.assertOnRenderThread();
+            deviceInfo = instance != null ? instance.backend.getDeviceInfo()
+                    : BackendSelection.isVulkan()
+                    ? net.vulkanmod.gpu.blaze3d.vulkan.VkDeviceBackend.readDeviceInfo()
+                    : net.vulkanmod.gpu.blaze3d.opengl.GlDeviceBackend.readDeviceInfo();
+        }
+        return deviceInfo;
+    }
+
+    /** Does not initialise a device or query a context; early compatibility queries can remain empty. */
+    public static @Nullable GpuDeviceInfo getDeviceInfoIfInitialized() {
+        return deviceInfo;
+    }
+
+    public static GpuDevice get() {
+        RenderSystem.assertOnRenderThread();
+        if (instance == null) {
+            instance = new GpuDevice(BackendSelection.isVulkan()
+                    ? new net.vulkanmod.gpu.blaze3d.vulkan.VkDeviceBackend()
+                    : new net.vulkanmod.gpu.blaze3d.opengl.GlDeviceBackend());
+        }
+        return instance;
+    }
+
+    /**
+     * Releases the backend's own objects at renderer shutdown. Textures and buffers belong to whoever created
+     * them and should be closed by them before this.
+     */
+    public static void shutdown() {
+        if (instance != null) {
+            instance.backend.close();
+            instance = null;
+        }
+        // Keep immutable metadata for compatibility queries during the remaining shutdown callbacks.
+    }
+
+    public static void registerShaderReloadListener(RegisterClientReloadListenersEvent event) {
+        event.registerReloadListener((ResourceManagerReloadListener) resources -> {
+            LegacyPipelines.clear();
+            if (instance != null) {
+                RenderSystem.assertOnRenderThread();
+                instance.backend.reloadShaders(resources);
+            }
+        });
+    }
+
+    /** Compiles a custom pipeline before a caller starts work that needs it. */
+    public boolean preparePipeline(RenderPipeline pipeline) {
+        RenderSystem.assertOnRenderThread();
+        return !pipeline.isCustom() || this.backend.preparePipeline(pipeline);
+    }
+
+    /** Releases a custom pipeline if it was compiled by the current device. */
+    public static void discardPipeline(RenderPipeline pipeline) {
+        if (instance != null && pipeline.isCustom()) {
+            RenderSystem.assertOnRenderThread();
+            instance.backend.discardPipeline(pipeline);
+        }
+    }
+
+    public String getBackendName() {
+        return this.backend.getBackendName();
+    }
+
+    public CommandEncoder createCommandEncoder() {
+        return new CommandEncoder(this.backend, this.backend.createCommandEncoder());
+    }
+
+    public GpuTexture createTexture(@Nullable String label, int usage, TextureFormat format, int width, int height) {
+        return this.createTexture(label, usage, format, width, height, 1);
+    }
+
+    public GpuTexture createTexture(@Nullable String label, int usage, TextureFormat format,
+                                    int width, int height, int mipLevels) {
+        Objects.requireNonNull(format, "format");
+        if (usage == 0) {
+            throw new IllegalArgumentException("Texture usage must not be empty");
+        }
+        if (width <= 0 || height <= 0) {
+            throw new IllegalArgumentException("Texture size must be positive: " + width + "x" + height);
+        }
+        int maxLevels = Integer.SIZE - Integer.numberOfLeadingZeros(Math.max(width, height));
+        if (mipLevels <= 0 || mipLevels > maxLevels) {
+            throw new IllegalArgumentException("Expected 1.." + maxLevels + " mip levels, got " + mipLevels);
+        }
+        if (!this.backend.supportsTexture(format, usage, width, height, mipLevels)) {
+            throw new IllegalArgumentException(this.getBackendName() + " cannot create " + format + " texture "
+                    + width + "x" + height + " with " + mipLevels + " mip levels and usage " + usage);
+        }
+        return this.backend.createTexture(label != null ? label : "unnamed", usage, format, width, height, mipLevels);
+    }
+
+    public GpuTextureView createTextureView(GpuTexture texture) {
+        return this.createTextureView(texture, 0, texture.mipLevels());
+    }
+
+    public GpuTextureView createTextureView(GpuTexture texture, int baseMipLevel, int mipLevelCount) {
+        return new GpuTextureView(texture, baseMipLevel, mipLevelCount);
+    }
+
+    /**
+     * Whether pipelines may declare storage buffers ({@code layout(std430) buffer} blocks). Always true on Vulkan;
+     * OpenGL needs 4.3. Callers using them should keep a path for devices without.
+     */
+    public boolean supportsStorageBuffers() {
+        return this.backend.supportsStorageBuffers();
+    }
+
+    public boolean supportsDebugGroups() {
+        return this.backend.supportsDebugGroups();
+    }
+
+    public GpuBuffer createBuffer(@Nullable Supplier<String> label, int usage, ByteBuffer data) {
+        if (usage == 0) {
+            throw new IllegalArgumentException("Buffer usage must not be empty");
+        }
+        if ((usage & GpuBuffer.USAGE_MAP_READ) != 0
+                && (usage & (GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_INDEX | GpuBuffer.USAGE_STORAGE
+                        | GpuBuffer.USAGE_STREAM)) != 0) {
+            throw new IllegalArgumentException("USAGE_MAP_READ buffers cannot be used for drawing");
+        }
+        if ((usage & GpuBuffer.USAGE_STORAGE) != 0 && !this.backend.supportsStorageBuffers()) {
+            throw new IllegalArgumentException(this.getBackendName() + " does not support storage buffers");
+        }
+        if (!data.hasRemaining()) {
+            throw new IllegalArgumentException("Buffer data must not be empty");
+        }
+        return this.backend.createBuffer(label, usage, data);
+    }
+
+    /** A zero-filled buffer, typically filled later with {@link CommandEncoder#writeToBuffer}. */
+    public GpuBuffer createBuffer(@Nullable Supplier<String> label, int usage, int size) {
+        if (size <= 0) {
+            throw new IllegalArgumentException("Buffer size must be positive: " + size);
+        }
+        ByteBuffer zeroes = MemoryUtil.memCalloc(size);
+        try {
+            return this.createBuffer(label, usage, zeroes);
+        } finally {
+            MemoryUtil.memFree(zeroes);
+        }
+    }
+}

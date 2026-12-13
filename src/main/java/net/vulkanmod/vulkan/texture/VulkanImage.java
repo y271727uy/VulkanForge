@@ -773,7 +773,7 @@ public class VulkanImage {
         image.lastTransitionToLayout = newLayout;
     }
 
-    /** The GPU API's wrapper of this image, see {@code net.vulkanmod.gpu.vulkan.VulkanTextures#texture}. */
+    /** The GPU API's wrapper of this image, see {@code net.vulkanmod.gpu.blaze3d.vulkan.VulkanTextures#texture}. */
     private Object gpuTexture;
 
     public Object gpuTexture() {

@@ -6,7 +6,6 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import net.vulkanmod.gl.VkGlFramebuffer;
 import net.vulkanmod.gl.VkGlTexture;
 import net.vulkanmod.render.TargetGpuRouting;
-import net.vulkanmod.render.engine.VkGpuTexture;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.pass.MainPass;
 import net.vulkanmod.vulkan.texture.ImageUtil;
@@ -360,10 +359,8 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
             MainPass mainPass = Renderer.getInstance().getMainPass();
             int stable = mainPass.stableColorTextureId();
             if (stable > 0) return stable;
-            var attachment = mainPass.getColorAttachment();
-            if (attachment instanceof VkGpuTexture vkGpuTexture) {
-                return vkGpuTexture.glId();
-            }
+            int id = mainPass.colorAttachmentGlId();
+            if (id > 0) return id;
         }
 
         return this.colorTextureId;
@@ -377,10 +374,8 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
     public int getDepthTextureId() {
         if (this.vulkanmod$primaryMain) {
             MainPass mainPass = Renderer.getInstance().getMainPass();
-            var attachment = mainPass.getDepthAttachment();
-            if (attachment instanceof VkGpuTexture vkGpuTexture) {
-                return vkGpuTexture.glId();
-            }
+            int id = mainPass.depthAttachmentGlId();
+            if (id > 0) return id;
         }
 
         return this.depthBufferId;

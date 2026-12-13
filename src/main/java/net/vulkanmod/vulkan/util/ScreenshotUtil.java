@@ -1,20 +1,18 @@
 package net.vulkanmod.vulkan.util;
 
-import net.vulkanmod.integration.blaze3d.buffers.GpuBuffer;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.platform.NativeImage;
-import net.vulkanmod.integration.blaze3d.systems.CommandEncoder;
-import net.vulkanmod.integration.blaze3d.textures.GpuTexture;
-import net.vulkanmod.integration.blaze3d.textures.TextureFormat;
 import net.vulkanmod.integration.minecraft.util.ARGB;
 import net.vulkanmod.gl.VkGlTexture;
-import net.vulkanmod.render.engine.VkGpuDevice;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.framebuffer.Framebuffer;
+import net.vulkanmod.vulkan.texture.ImageUtil;
 import net.vulkanmod.vulkan.texture.VulkanImage;
 import org.lwjgl.vulkan.VK10;
 
 public abstract class ScreenshotUtil {
+    /** Screenshots read 4-byte RGBA/BGRA pixels. */
+    private static final int PIXEL_SIZE = 4;
 
     public static NativeImage takeScreenshot(RenderTarget renderTarget) {
         return takeScreenshot(renderTarget, 1);
@@ -50,8 +48,7 @@ public abstract class ScreenshotUtil {
     public static NativeImage takeScreenshot(VulkanImage vulkanImage, int width, int height, int mipLevel, boolean flushRenderer) {
         if (net.vulkanmod.render.TextureGpuRouting.active(vulkanImage, false)) {
             // The API readback submits the frame recorded so far, as flushRenderer does.
-            int pixelSize = TextureFormat.RGBA8.pixelSize();
-            java.nio.ByteBuffer pixels = org.lwjgl.system.MemoryUtil.memAlloc(width * height * pixelSize);
+            java.nio.ByteBuffer pixels = org.lwjgl.system.MemoryUtil.memAlloc(width * height * PIXEL_SIZE);
             try {
                 net.vulkanmod.render.TextureGpuRouting.read(vulkanImage, 0, 0, 0, width, height,
                         org.lwjgl.system.MemoryUtil.memAddress(pixels));
@@ -60,50 +57,31 @@ public abstract class ScreenshotUtil {
                 org.lwjgl.system.MemoryUtil.memFree(pixels);
             }
         }
-        GpuTexture gpuTexture = vulkanImage != null
-                ? getRenderDevice().gpuTextureFromVulkanImage(vulkanImage)
-                : null;
-        if (gpuTexture == null) {
+        if (vulkanImage == null) {
             throw new IllegalStateException("Tried to capture screenshot of an incomplete framebuffer");
-        } else {
-            // Need to submit and wait cmds if screenshot was requested
-            // before the end of the frame
-            Renderer renderer = Renderer.getInstance();
-            if (flushRenderer && renderer != null) {
-                renderer.flushCmds();
-            }
+        }
 
-            int pixelSize = TextureFormat.RGBA8.pixelSize();
-            VkGpuDevice device = getRenderDevice();
-            GpuBuffer gpuBuffer = device
-                                              .createBuffer(() -> "Screenshot buffer", 9, width * height * pixelSize);
-            CommandEncoder commandEncoder = device.createCommandEncoder();
-            NativeImage[] captured = new NativeImage[1];
-            commandEncoder.copyTextureToBuffer(gpuTexture, gpuBuffer, 0, () -> {
-                try (GpuBuffer.MappedView readView = commandEncoder.mapBuffer(gpuBuffer, true, false)) {
-                    NativeImage nativeImage = toNativeImage(readView.data(), width, height, mipLevel,
-                            vulkanImage.format == VK10.VK_FORMAT_B8G8R8A8_UNORM);
-                    captured[0] = nativeImage;
-                }
+        // Need to submit and wait cmds if screenshot was requested
+        // before the end of the frame
+        Renderer renderer = Renderer.getInstance();
+        if (flushRenderer && renderer != null) {
+            renderer.flushCmds();
+        }
 
-                try {
-                    gpuBuffer.close();
-                } catch (Exception e) {
-                    throw new RuntimeException("Failed to close screenshot buffer", e);
-                }
-            }, 0);
-
-            if (captured[0] == null) {
-                throw new IllegalStateException("Screenshot capture did not produce an image");
-            }
-
-            return captured[0];
+        // Native copy: swapchain images usually lack TRANSFER_SRC usage, which the GPU API's readTexture
+        // validates; the GPU API route is TextureGpuRouting above.
+        java.nio.ByteBuffer pixels = org.lwjgl.system.MemoryUtil.memAlloc(width * height * PIXEL_SIZE);
+        try {
+            ImageUtil.downloadRegion(vulkanImage, 0, 0, 0, width, height, org.lwjgl.system.MemoryUtil.memAddress(pixels));
+            return toNativeImage(pixels, width, height, mipLevel, vulkanImage.format == VK10.VK_FORMAT_B8G8R8A8_UNORM);
+        } finally {
+            org.lwjgl.system.MemoryUtil.memFree(pixels);
         }
     }
 
     /** Opaque RGBA image from tightly packed 4-byte pixels; {@code mipLevel} > 1 box-filters that many pixels. */
     private static NativeImage toNativeImage(java.nio.ByteBuffer data, int width, int height, int mipLevel, boolean isBgraFormat) {
-        int pixelSize = TextureFormat.RGBA8.pixelSize();
+        int pixelSize = PIXEL_SIZE;
         NativeImage nativeImage = new NativeImage(width, height, false);
 
         int size = mipLevel * mipLevel;
@@ -144,14 +122,5 @@ public abstract class ScreenshotUtil {
         }
 
         return nativeImage;
-    }
-
-    private static VkGpuDevice getRenderDevice() {
-        VkGpuDevice device = VkGpuDevice.getActive();
-        if (device == null) {
-            throw new IllegalStateException("Unable to resolve Vulkan render device");
-        }
-
-        return device;
     }
 }

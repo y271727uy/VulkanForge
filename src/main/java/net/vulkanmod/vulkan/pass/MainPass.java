@@ -1,7 +1,7 @@
 package net.vulkanmod.vulkan.pass;
 
-import net.vulkanmod.integration.blaze3d.textures.GpuTexture;
-import net.vulkanmod.integration.blaze3d.textures.GpuTextureView;
+import net.vulkanmod.gpu.blaze3d.textures.GpuTexture;
+import net.vulkanmod.gpu.blaze3d.textures.GpuTextureView;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VkCommandBuffer;
 
@@ -59,6 +59,16 @@ public interface MainPass {
      * images rotate per frame, so a per-image name would pin that code to one image.
      */
     default int stableColorTextureId() {
+        return -1;
+    }
+
+    /** GL texture name of the current swapchain image's color attachment, or -1. */
+    default int colorAttachmentGlId() {
+        return -1;
+    }
+
+    /** GL texture name of the main depth attachment, or -1. */
+    default int depthAttachmentGlId() {
         return -1;
     }
 
