@@ -15,7 +15,10 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiPredicate;
 import java.util.stream.Stream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 /**
  * Finds every class in a mod file that references GL, without loading or executing anything. Mixin classes whose
@@ -59,6 +62,71 @@ public final class GlCandidateScanner {
             scanClass(Files.readAllBytes(file), candidates, mixinExcluded, excluded);
         }
         return new Result(candidates, mixinExcluded, excluded, classes);
+    }
+
+    /**
+     * Same result as {@link #scan(Path)} on the root of a SecureJar that wraps exactly this jar file with this path
+     * filter (FML gives every mod jar one, normally {@code (root, p) -> true}; it is applied per entry exactly as the
+     * union file system does, so a directory it rejects hides everything below it),
+     * but read straight from the zip index: walking the union file system reads every entry's attributes from its
+     * local header, which made this scan the slowest part of launch. Returns null when an entry name is one the union
+     * file system would normalise (absolute, empty or dot segments, backslashes); the caller then uses {@link #scan(Path)}.
+     */
+    public Result scanJar(Path jarFile, BiPredicate<String, String> pathFilter) throws IOException {
+        PathFilterCheck visible = new PathFilterCheck(jarFile, pathFilter);
+        Set<String> candidates = new LinkedHashSet<>();
+        Map<String, String> mixinExcluded = new LinkedHashMap<>();
+        Map<String, String> excluded = new LinkedHashMap<>();
+        int classes = 0;
+        try (ZipFile zip = new ZipFile(jarFile.toFile())) {
+            List<? extends ZipEntry> entries = zip.stream().toList();
+            for (ZipEntry entry : entries) {
+                if (!isPlainEntryName(entry.getName())) return null;
+            }
+            for (ZipEntry entry : entries) {
+                String relative = entry.getName();
+                if (entry.isDirectory() || !relative.endsWith(".class")) continue;
+                if (relative.startsWith("META-INF/") || relative.endsWith("module-info.class")) continue;
+                if (!visible.test(relative)) continue;
+                classes++;
+                byte[] bytes;
+                try (var in = zip.getInputStream(entry)) {
+                    bytes = in.readAllBytes();
+                }
+                scanClass(bytes, candidates, mixinExcluded, excluded);
+            }
+        }
+        return new Result(candidates, mixinExcluded, excluded, classes);
+    }
+
+    /** Mirrors UnionFileSystem.testFilter for a jar base path: entry without leading '/', directories with trailing '/'. */
+    static final class PathFilterCheck {
+        private final BiPredicate<String, String> filter;
+        private final String base;
+        private final Map<String, Boolean> dirs = new java.util.HashMap<>();
+
+        PathFilterCheck(Path basePath, BiPredicate<String, String> filter) {
+            this.filter = filter;
+            String b = basePath.toString().replace('\\', '/');
+            this.base = b.length() > 1 && b.startsWith("/") ? b.substring(1) : b;
+        }
+
+        boolean test(String file) {
+            if (filter == null) return true;
+            for (int slash = file.indexOf('/'); slash > 0; slash = file.indexOf('/', slash + 1)) {
+                String dir = file.substring(0, slash + 1);
+                if (!dirs.computeIfAbsent(dir, d -> filter.test(d, base))) return false;
+            }
+            return filter.test(file, base);
+        }
+    }
+
+    static boolean isPlainEntryName(String name) {
+        if (name.isEmpty() || name.charAt(0) == '/' || name.indexOf('\\') >= 0 || name.contains("//")) return false;
+        for (String segment : name.split("/")) {
+            if (segment.equals(".") || segment.equals("..")) return false;
+        }
+        return true;
     }
 
     /** Classifies one class file; public for isolated tests. */
