@@ -322,12 +322,16 @@ public final class GlQueryObjects {
     private static Long read(Query query, boolean settled) {
         if (query.target == TF_PRIMITIVES_WRITTEN) return 0L;
         if (query.target == TIMESTAMP || query.target == TIME_ELAPSED) {
-            // A stamp that was never written or never executed: pending until settled, then the result is 0.
+            // A missing timestamp is not a GPU measurement. Keep the query pending for a retry.
+            if (query.target == TIMESTAMP) {
+                Long stamp = query.endPending ? null : stampValue(query.endStamp);
+                if (stamp != null) return nanos(stamp & counterMask());
+                if (settled) throw new IllegalStateException("GPU timestamp unavailable after frame sync");
+                return null;
+            }
             Long end = query.endPending ? null : stampValue(query.endStamp);
-            Long begin = query.target == TIMESTAMP ? Long.valueOf(0L)
-                    : query.beginPending ? null : stampValue(query.beginStamp);
+            Long begin = query.beginPending ? null : stampValue(query.beginStamp);
             if (end == null || begin == null) return settled ? 0L : null;
-            if (query.target == TIMESTAMP) return nanos(end & counterMask());
             return nanos((end - begin) & counterMask());
         }
         long total = 0;

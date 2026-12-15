@@ -56,3 +56,13 @@ tasks.named('jar', Jar).configure {
         )
     }
 }
+
+// Offline verification only. Neither the game nor the fixture is packaged into the service.
+sourceSets.test.compileClasspath += sourceSets.main.compileClasspath + rootProject.sourceSets.main.output.classesDirs + rootProject.sourceSets.main.compileClasspath
+tasks.register('verifyGl33', JavaExec) {
+    dependsOn testClasses, rootProject.tasks.named('compileJava')
+    classpath = sourceSets.test.output + sourceSets.test.compileClasspath
+    mainClass = 'net.vulkanmod.integration.opengl.Gl33Check'
+    jvmArgs '-Xverify:all'
+    if (project.hasProperty('dhJar')) args rootProject.file(project.property('dhJar'))
+}

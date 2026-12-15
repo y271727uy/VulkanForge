@@ -234,6 +234,15 @@ public final class GlCoreFunctions {
     public static void glStencilOp(int fail, int depthFail, int pass) { GlCompatFunctions.stencilOp(fail, depthFail, pass); }
 
 
+    // The shader modulator is the closest available equivalent of the fixed-function current color.
+    public static void glColor4f(float red, float green, float blue, float alpha) {
+        com.mojang.blaze3d.systems.RenderSystem.setShaderColor(red, green, blue, alpha);
+    }
+
+    public static void glFogf(int pname, float param) {
+        net.vulkanmod.vulkan.VRenderSystem.getCompatState().fogf(pname, param);
+    }
+
     /** Hints are advisory in GL: an implementation may ignore any valid hint. Only the mode is validated. */
     public static void glHint(int target, int mode) {
         if (mode != GL_DONT_CARE && mode != GL_FASTEST && mode != GL_NICEST) error(GlCompatErrors.GL_INVALID_ENUM);

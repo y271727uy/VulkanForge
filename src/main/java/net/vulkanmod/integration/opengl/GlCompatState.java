@@ -115,12 +115,54 @@ public final class GlCompatState {
     private int unpackSkipRows;
     private int packImageHeight, unpackImageHeight, packSkipImages, unpackSkipImages;
 
+    // Minecraft shaders consume start/end. The other legacy parameters are queryable state only:
+    // FogShape describes distance geometry, not GL_EXP / GL_EXP2 attenuation.
+    private int fogMode, fogSource;
+    private float fogDensity, fogIndex;
+
+    void fogf(int pname, float value) {
+        switch (pname) {
+            case GL11.GL_FOG_START -> com.mojang.blaze3d.systems.RenderSystem.setShaderFogStart(value);
+            case GL11.GL_FOG_END -> com.mojang.blaze3d.systems.RenderSystem.setShaderFogEnd(value);
+            case GL11.GL_FOG_INDEX -> fogIndex = value;
+            case GL11.GL_FOG_DENSITY -> {
+                if (value < 0) errors.record(GlCompatErrors.GL_INVALID_VALUE);
+                else fogDensity = value;
+            }
+            case GL11.GL_FOG_MODE -> {
+                if (value == GL11.GL_LINEAR || value == GL11.GL_EXP || value == GL11.GL_EXP2) fogMode = (int) value;
+                else errors.record(GlCompatErrors.GL_INVALID_ENUM);
+            }
+            case 0x8450 -> { // GL_FOG_COORDINATE_SOURCE: GL_FOG_COORDINATE or GL_FRAGMENT_DEPTH
+                if (value == 0x8451 || value == 0x8452) fogSource = (int) value;
+                else errors.record(GlCompatErrors.GL_INVALID_ENUM);
+            }
+            default -> errors.record(GlCompatErrors.GL_INVALID_ENUM);
+        }
+    }
+
+    GlQueryValues legacyFog(int pname) {
+        return switch (pname) {
+            case GL11.GL_FOG_START -> GlQueryValues.real(com.mojang.blaze3d.systems.RenderSystem.getShaderFogStart());
+            case GL11.GL_FOG_END -> GlQueryValues.real(com.mojang.blaze3d.systems.RenderSystem.getShaderFogEnd());
+            case GL11.GL_FOG_INDEX -> GlQueryValues.real(fogIndex);
+            case GL11.GL_FOG_DENSITY -> GlQueryValues.real(fogDensity);
+            case GL11.GL_FOG_MODE -> GlQueryValues.integers(fogMode);
+            case 0x8450 -> GlQueryValues.integers(fogSource);
+            default -> throw new IllegalArgumentException("Not a scalar fog parameter: " + pname);
+        };
+    }
+
     public GlCompatState() {
         reset();
     }
 
     /** Restores the renderer's verified initial state, including its pre-existing blend default. */
     public void reset() {
+        fogMode = GL11.GL_EXP;
+        fogSource = 0x8452; // GL_FRAGMENT_DEPTH
+        fogDensity = 1.0f;
+        fogIndex = 0.0f;
         errors.clear();
         samplers = new net.vulkanmod.gl.GlSamplerObjects(MAX_TEXTURE_UNITS, errors::record, this::markDrawStateChanged);
         vertexAttributes = new GlVertexAttributeConstants(16, errors::record, this::markDrawStateChanged);

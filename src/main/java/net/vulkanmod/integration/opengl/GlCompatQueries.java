@@ -20,6 +20,12 @@ public final class GlCompatQueries {
         var s=VRenderSystem.getCompatState();
         if(pname>=0x8825&&pname<0x8825+s.maxDrawBuffers())return ints(VkGlFramebuffer.getDrawBuffer(pname-0x8825));
         switch(pname){
+            case GL11.GL_CURRENT_COLOR: {
+                float[] color = com.mojang.blaze3d.systems.RenderSystem.getShaderColor();
+                return GlQueryValues.normalized(color[0], color[1], color[2], color[3]);
+            }
+            case GL11.GL_FOG_START, GL11.GL_FOG_END, GL11.GL_FOG_DENSITY, GL11.GL_FOG_MODE,
+                    GL11.GL_FOG_INDEX, 0x8450: return s.legacyFog(pname);
             case 0x86A3:{int[] formats=VkGlTexture.compressedTextureFormats();long[] out=new long[formats.length];for(int i=0;i<out.length;i++)out[i]=formats[i];return ints(out);}
             case 0x86A2:return ints(VkGlTexture.compressedTextureFormats().length);
             case 0x8D57:{int n=VkGlRenderbuffer.maxSamples();return n<=0?null:ints(n);}

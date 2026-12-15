@@ -160,6 +160,9 @@ public final class GlCallsiteDispatch {
             java.util.Map.entry("glGenRenderbuffers", new Counters()),
             java.util.Map.entry("glGenSamplers", new Counters()),
             java.util.Map.entry("glGenTextures", new Counters()),
+            java.util.Map.entry("glColor4f", new Counters()),
+            java.util.Map.entry("glFogf", new Counters()),
+            java.util.Map.entry("glVertexAttribIPointerEXT", new Counters()),
             java.util.Map.entry("glGenVertexArrays", new Counters()),
             java.util.Map.entry("glGenerateMipmap", new Counters()),
             java.util.Map.entry("glGenerateTextureMipmap", new Counters()),
@@ -4130,6 +4133,18 @@ public final class GlCallsiteDispatch {
 
     public static void glDrawElementsInstancedBaseVertexBaseInstance(int mode, int type, java.nio.ByteBuffer indices, int primcount, int basevertex, int baseinstance) {
         runService("glDrawElementsInstancedBaseVertexBaseInstance", () -> GlCoreFunctions.glDrawElementsInstancedBaseVertexBaseInstance(mode, type, indices, primcount, basevertex, baseinstance));
+    }
+
+    public static void glColor4f(float red, float green, float blue, float alpha) {
+        runService("glColor4f", () -> GlCoreFunctions.glColor4f(red, green, blue, alpha));
+    }
+
+    public static void glFogf(int pname, float param) {
+        runService("glFogf", () -> GlCoreFunctions.glFogf(pname, param));
+    }
+
+    public static void glVertexAttribIPointerEXT(int index, int size, int type, int stride, long offset) {
+        runService("glVertexAttribIPointerEXT", () -> GlCoreFunctions.glVertexAttribIPointer(index, size, type, stride, offset));
     }
 
     public static int glGenVertexArrays() {

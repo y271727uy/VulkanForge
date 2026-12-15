@@ -1,6 +1,14 @@
 {
   "schema_version": 1,
   "mappings": [
+    {"source_owner": "org/lwjgl/opengl/GL11", "name": "glColor4f", "descriptor": "(FFFF)V", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glColor4f"},
+    {"source_owner": "org/lwjgl/opengl/GL32", "name": "glFogf", "descriptor": "(IF)V", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glFogf"},
+    {"source_owner": "org/lwjgl/opengl/ARBVertexArrayObject", "name": "glGenVertexArrays", "descriptor": "()I", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glGenVertexArrays"},
+    {"source_owner": "org/lwjgl/opengl/ARBVertexArrayObject", "name": "glBindVertexArray", "descriptor": "(I)V", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glBindVertexArray"},
+    {"source_owner": "org/lwjgl/opengl/ARBVertexArrayObject", "name": "glDeleteVertexArrays", "descriptor": "(I)V", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glDeleteVertexArrays"},
+    {"source_owner": "org/lwjgl/opengl/EXTGPUShader4", "name": "glVertexAttribIPointerEXT", "descriptor": "(IIIIJ)V", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glVertexAttribIPointerEXT"},
+    {"source_owner": "org/lwjgl/opengl/ARBTimerQuery", "name": "glQueryCounter", "descriptor": "(II)V", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glQueryCounter"},
+    {"source_owner": "org/lwjgl/opengl/ARBTimerQuery", "name": "glGetQueryObjectui64", "descriptor": "(II)J", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glGetQueryObjectui64"},
     {"source_owner": "org/lwjgl/opengl/GL*", "name": "glEnable", "descriptor": "(I)V", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glEnable"},
     {"source_owner": "org/lwjgl/opengl/GL*", "name": "glDisable", "descriptor": "(I)V", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glDisable"},
     {"source_owner": "org/lwjgl/opengl/GL*", "name": "glLogicOp", "descriptor": "(I)V", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glLogicOp"},
