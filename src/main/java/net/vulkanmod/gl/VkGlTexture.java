@@ -795,6 +795,19 @@ public class VkGlTexture {
             usage|=VulkanImage.isDepthOrStencilFormat(format)?VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT:VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
         return usage;
     }
+    /** True when sampling needs no component remapping, so the image's default view is equivalent. */
+    public boolean hasIdentitySwizzle() {
+        int[] s=swizzle();
+        return s[0]==0x1903&&s[1]==0x1904&&s[2]==0x1905&&s[3]==0x1906;
+    }
+    /** First sampled mip level of {@link #getSampledView()}. */
+    public int sampledBaseLevel() { return genericParameters?baseLevel():0; }
+    /** Mip level count of {@link #getSampledView()}; 0 when the range is empty. */
+    public int sampledLevelCount() {
+        if(vulkanImage==null)return 0;
+        int last=genericParameters?Math.min(maxLevel(),vulkanImage.mipLevels-1):vulkanImage.mipLevels-1;
+        return Math.max(0,last-sampledBaseLevel()+1);
+    }
     public long getSampledView() {
         if(vulkanImage==null)return 0;
         int base=genericParameters?baseLevel():0;

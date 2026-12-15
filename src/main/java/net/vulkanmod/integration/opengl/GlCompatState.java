@@ -73,6 +73,13 @@ public final class GlCompatState {
     private int polygonMode;
     private boolean polygonOffsetEnabled;
     private boolean logicOpEnabled;
+    /**
+     * GL 3.3 core capabilities kept as queryable state with no rendering effect here: dithering is
+     * implementation-defined (none is a valid algorithm); LINE/POLYGON_SMOOTH default off and Vulkan has no
+     * equivalent; PROGRAM_POINT_SIZE only selects between glPointSize and gl_PointSize for point primitives.
+     */
+    private boolean ditherEnabled = true, lineSmoothEnabled, polygonSmoothEnabled, programPointSizeEnabled;
+    private static final int PROGRAM_POINT_SIZE = 0x8642;
     private int logicOpFunction;
 
     private boolean colorMaskRed;
@@ -229,6 +236,10 @@ public final class GlCompatState {
             case GL11.GL_SCISSOR_TEST -> scissorEnabled;
             case GL11.GL_POLYGON_OFFSET_FILL -> polygonOffsetEnabled;
             case GL11.GL_COLOR_LOGIC_OP -> logicOpEnabled;
+            case GL11.GL_DITHER -> ditherEnabled;
+            case GL11.GL_LINE_SMOOTH -> lineSmoothEnabled;
+            case GL11.GL_POLYGON_SMOOTH -> polygonSmoothEnabled;
+            case PROGRAM_POINT_SIZE -> programPointSizeEnabled;
             default -> unsupportedBoolean(cap);
         };
     }
@@ -249,6 +260,11 @@ public final class GlCompatState {
             case GL11.GL_SCISSOR_TEST -> { if(scissorEnabled==enabled)return true; scissorEnabled=enabled; }
             case GL11.GL_POLYGON_OFFSET_FILL -> { if(polygonOffsetEnabled==enabled)return true; polygonOffsetEnabled=enabled; }
             case GL11.GL_COLOR_LOGIC_OP -> { if(logicOpEnabled==enabled)return true; logicOpEnabled=enabled; }
+            // State only: no pipeline input depends on these, so no draw-state change is published.
+            case GL11.GL_DITHER -> { ditherEnabled = enabled; return true; }
+            case GL11.GL_LINE_SMOOTH -> { lineSmoothEnabled = enabled; return true; }
+            case GL11.GL_POLYGON_SMOOTH -> { polygonSmoothEnabled = enabled; return true; }
+            case PROGRAM_POINT_SIZE -> { programPointSizeEnabled = enabled; return true; }
             default -> {
                 errors.record(GlCompatErrors.GL_INVALID_ENUM);
                 return false;

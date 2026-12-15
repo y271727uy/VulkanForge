@@ -32,7 +32,8 @@ final class GlUniformBlocks {
     }
     private static final Pattern BLOCK=Pattern.compile("layout\\s*\\(([^()]*)\\)\\s*uniform\\s+(\\w+)\\s*\\{(.*)}\\s*(\\w+)?\\s*;",Pattern.DOTALL);
     private static final Pattern STRUCT=Pattern.compile("struct\\s+([A-Za-z_]\\w*)\\s*\\{(.*)}\\s*;",Pattern.DOTALL);
-    private static final Pattern MEMBER=Pattern.compile("(\\w+)\\s+([A-Za-z_]\\w*)\\s*(?:\\[\\s*(\\d+)\\s*])?\\s*",Pattern.DOTALL);
+    /** {@code type name}, {@code type name[N]} or the equivalent GLSL form {@code type[N] name} (bound in group 3 or 4). */
+    private static final Pattern MEMBER=Pattern.compile("(\\w+)(?:\\s*\\[\\s*(\\d+)\\s*]\\s*|\\s+)([A-Za-z_]\\w*)\\s*(?:\\[\\s*(\\d+)\\s*])?\\s*",Pattern.DOTALL);
     private GlUniformBlocks() { }
     static List<Segment> segments(String source) {
         // Mask preprocessor lines but retain all positions for subsequent source replacement.
@@ -99,7 +100,9 @@ final class GlUniformBlocks {
         for(int i=0;i<fields.length-1;i++) {
             Matcher member=MEMBER.matcher(fields[i].trim());
             if(!member.matches())throw failure("unsupported std140 member shape/layout: "+fields[i].trim());
-            String type=member.group(1),name=member.group(2);boolean array=member.group(3)!=null;
+            if(member.group(2)!=null&&member.group(4)!=null)throw failure("arrays of arrays in uniform blocks are unsupported: "+fields[i].trim());
+            String bound=member.group(2)!=null?member.group(2):member.group(4);
+            String type=member.group(1),name=member.group(3);boolean array=bound!=null;
             if(type.matches("mat([234])x\\1"))type=type.substring(0,4); // GLSL square-matrix aliases have identical types.
             if(!names.add(name))throw failure("duplicate "+owner+" member: "+name);
             StructType struct=structs.get(type);
@@ -122,7 +125,7 @@ final class GlUniformBlocks {
             int stride=columns>0?columns*16:components*4;
             int count=1;
             if(array) {
-                try {count=Integer.parseInt(member.group(3));}catch(NumberFormatException e){throw failure("std140 member array bound too large");}
+                try {count=Integer.parseInt(bound);}catch(NumberFormatException e){throw failure("std140 member array bound too large");}
                 if(count<1)throw failure("std140 member array must have a positive fixed bound");
                 alignment=Math.max(alignment,16);stride=align(stride,16);
             }

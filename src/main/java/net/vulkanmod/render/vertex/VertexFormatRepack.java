@@ -10,8 +10,11 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * GL reads vertex attributes from the submitted buffer's own format and matches them to the program by name;
- * an attribute the buffer lacks reads the generic default (0,0,0,1). A Vulkan pipeline bakes one stride and
+ * GL reads vertex attributes from the submitted buffer's own format. Vanilla binds a ShaderInstance attribute to
+ * the location of its position in the shader JSON and the buffer's element i to location i, so a target attribute
+ * takes the same-named source element, else the source element at its own position when that element has the same
+ * shape (POSITION_TEX_COLOR's UV0 feeds BLIT_SCREEN's UV). An attribute the buffer lacks reads the generic default
+ * (0,0,0,1). A Vulkan pipeline bakes one stride and
  * layout, so when a buffer's format differs from the pipeline's (a mod registering a POSITION_COLOR shader
  * with POSITION_COLOR_TEX, then drawing POSITION_COLOR data) the bytes are repacked to the pipeline format.
  */
@@ -81,6 +84,15 @@ public final class VertexFormatRepack {
                         break;
                     }
                     sourceOffset += candidate.getByteSize();
+                }
+                if (sourceOffsets[t] < 0 && t < sourceElements.size()) {
+                    VertexFormatElement positional = sourceElements.get(t);
+                    if (positional.getUsage() != VertexFormatElement.Usage.PADDING && positional.getType() == element.getType()
+                            && positional.getCount() == element.getCount() && !targetNames.contains(sourceNames.get(t))) {
+                        int positionalOffset = 0;
+                        for (int s = 0; s < t; s++) positionalOffset += sourceElements.get(s).getByteSize();
+                        sourceOffsets[t] = positionalOffset;
+                    }
                 }
                 if (sourceOffsets[t] < 0) defaults[t] = genericDefault(element);
             }

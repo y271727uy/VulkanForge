@@ -1,17 +1,25 @@
 package net.vulkanmod.integration.opengl;
 
+import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.VRenderSystem;
 import org.lwjgl.system.MemoryUtil;
 
 import java.nio.IntBuffer;
-import java.util.HashSet;
-import java.util.Set;
+import java.util.HashMap;
+import java.util.Map;
 
 import static org.lwjgl.opengl.GL32.*;
 
-/** GL sync objects for the compatibility provider's single submission queue. */
+/**
+ * GL sync objects for the compatibility provider's single submission queue. A fence remembers the serial of the
+ * command buffer being recorded when it was created: everything issued before it is submitted with that serial, so
+ * the fence is signaled once that submission completes. Polling never blocks; only a client wait with a non-zero
+ * timeout on an unsignaled fence completes the recorded work synchronously.
+ */
 public final class GlSyncObjects {
-    private static final Set<Long> LIVE = new HashSet<>();
+    /** Serial whose completion signals the fence; {@link #SIGNALED} for fences completed at creation. */
+    private static final Map<Long, Long> LIVE = new HashMap<>();
+    private static final long SIGNALED = Long.MIN_VALUE;
     private static long nextHandle = 1;
 
     private GlSyncObjects() { }
@@ -29,28 +37,33 @@ public final class GlSyncObjects {
             error(GL_OUT_OF_MEMORY);
             return 0L;
         }
-        // Performance limitation: this conservative implementation blocks the CPU and completes ALL
-        // preceding GPU work at fence creation instead of inserting an asynchronous Vulkan fence.
-        // Never publish a signaled handle until the actual submission/completion boundary succeeds.
-        try {
-            GlFrameSync.finish();
-        } catch (RuntimeException failure) {
-            error(GL_INVALID_OPERATION);
-            return 0L;
+        long serial;
+        Renderer renderer = Renderer.getInstance();
+        if (renderer != null && Renderer.isRecording()) {
+            serial = renderer.recordingSerial();
+        } else {
+            // Outside frame recording there is no serial covering earlier work: complete it now instead.
+            try {
+                GlFrameSync.finish();
+            } catch (RuntimeException failure) {
+                error(GL_INVALID_OPERATION);
+                return 0L;
+            }
+            serial = SIGNALED;
         }
         long handle = nextHandle++;
-        try { LIVE.add(handle); }
+        try { LIVE.put(handle, serial); }
         catch (OutOfMemoryError failure) { error(GL_OUT_OF_MEMORY); return 0L; }
         return handle;
     }
 
     /** Arbitrary values (including zero and deleted handles) are not errors for glIsSync. */
     public static synchronized boolean glIsSync(long sync) {
-        return LIVE.contains(sync);
+        return LIVE.containsKey(sync);
     }
 
     public static synchronized void glDeleteSync(long sync) {
-        if (sync != 0L && !LIVE.remove(sync)) error(GL_INVALID_VALUE);
+        if (sync != 0L && LIVE.remove(sync) == null) error(GL_INVALID_VALUE);
     }
 
     public static synchronized int glClientWaitSync(long sync, int flags, long timeout) {
@@ -59,10 +72,19 @@ public final class GlSyncObjects {
             error(GL_INVALID_VALUE);
             return GL_WAIT_FAILED;
         }
-        // timeout is GLuint64: negative Java longs are valid unsigned durations, NOT errors.
-        // Zero, finite durations, and GL_TIMEOUT_IGNORED all observe the already-completed fence.
-        // The optional flush bit needs no extra work: fence creation has already submitted it.
-        return GL_ALREADY_SIGNALED;
+        if (signaled(sync)) return GL_ALREADY_SIGNALED;
+        // timeout is GLuint64: negative Java longs are valid unsigned durations, NOT errors. A zero timeout only
+        // polls. The flush bit needs no work: the recorded commands are submitted at the end of the frame anyway.
+        if (timeout == 0L) return GL_TIMEOUT_EXPIRED;
+        // Any non-zero wait: the work is still being recorded (or in flight), so complete it now.
+        try {
+            GlFrameSync.finish();
+        } catch (RuntimeException failure) {
+            error(GL_INVALID_OPERATION);
+            return GL_WAIT_FAILED;
+        }
+        LIVE.put(sync, SIGNALED);
+        return GL_CONDITION_SATISFIED;
     }
 
     public static synchronized void glWaitSync(long sync, int flags, long timeout) {
@@ -71,13 +93,12 @@ public final class GlSyncObjects {
             error(GL_INVALID_VALUE);
             return;
         }
-        // No server-side queue barrier is required: all compatibility work uses one queue,
-        // and this fence's preceding work was synchronously completed before its handle existed.
+        // No server-side barrier is required: all compatibility work is submitted to one queue in order.
     }
 
     public static synchronized int glGetSynci(long sync, int pname) {
         if (!validQuery(sync, pname)) return 0;
-        return value(pname);
+        return value(sync, pname);
     }
 
     public static synchronized int glGetSynci(long sync, int pname, IntBuffer length) {
@@ -87,7 +108,7 @@ public final class GlSyncObjects {
             return 0;
         }
         if (length != null) length.put(length.position(), 1);
-        return value(pname);
+        return value(sync, pname);
     }
 
     public static synchronized void glGetSynciv(long sync, int pname, int[] length, int[] values) {
@@ -97,7 +118,7 @@ public final class GlSyncObjects {
             return;
         }
         int count = values.length == 0 ? 0 : 1;
-        if (count != 0) values[0] = value(pname);
+        if (count != 0) values[0] = value(sync, pname);
         if (length != null) length[0] = count;
     }
 
@@ -109,7 +130,7 @@ public final class GlSyncObjects {
             return;
         }
         int count = values.hasRemaining() ? 1 : 0;
-        if (count != 0) values.put(values.position(), value(pname));
+        if (count != 0) values.put(values.position(), value(sync, pname));
         if (length != null) length.put(length.position(), count);
     }
 
@@ -120,12 +141,21 @@ public final class GlSyncObjects {
             return;
         }
         int count = bufSize == 0 ? 0 : 1;
-        if (count != 0) MemoryUtil.memPutInt(values, value(pname));
+        if (count != 0) MemoryUtil.memPutInt(values, value(sync, pname));
         if (length != 0L) MemoryUtil.memPutInt(length, count);
     }
 
+    private static boolean signaled(long sync) {
+        long serial = LIVE.get(sync);
+        if (serial == SIGNALED) return true;
+        Renderer renderer = Renderer.getInstance();
+        if (renderer == null || !renderer.isSubmissionComplete(serial)) return false;
+        LIVE.put(sync, SIGNALED);
+        return true;
+    }
+
     private static boolean valid(long sync) {
-        if (LIVE.contains(sync)) return true;
+        if (LIVE.containsKey(sync)) return true;
         error(GL_INVALID_VALUE);
         return false;
     }
@@ -138,11 +168,11 @@ public final class GlSyncObjects {
         return false;
     }
 
-    private static int value(int pname) {
+    private static int value(long sync, int pname) {
         return switch (pname) {
             case GL_OBJECT_TYPE -> GL_SYNC_FENCE;
             case GL_SYNC_CONDITION -> GL_SYNC_GPU_COMMANDS_COMPLETE;
-            case GL_SYNC_STATUS -> GL_SIGNALED;
+            case GL_SYNC_STATUS -> signaled(sync) ? GL_SIGNALED : GL_UNSIGNALED;
             case GL_SYNC_FLAGS -> 0;
             default -> throw new AssertionError("Unvalidated sync query");
         };

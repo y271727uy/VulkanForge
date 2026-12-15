@@ -178,9 +178,7 @@ public abstract class VTextureSelector {
             if (descriptor.imageIdx == 2 && gui) {
                 bindTexture(descriptor.imageIdx, whiteLightTexture);
             } else {
-                VkGlTexture texture = VkGlTexture.getTexture(textureId);
-                VulkanImage image = texture == null ? null : texture.getVulkanImage();
-                bindTexture(descriptor.imageIdx, image == null ? fallbackTexture(descriptor.imageIdx) : image);
+                bindTextureObject(descriptor.imageIdx, VkGlTexture.getTexture(textureId));
             }
         } finally {
             PerformanceProbe.stop(PerformanceProbe.Cpu.TEXTURES, perfStart);
@@ -189,9 +187,21 @@ public abstract class VTextureSelector {
 
     /** Resolves a custom sampler slot without the legacy GUI lightmap substitution. */
     public static void bindRenderSystemTexture(int slot) {
-        VkGlTexture texture = VkGlTexture.getTexture(RenderSystem.getShaderTexture(slot));
+        bindTextureObject(slot, VkGlTexture.getTexture(RenderSystem.getShaderTexture(slot)));
+    }
+
+    /**
+     * Binds a GL texture object for a RenderSystem-path draw. Objects with a texture swizzle (e.g. a single-channel
+     * glyph atlas swizzled to 1,1,1,R) are sampled through their swizzled view, as GL would sample them.
+     */
+    private static void bindTextureObject(int slot, VkGlTexture texture) {
         VulkanImage image = texture == null ? null : texture.getVulkanImage();
-        bindTexture(slot, image == null ? fallbackTexture(slot) : image);
+        if (image == null) { bindTexture(slot, fallbackTexture(slot)); return; }
+        bindTexture(slot, image);
+        if (texture.hasIdentitySwizzle()) return;
+        int count = texture.sampledLevelCount();
+        long view = count == 0 ? 0L : texture.getSampledView();
+        if (view != 0L) sampledViews[slot] = new SampledView(view, image.getSampler(), texture.sampledBaseLevel(), count);
     }
 
     public static void bindSampledView(int slot, VulkanImage image, SampledView view) {

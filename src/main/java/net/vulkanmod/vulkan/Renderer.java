@@ -245,6 +245,8 @@ public class Renderer {
     private static int lastReset = -1;
     private final SwapchainSyncState acquiredImageState = new SwapchainSyncState();
     private long frameSerial;
+    /** Highest submission serial known to have completed on the GPU (all submissions share one queue, in order). */
+    private long completedSerial;
     private VkCommandBuffer currentCmdBuffer;
     private final DynamicDepthBiasState depthBiasState = new DynamicDepthBiasState(
             (constant, slope) -> vkCmdSetDepthBias(currentCmdBuffer, constant, 0.0F, slope));
@@ -352,6 +354,8 @@ public class Renderer {
     }
 
     private void createFrameSyncObjects() {
+        // Recreated slots forget their submissions; callers recreate them only once the device is idle.
+        completedSerial = Math.max(completedSerial, frameSerial);
         imageAvailableSemaphores = new ArrayList<>(framesNum);
         inFlightFences = new ArrayList<>(framesNum);
         frameSubmissionSerials = new long[framesNum];
@@ -508,6 +512,7 @@ public class Renderer {
         }
 
         if (frameSubmissionSerials[currentFrame] > 0L) {
+            completedSerial = Math.max(completedSerial, frameSubmissionSerials[currentFrame]);
             MemoryManager.getInstance().drainCompletedSubmission(frameSubmissionSerials[currentFrame]);
         }
 
@@ -957,6 +962,7 @@ public class Renderer {
             if (frameFenceResult != VK_SUCCESS) {
                 throw new RuntimeException("Frame fence wait failed: " + VkResult.decode(frameFenceResult));
             }
+            completedSerial = Math.max(completedSerial, frameSerial);
             MemoryManager.getInstance().drainCompletedSubmission(frameSerial);
 
             this.beginRecordingCommands(stack);
@@ -1786,6 +1792,31 @@ public class Renderer {
 
     public static VkCommandBuffer getCommandBuffer() {
         return INSTANCE.currentCmdBuffer;
+    }
+
+    /**
+     * Serial of the command buffer now being recorded: work recorded so far is submitted with it. Only meaningful
+     * while {@link #isRecording()}.
+     */
+    public long recordingSerial() {
+        return frameSerial;
+    }
+
+    /**
+     * Non-blocking: whether the submission with {@code serial} (and so every earlier one) has completed on the GPU.
+     * Work still being recorded is never complete.
+     */
+    public boolean isSubmissionComplete(long serial) {
+        if (serial <= completedSerial) return true;
+        for (int i = 0; i < framesNum; i++) {
+            long submitted = frameSubmissionSerials[i];
+            if (submitted >= serial && submitted > completedSerial
+                    && !(recordingCmds && submitted == frameSerial)
+                    && vkGetFenceStatus(device, inFlightFences.get(i)) == VK_SUCCESS) {
+                completedSerial = submitted;
+            }
+        }
+        return serial <= completedSerial;
     }
 
     public static boolean isRecording() {

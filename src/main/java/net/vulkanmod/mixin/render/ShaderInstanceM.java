@@ -294,7 +294,10 @@ public abstract class ShaderInstanceM implements ShaderMixed {
 
     @Unique
     private Supplier<MappedBuffer> vulkanmod$getUniformSupplier(Info info) {
-        Uniform vanillaUniform = this.uniformMap.get(info.name);
+        // "Shader_X" reads this instance's own uniform X even where a global RenderSystem supplier
+        // exists for X: callers such as blit_screen users set matrices on the ShaderInstance only.
+        String name = info.name.startsWith("Shader_") ? info.name.substring("Shader_".length()) : info.name;
+        Uniform vanillaUniform = this.uniformMap.get(name);
         if (vanillaUniform == null) {
             return null;
         }
