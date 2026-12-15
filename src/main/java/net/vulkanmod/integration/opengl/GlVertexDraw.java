@@ -41,6 +41,13 @@ public final class GlVertexDraw {
 
     public static Packet prepare(List<Input> inputs, boolean programValid, int mode, int first, int count,
                                  boolean indexed, int indexType, long offset, int instanceCount, int baseVertex) {
+        return prepare(inputs, programValid, mode, first, count, indexed, indexType, offset, instanceCount, baseVertex, 0);
+    }
+
+    /** baseInstance (GL 4.2) offsets only instanced-array fetches: element = baseInstance + instance / divisor. */
+    public static Packet prepare(List<Input> inputs, boolean programValid, int mode, int first, int count,
+                                 boolean indexed, int indexType, long offset, int instanceCount, int baseVertex,
+                                 int baseInstance) {
         ByteBuffer vertices=null, instances=null, indices=null;
         Packet result=null;
         try {
@@ -88,9 +95,9 @@ public final class GlVertexDraw {
             // Check every enabled array, including arrays not consumed by this shader, before allocating anything.
             for(int i=0;i<VkGlVertexArray.MAX_ATTRIBUTES;i++) {
                 var a=vao.attribute(i); if(!a.enabled)continue;
-                long element=a.divisor==0?max:(instanceCount-1L)/Integer.toUnsignedLong(a.divisor);
+                long element=a.divisor==0?max:Integer.toUnsignedLong(baseInstance)+(instanceCount-1L)/Integer.toUnsignedLong(a.divisor);
                 int width=VkGlVertexArray.componentBytes(a.type)*a.size;
-                long stride=a.stride==0?width:a.stride;
+                long stride=a.stride; // effective: VertexAttribPointer already resolved tight packing
                 long last=a.offset+element*stride;
                 require(last>=a.offset && last<=a.buffer.byteSize() && width<=a.buffer.byteSize()-last,0x502);
             }
@@ -117,8 +124,8 @@ public final class GlVertexDraw {
                 int attrOffset=perInstance?iOffset:vOffset; ByteBuffer out=perInstance?instances:vertices;
                 ByteBuffer data=a.enabled?a.buffer.vertexView(0,a.buffer.byteSize()):null;
                 for(int i=0;i<total;i++) {
-                    long record=perInstance?i/Integer.toUnsignedLong(a.divisor):i;
-                    long address=a.offset+record*(a.stride==0?(long)VkGlVertexArray.componentBytes(a.type)*a.size:a.stride);
+                    long record=perInstance?Integer.toUnsignedLong(baseInstance)+i/Integer.toUnsignedLong(a.divisor):i;
+                    long address=a.offset+record*(long)a.stride;
                     for(int c=0;c<4;c++) {
                         int position=i*stride+attrOffset+c*4;
                         if(!a.enabled) {

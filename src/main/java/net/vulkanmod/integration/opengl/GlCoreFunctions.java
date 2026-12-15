@@ -754,6 +754,149 @@ public final class GlCoreFunctions {
     public static void glVertexAttribP3uiv(int p0, int p1, boolean p2, int[] p3) { VRenderSystem.getCompatState().vertexAttributes().setPacked(p0, 3, p1, p2, p3); }
     public static void glVertexAttribP4uiv(int p0, int p1, boolean p2, int[] p3) { VRenderSystem.getCompatState().vertexAttributes().setPacked(p0, 4, p1, p2, p3); }
 
+    // --- GL 4.4 buffer storage / GL 4.5 named buffers (DSA): bind-target semantics on a named object ---------
+    public static void glCreateBuffers(IntBuffer buffers) { VkGlBuffer.glCreateBuffers(buffers); }
+    public static void glCreateBuffers(int[] buffers) { VkGlBuffer.glCreateBuffers(buffers); }
+    public static void nglCreateBuffers(int n, long buffers) { VkGlBuffer.glCreateBuffers(n, buffers); }
+    public static void glCopyNamedBufferSubData(int readBuffer, int writeBuffer, long readOffset, long writeOffset, long size) { VkGlBuffer.glCopyNamedBufferSubData(readBuffer, writeBuffer, readOffset, writeOffset, size); }
+    public static void nglBufferStorage(int target, long size, long data, int flags) { VkGlBuffer.glBufferStorage(target, size, data, flags); }
+    public static void glBufferStorage(int target, long size, int flags) { VkGlBuffer.glBufferStorage(target, size, flags); }
+    public static void nglNamedBufferStorage(int buffer, long size, long data, int flags) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferStorage(t, size, data, flags)); }
+    public static void glNamedBufferStorage(int buffer, long size, int flags) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferStorage(t, size, flags)); }
+    public static void glBufferStorage(int target, ByteBuffer data, int flags) { VkGlBuffer.glBufferStorage(target, data, flags); }
+    public static void glNamedBufferStorage(int buffer, ByteBuffer data, int flags) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferStorage(t, data, flags)); }
+    public static void glBufferStorage(int target, ShortBuffer data, int flags) { VkGlBuffer.glBufferStorage(target, data, flags); }
+    public static void glNamedBufferStorage(int buffer, ShortBuffer data, int flags) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferStorage(t, data, flags)); }
+    public static void glBufferStorage(int target, IntBuffer data, int flags) { VkGlBuffer.glBufferStorage(target, data, flags); }
+    public static void glNamedBufferStorage(int buffer, IntBuffer data, int flags) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferStorage(t, data, flags)); }
+    public static void glBufferStorage(int target, FloatBuffer data, int flags) { VkGlBuffer.glBufferStorage(target, data, flags); }
+    public static void glNamedBufferStorage(int buffer, FloatBuffer data, int flags) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferStorage(t, data, flags)); }
+    public static void glBufferStorage(int target, DoubleBuffer data, int flags) { VkGlBuffer.glBufferStorage(target, data, flags); }
+    public static void glNamedBufferStorage(int buffer, DoubleBuffer data, int flags) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferStorage(t, data, flags)); }
+    public static void glBufferStorage(int target, short[] data, int flags) { VkGlBuffer.glBufferStorage(target, (Object) data, flags); }
+    public static void glNamedBufferStorage(int buffer, short[] data, int flags) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferStorage(t, (Object) data, flags)); }
+    public static void glBufferStorage(int target, int[] data, int flags) { VkGlBuffer.glBufferStorage(target, (Object) data, flags); }
+    public static void glNamedBufferStorage(int buffer, int[] data, int flags) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferStorage(t, (Object) data, flags)); }
+    public static void glBufferStorage(int target, float[] data, int flags) { VkGlBuffer.glBufferStorage(target, (Object) data, flags); }
+    public static void glNamedBufferStorage(int buffer, float[] data, int flags) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferStorage(t, (Object) data, flags)); }
+    public static void glBufferStorage(int target, double[] data, int flags) { VkGlBuffer.glBufferStorage(target, (Object) data, flags); }
+    public static void glNamedBufferStorage(int buffer, double[] data, int flags) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferStorage(t, (Object) data, flags)); }
+    public static void nglNamedBufferData(int buffer, long size, long data, int usage) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferData(t, size, data, usage)); }
+    public static void glNamedBufferData(int buffer, long size, int usage) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferData(t, size, usage)); }
+    public static void glNamedBufferData(int buffer, ByteBuffer data, int usage) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferData(t, data, usage)); }
+    public static void glNamedBufferData(int buffer, ShortBuffer data, int usage) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferData(t, data, usage)); }
+    public static void glNamedBufferData(int buffer, IntBuffer data, int usage) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferData(t, data, usage)); }
+    public static void glNamedBufferData(int buffer, LongBuffer data, int usage) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferData(t, data, usage)); }
+    public static void glNamedBufferData(int buffer, FloatBuffer data, int usage) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferData(t, data, usage)); }
+    public static void glNamedBufferData(int buffer, DoubleBuffer data, int usage) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferData(t, data, usage)); }
+    public static void glNamedBufferData(int buffer, short[] data, int usage) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferData(t, data, usage)); }
+    public static void glNamedBufferData(int buffer, int[] data, int usage) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferData(t, data, usage)); }
+    public static void glNamedBufferData(int buffer, long[] data, int usage) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferData(t, data, usage)); }
+    public static void glNamedBufferData(int buffer, float[] data, int usage) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferData(t, data, usage)); }
+    public static void glNamedBufferData(int buffer, double[] data, int usage) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferData(t, data, usage)); }
+    public static void nglNamedBufferSubData(int buffer, long offset, long size, long data) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferSubData(t, offset, size, data)); }
+    public static void nglGetNamedBufferSubData(int buffer, long offset, long size, long data) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glGetBufferSubData(t, offset, size, data)); }
+    public static void glNamedBufferSubData(int buffer, long offset, ByteBuffer data) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferSubData(t, offset, data)); }
+    public static void glGetNamedBufferSubData(int buffer, long offset, ByteBuffer data) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glGetBufferSubData(t, offset, data)); }
+    public static void glNamedBufferSubData(int buffer, long offset, ShortBuffer data) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferSubData(t, offset, data)); }
+    public static void glGetNamedBufferSubData(int buffer, long offset, ShortBuffer data) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glGetBufferSubData(t, offset, data)); }
+    public static void glNamedBufferSubData(int buffer, long offset, IntBuffer data) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferSubData(t, offset, data)); }
+    public static void glGetNamedBufferSubData(int buffer, long offset, IntBuffer data) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glGetBufferSubData(t, offset, data)); }
+    public static void glNamedBufferSubData(int buffer, long offset, LongBuffer data) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferSubData(t, offset, data)); }
+    public static void glGetNamedBufferSubData(int buffer, long offset, LongBuffer data) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glGetBufferSubData(t, offset, data)); }
+    public static void glNamedBufferSubData(int buffer, long offset, FloatBuffer data) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferSubData(t, offset, data)); }
+    public static void glGetNamedBufferSubData(int buffer, long offset, FloatBuffer data) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glGetBufferSubData(t, offset, data)); }
+    public static void glNamedBufferSubData(int buffer, long offset, DoubleBuffer data) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferSubData(t, offset, data)); }
+    public static void glGetNamedBufferSubData(int buffer, long offset, DoubleBuffer data) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glGetBufferSubData(t, offset, data)); }
+    public static void glNamedBufferSubData(int buffer, long offset, short[] data) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferSubData(t, offset, data)); }
+    public static void glGetNamedBufferSubData(int buffer, long offset, short[] data) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glGetBufferSubData(t, offset, data)); }
+    public static void glNamedBufferSubData(int buffer, long offset, int[] data) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferSubData(t, offset, data)); }
+    public static void glGetNamedBufferSubData(int buffer, long offset, int[] data) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glGetBufferSubData(t, offset, data)); }
+    public static void glNamedBufferSubData(int buffer, long offset, long[] data) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferSubData(t, offset, data)); }
+    public static void glGetNamedBufferSubData(int buffer, long offset, long[] data) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glGetBufferSubData(t, offset, data)); }
+    public static void glNamedBufferSubData(int buffer, long offset, float[] data) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferSubData(t, offset, data)); }
+    public static void glGetNamedBufferSubData(int buffer, long offset, float[] data) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glGetBufferSubData(t, offset, data)); }
+    public static void glNamedBufferSubData(int buffer, long offset, double[] data) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glBufferSubData(t, offset, data)); }
+    public static void glGetNamedBufferSubData(int buffer, long offset, double[] data) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glGetBufferSubData(t, offset, data)); }
+    public static ByteBuffer glMapNamedBuffer(int buffer, int access) { return VkGlBuffer.named(buffer, t -> VkGlBuffer.glMapBuffer(t, access), null); }
+    public static ByteBuffer glMapNamedBuffer(int buffer, int access, ByteBuffer oldBuffer) { return VkGlBuffer.named(buffer, t -> VkGlBuffer.glMapBuffer(t, access), null); }
+    public static ByteBuffer glMapNamedBuffer(int buffer, int access, long length, ByteBuffer oldBuffer) { return VkGlBuffer.named(buffer, t -> VkGlBuffer.glMapBuffer(t, access, length, oldBuffer), null); }
+    public static long nglMapNamedBuffer(int buffer, int access) { return MemoryUtil.memAddressSafe(glMapNamedBuffer(buffer, access)); }
+    public static ByteBuffer glMapNamedBufferRange(int buffer, long offset, long length, int access) { return VkGlBuffer.named(buffer, t -> VkGlBuffer.glMapBufferRange(t, offset, length, access), null); }
+    public static ByteBuffer glMapNamedBufferRange(int buffer, long offset, long length, int access, ByteBuffer oldBuffer) { return glMapNamedBufferRange(buffer, offset, length, access); }
+    public static long nglMapNamedBufferRange(int buffer, long offset, long length, int access) { return MemoryUtil.memAddressSafe(glMapNamedBufferRange(buffer, offset, length, access)); }
+    public static boolean glUnmapNamedBuffer(int buffer) { return VkGlBuffer.named(buffer, VkGlBuffer::glUnmapBuffer, Boolean.FALSE); }
+    public static void glFlushMappedNamedBufferRange(int buffer, long offset, long length) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glFlushMappedBufferRange(t, offset, length)); }
+    public static void nglGetNamedBufferParameteriv(int buffer, int pname, long params) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glGetBufferParameteriv(t, pname, params)); }
+    public static void glGetNamedBufferParameteriv(int buffer, int pname, IntBuffer params) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glGetBufferParameteriv(t, pname, params)); }
+    public static void glGetNamedBufferParameteriv(int buffer, int pname, int[] params) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glGetBufferParameteriv(t, pname, params)); }
+    public static int glGetNamedBufferParameteri(int buffer, int pname) { return VkGlBuffer.namedInt(buffer, t -> VkGlBuffer.glGetBufferParameteri(t, pname)); }
+    public static void nglGetNamedBufferParameteri64v(int buffer, int pname, long params) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glGetBufferParameteri64v(t, pname, params)); }
+    public static void glGetNamedBufferParameteri64v(int buffer, int pname, LongBuffer params) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glGetBufferParameteri64v(t, pname, params)); }
+    public static void glGetNamedBufferParameteri64v(int buffer, int pname, long[] params) { VkGlBuffer.named(buffer, t -> VkGlBuffer.glGetBufferParameteri64v(t, pname, params)); }
+    public static long glGetNamedBufferParameteri64(int buffer, int pname) { return VkGlBuffer.namedLong(buffer, t -> VkGlBuffer.glGetBufferParameteri64(t, pname)); }
+
+    // --- GL 4.3 vertex attribute binding points and GL 4.5 named vertex arrays -----------------------------------
+    public static void glBindVertexBuffer(int bindingindex, int buffer, long offset, int stride) { VkGlVertexArray.bindVertexBuffer(bindingindex, buffer, offset, stride); }
+    public static void glVertexAttribFormat(int attribindex, int size, int type, boolean normalized, int relativeoffset) { VkGlVertexArray.attribFormat(attribindex, size, type, normalized, relativeoffset); }
+    public static void glVertexAttribIFormat(int attribindex, int size, int type, int relativeoffset) { VkGlVertexArray.attribIFormat(attribindex, size, type, relativeoffset); }
+    public static void glVertexAttribBinding(int attribindex, int bindingindex) { VkGlVertexArray.attribBinding(attribindex, bindingindex); }
+    /** ARB_instanced_arrays: the same state as the core function. */
+    public static void glVertexAttribDivisorARB(int index, int divisor) { VkGlVertexArray.divisor(index, divisor); }
+    public static int glCreateVertexArrays() { return VkGlVertexArray.create(); }
+    public static void glCreateVertexArrays(IntBuffer arrays) { VkGlVertexArray.create(arrays); }
+    public static void glCreateVertexArrays(int[] arrays) { VkGlVertexArray.create(arrays); }
+    public static void nglCreateVertexArrays(int n, long arrays) { VkGlVertexArray.create(n, arrays); }
+    public static void glEnableVertexArrayAttrib(int vaobj, int index) { VkGlVertexArray.enableNamed(vaobj, index, true); }
+    public static void glDisableVertexArrayAttrib(int vaobj, int index) { VkGlVertexArray.enableNamed(vaobj, index, false); }
+    public static void glVertexArrayElementBuffer(int vaobj, int buffer) { VkGlVertexArray.elementNamed(vaobj, buffer); }
+    public static void glVertexArrayVertexBuffer(int vaobj, int bindingindex, int buffer, long offset, int stride) { VkGlVertexArray.vertexBufferNamed(vaobj, bindingindex, buffer, offset, stride); }
+    public static void nglVertexArrayVertexBuffers(int vaobj, int first, int count, long buffers, long offsets, long strides) { VkGlVertexArray.vertexBuffersNamed(vaobj, first, count, buffers, offsets, strides); }
+    public static void glVertexArrayVertexBuffers(int vaobj, int first, IntBuffer buffers, PointerBuffer offsets, IntBuffer strides) {
+        int count = buffers == null ? 0 : buffers.remaining();
+        if (buffers != null && (offsets == null || strides == null || offsets.remaining() < count || strides.remaining() < count)) { VRenderSystem.getCompatState().errors().record(GlCompatErrors.GL_INVALID_VALUE); return; }
+        VkGlVertexArray.vertexBuffersNamed(vaobj, first, count, MemoryUtil.memAddressSafe(buffers), offsets == null ? 0L : offsets.address(), MemoryUtil.memAddressSafe(strides));
+    }
+    public static void glVertexArrayAttribFormat(int vaobj, int attribindex, int size, int type, boolean normalized, int relativeoffset) { VkGlVertexArray.attribFormatNamed(vaobj, attribindex, size, type, normalized, relativeoffset); }
+    public static void glVertexArrayAttribIFormat(int vaobj, int attribindex, int size, int type, int relativeoffset) { VkGlVertexArray.attribIFormatNamed(vaobj, attribindex, size, type, relativeoffset); }
+    public static void glVertexArrayAttribBinding(int vaobj, int attribindex, int bindingindex) { VkGlVertexArray.attribBindingNamed(vaobj, attribindex, bindingindex); }
+    public static void glVertexArrayBindingDivisor(int vaobj, int bindingindex, int divisor) { VkGlVertexArray.bindingDivisorNamed(vaobj, bindingindex, divisor); }
+
+    // --- GL 4.0/4.3 indirect draws (DRAW_INDIRECT_BUFFER, read on the CPU) and GL 4.2 base instance -----------
+    public static void glDrawArraysIndirect(int mode, long indirect) { GlMultiDraw.arraysIndirect(mode, indirect, 1, 0); }
+    public static void nglDrawArraysIndirect(int mode, long indirect) { GlMultiDraw.arraysIndirect(mode, indirect, 1, 0); }
+    public static void glDrawElementsIndirect(int mode, int type, long indirect) { GlMultiDraw.elementsIndirect(mode, type, indirect, 1, 0); }
+    public static void nglDrawElementsIndirect(int mode, int type, long indirect) { GlMultiDraw.elementsIndirect(mode, type, indirect, 1, 0); }
+    public static void glMultiDrawArraysIndirect(int mode, long indirect, int drawcount, int stride) { GlMultiDraw.arraysIndirect(mode, indirect, drawcount, stride); }
+    public static void nglMultiDrawArraysIndirect(int mode, long indirect, int drawcount, int stride) { GlMultiDraw.arraysIndirect(mode, indirect, drawcount, stride); }
+    public static void glMultiDrawElementsIndirect(int mode, int type, long indirect, int drawcount, int stride) { GlMultiDraw.elementsIndirect(mode, type, indirect, drawcount, stride); }
+    public static void nglMultiDrawElementsIndirect(int mode, int type, long indirect, int drawcount, int stride) { GlMultiDraw.elementsIndirect(mode, type, indirect, drawcount, stride); }
+    public static void glDrawArraysIndirect(int mode, ByteBuffer indirect) { GlMultiDraw.rejectClientIndirect(); }
+    public static void glDrawElementsIndirect(int mode, int type, ByteBuffer indirect) { GlMultiDraw.rejectClientIndirect(); }
+    public static void glMultiDrawArraysIndirect(int mode, ByteBuffer indirect, int drawcount, int stride) { GlMultiDraw.rejectClientIndirect(); }
+    public static void glMultiDrawElementsIndirect(int mode, int type, ByteBuffer indirect, int drawcount, int stride) { GlMultiDraw.rejectClientIndirect(); }
+    public static void glDrawArraysIndirect(int mode, IntBuffer indirect) { GlMultiDraw.rejectClientIndirect(); }
+    public static void glDrawElementsIndirect(int mode, int type, IntBuffer indirect) { GlMultiDraw.rejectClientIndirect(); }
+    public static void glMultiDrawArraysIndirect(int mode, IntBuffer indirect, int drawcount, int stride) { GlMultiDraw.rejectClientIndirect(); }
+    public static void glMultiDrawElementsIndirect(int mode, int type, IntBuffer indirect, int drawcount, int stride) { GlMultiDraw.rejectClientIndirect(); }
+    public static void glDrawArraysIndirect(int mode, int[] indirect) { GlMultiDraw.rejectClientIndirect(); }
+    public static void glDrawElementsIndirect(int mode, int type, int[] indirect) { GlMultiDraw.rejectClientIndirect(); }
+    public static void glMultiDrawArraysIndirect(int mode, int[] indirect, int drawcount, int stride) { GlMultiDraw.rejectClientIndirect(); }
+    public static void glMultiDrawElementsIndirect(int mode, int type, int[] indirect, int drawcount, int stride) { GlMultiDraw.rejectClientIndirect(); }
+    public static void glDrawArraysInstancedBaseInstance(int mode, int first, int count, int primcount, int baseinstance) { GlProgramRuntime.drawNative(mode, first, count, false, 0, 0, primcount, 0, baseinstance); }
+    public static void glDrawElementsInstancedBaseInstance(int mode, int count, int type, long indices, int primcount, int baseinstance) { GlProgramRuntime.drawNative(mode, 0, count, true, type, indices, primcount, 0, baseinstance); }
+    public static void nglDrawElementsInstancedBaseInstance(int mode, int count, int type, long indices, int primcount, int baseinstance) { GlProgramRuntime.drawNative(mode, 0, count, true, type, indices, primcount, 0, baseinstance); }
+    public static void glDrawElementsInstancedBaseVertexBaseInstance(int mode, int count, int type, long indices, int primcount, int basevertex, int baseinstance) { GlProgramRuntime.drawNative(mode, 0, count, true, type, indices, primcount, basevertex, baseinstance); }
+    public static void nglDrawElementsInstancedBaseVertexBaseInstance(int mode, int count, int type, long indices, int primcount, int basevertex, int baseinstance) { GlProgramRuntime.drawNative(mode, 0, count, true, type, indices, primcount, basevertex, baseinstance); }
+    public static void glDrawElementsInstancedBaseInstance(int mode, int type, ByteBuffer indices, int primcount, int baseinstance) { GlVertexDraw.rejectClientArray(); }
+    public static void glDrawElementsInstancedBaseInstance(int mode, ByteBuffer indices, int primcount, int baseinstance) { GlVertexDraw.rejectClientArray(); }
+    public static void glDrawElementsInstancedBaseVertexBaseInstance(int mode, ByteBuffer indices, int primcount, int basevertex, int baseinstance) { GlVertexDraw.rejectClientArray(); }
+    public static void glDrawElementsInstancedBaseInstance(int mode, ShortBuffer indices, int primcount, int baseinstance) { GlVertexDraw.rejectClientArray(); }
+    public static void glDrawElementsInstancedBaseVertexBaseInstance(int mode, ShortBuffer indices, int primcount, int basevertex, int baseinstance) { GlVertexDraw.rejectClientArray(); }
+    public static void glDrawElementsInstancedBaseInstance(int mode, IntBuffer indices, int primcount, int baseinstance) { GlVertexDraw.rejectClientArray(); }
+    public static void glDrawElementsInstancedBaseVertexBaseInstance(int mode, IntBuffer indices, int primcount, int basevertex, int baseinstance) { GlVertexDraw.rejectClientArray(); }
+    public static void glDrawElementsInstancedBaseVertexBaseInstance(int mode, int type, ByteBuffer indices, int primcount, int basevertex, int baseinstance) { GlVertexDraw.rejectClientArray(); }
+
     // --- vertex specification and native draws -------------------------------------------------------------
     public static int glGenVertexArrays() { return VkGlVertexArray.gen(); }
     public static void glGenVertexArrays(IntBuffer arrays) { VkGlVertexArray.gen(arrays); }
@@ -770,10 +913,8 @@ public final class GlCoreFunctions {
     public static void glEnableVertexAttribArray(int index) { VkGlVertexArray.enable(index, true); }
     public static void glDisableVertexAttribArray(int index) { VkGlVertexArray.enable(index, false); }
     public static void glVertexAttribDivisor(int index, int divisor) { VkGlVertexArray.divisor(index, divisor); }
-    /** GL 4.3 / ARB_vertex_attrib_binding. glVertexAttribBinding is not offered, so attribute i always reads
-     * binding i; under that identity mapping the spec defines VertexAttribDivisor(i,d) as exactly
-     * VertexBindingDivisor(i,d), with the same INVALID_VALUE/INVALID_OPERATION (no VAO) errors. */
-    public static void glVertexBindingDivisor(int bindingindex, int divisor) { VkGlVertexArray.divisor(bindingindex, divisor); }
+    /** GL 4.3 / ARB_vertex_attrib_binding: divisor of vertex buffer binding point {@code bindingindex}. */
+    public static void glVertexBindingDivisor(int bindingindex, int divisor) { VkGlVertexArray.bindingDivisor(bindingindex, divisor); }
     public static void glDrawArrays(int mode, int first, int count) { GlProgramRuntime.drawNative(mode, first, count, false, 0, 0, 1, 0); }
     public static void glDrawArraysInstanced(int mode, int first, int count, int instances) { GlProgramRuntime.drawNative(mode, first, count, false, 0, 0, instances, 0); }
     public static void glDrawElements(int mode, int count, int type, long indices) { GlProgramRuntime.drawNative(mode, 0, count, true, type, indices, 1, 0); }

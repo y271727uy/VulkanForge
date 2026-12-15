@@ -20,9 +20,12 @@ public class VkGlBuffer {
     private static int ID_COUNTER = 1;
     private static final Int2ReferenceOpenHashMap<VkGlBuffer> map = new Int2ReferenceOpenHashMap<>();
     private static VkGlBuffer arrayBufferBound, pixelPackBufferBound,
-            pixelUnpackBufferBound, uniformBufferBound, copyReadBufferBound, copyWriteBufferBound, textureBufferBound;
+            pixelUnpackBufferBound, uniformBufferBound, copyReadBufferBound, copyWriteBufferBound, textureBufferBound,
+            drawIndirectBufferBound;
     /** GL_TEXTURE_BUFFER: a buffer binding point only; buffer textures name their store via TexBuffer. */
     private static final int TEXTURE_BUFFER = 0x8C2A;
+    /** GL_DRAW_INDIRECT_BUFFER (GL 4.0): source of Draw*Indirect commands, read on the CPU at draw time. */
+    public static final int DRAW_INDIRECT_BUFFER = 0x8F3F;
     private record UniformBinding(VkGlBuffer buffer, long offset, long size, boolean wholeStore) { }
     private static final UniformBinding[] uniformBindings = new UniformBinding[GlBufferLimits.UNIFORM_BUFFER_BINDINGS];
 
@@ -30,15 +33,32 @@ public class VkGlBuffer {
     // Kept package-visible for the existing texture pack/unpack paths.
     ByteBuffer data;
     private boolean mapped, deleted, created;
+    /** BufferStorage: the store can no longer be respecified; storageFlags limit what may touch it. */
+    private boolean immutable;
+    private int storageFlags;
+    /** A persistent mapping exposes the authoritative store itself; draws may read it while it stays mapped. */
+    private boolean persistentMap;
     private int usage = GL32.GL_STATIC_DRAW;
     private int access = GL32.GL_READ_WRITE, accessFlags;
     private long mapOffset, mapLength;
     // Never expose the authoritative store to a client mapping: explicit flush must not
     // accidentally publish writes to unflushed regions (including writes after a flush).
     private ByteBuffer mapping;
+    private static final int MAP_PERSISTENT_BIT = 0x40, MAP_COHERENT_BIT = 0x80,
+            DYNAMIC_STORAGE_BIT = 0x100, CLIENT_STORAGE_BIT = 0x200;
+    private static final int BUFFER_IMMUTABLE_STORAGE = 0x821F, BUFFER_STORAGE_FLAGS = 0x8220;
     private static final int MAP_BITS = GL32.GL_MAP_READ_BIT | GL32.GL_MAP_WRITE_BIT
             | GL32.GL_MAP_INVALIDATE_RANGE_BIT | GL32.GL_MAP_INVALIDATE_BUFFER_BIT
-            | GL32.GL_MAP_FLUSH_EXPLICIT_BIT | GL32.GL_MAP_UNSYNCHRONIZED_BIT;
+            | GL32.GL_MAP_FLUSH_EXPLICIT_BIT | GL32.GL_MAP_UNSYNCHRONIZED_BIT
+            | MAP_PERSISTENT_BIT | MAP_COHERENT_BIT;
+    private static final int STORAGE_BITS = GL32.GL_MAP_READ_BIT | GL32.GL_MAP_WRITE_BIT
+            | MAP_PERSISTENT_BIT | MAP_COHERENT_BIT | DYNAMIC_STORAGE_BIT | CLIENT_STORAGE_BIT;
+    /**
+     * Pseudo target used by the GL 4.5 named-buffer entry points: they run the same bind-target code paths (same
+     * validation, overloads and error codes) against the named object, without touching any context binding.
+     */
+    private static final int NAMED = -1;
+    private static VkGlBuffer named;
     private int vertexReferences;
     /** Bumped by every path that can write the store (conservatively also by shared views), never by vertexView. */
     private long contentGeneration;
@@ -60,6 +80,125 @@ public class VkGlBuffer {
         int id = glGenBuffers();
         if (id != 0) map.get(id).created = true;
         return id;
+    }
+
+    public static void glCreateBuffers(IntBuffer out) {
+        if (out == null || out.isReadOnly()) { error(GlCompatErrors.GL_INVALID_VALUE); return; }
+        for (int i = out.position(); i < out.limit(); i++) out.put(i, glCreateBuffers());
+    }
+    public static void glCreateBuffers(int[] out) {
+        if (out == null) { error(GlCompatErrors.GL_INVALID_VALUE); return; }
+        for (int i = 0; i < out.length; i++) out[i] = glCreateBuffers();
+    }
+    public static void glCreateBuffers(int count, long out) {
+        if (count < 0 || !validPointer(out, count)) { if (count < 0) error(GlCompatErrors.GL_INVALID_VALUE); return; }
+        for (int i = 0; i < count; i++) MemoryUtil.memPutInt(out + 4L * i, glCreateBuffers());
+    }
+
+    /** Runs a bind-target operation against named buffer {@code id} (DSA). A missing object is INVALID_OPERATION. */
+    public static void named(int id, java.util.function.IntConsumer operation) {
+        if (!enterNamed(id)) return;
+        try { operation.accept(NAMED); } finally { named = null; }
+    }
+    public static <T> T named(int id, java.util.function.IntFunction<T> operation, T absent) {
+        if (!enterNamed(id)) return absent;
+        try { return operation.apply(NAMED); } finally { named = null; }
+    }
+    public static int namedInt(int id, java.util.function.IntUnaryOperator operation) {
+        if (!enterNamed(id)) return 0;
+        try { return operation.applyAsInt(NAMED); } finally { named = null; }
+    }
+    public static long namedLong(int id, java.util.function.IntToLongFunction operation) {
+        if (!enterNamed(id)) return 0L;
+        try { return operation.applyAsLong(NAMED); } finally { named = null; }
+    }
+    private static boolean enterNamed(int id) {
+        if (named != null) throw new IllegalStateException("nested named-buffer operation");
+        VkGlBuffer buffer = map.get(id);
+        if (buffer == null) { error(GlCompatErrors.GL_INVALID_OPERATION); return false; }
+        buffer.created = true;
+        named = buffer;
+        return true;
+    }
+
+    /** DSA copy: both stores are named; the same overlap and range rules as CopyBufferSubData. */
+    public static void glCopyNamedBufferSubData(int readBuffer, int writeBuffer, long readOffset, long writeOffset, long size) {
+        net.vulkanmod.integration.opengl.GlDrawStateVersion.resourceChanged();
+        VkGlBuffer read = map.get(readBuffer), write = map.get(writeBuffer);
+        if (read == null || write == null) { error(GlCompatErrors.GL_INVALID_OPERATION); return; }
+        copy(read, write, readOffset, writeOffset, size);
+    }
+
+    // ---- GL 4.4 BufferStorage: immutable stores ----
+
+    public static void glBufferStorage(int target, long size, long source, int flags) {
+        net.vulkanmod.integration.opengl.GlDrawStateVersion.resourceChanged();
+        VkGlBuffer buffer = storageTarget(target, size, flags);
+        if (buffer == null) return;
+        ByteBuffer store = allocate((int) size);
+        if (store == null) return;
+        if (source != 0) MemoryUtil.memCopy(source, MemoryUtil.memAddress(store), size);
+        else MemoryUtil.memSet(store, 0);
+        buffer.store(store, flags);
+    }
+    public static void glBufferStorage(int target, long size, int flags) { glBufferStorage(target, size, 0L, flags); }
+    public static void glBufferStorage(int target, java.nio.Buffer source, int flags) {
+        if (source == null) { error(GlCompatErrors.GL_INVALID_VALUE); return; }
+        long bytes = bytes(source);
+        if (source.isDirect()) { glBufferStorage(target, bytes, MemoryUtil.memAddress(source), flags); return; }
+        VkGlBuffer buffer = storageTarget(target, bytes, flags);
+        if (buffer == null) return;
+        ByteBuffer store = allocate((int) bytes);
+        if (store == null) return;
+        copyHeap(source, store);
+        buffer.store(store, flags);
+    }
+    public static void glBufferStorage(int target, Object array, int flags) {
+        glBufferStorage(target, wrap(array), flags);
+    }
+
+    private static VkGlBuffer storageTarget(int target, long size, int flags) {
+        if (!validTarget(target)) return null;
+        VkGlBuffer buffer = getBoundBuffer(target);
+        if (buffer == null) return null;
+        if (size <= 0 || (flags & ~STORAGE_BITS) != 0
+                || ((flags & MAP_PERSISTENT_BIT) != 0 && (flags & (GL32.GL_MAP_READ_BIT | GL32.GL_MAP_WRITE_BIT)) == 0)
+                || ((flags & MAP_COHERENT_BIT) != 0 && (flags & MAP_PERSISTENT_BIT) == 0)) {
+            error(GlCompatErrors.GL_INVALID_VALUE); return null;
+        }
+        if (buffer.immutable) { error(GlCompatErrors.GL_INVALID_OPERATION); return null; }
+        if (size > Integer.MAX_VALUE) { error(GL32.GL_OUT_OF_MEMORY); return null; }
+        return buffer;
+    }
+
+    private void store(ByteBuffer store, int flags) {
+        replace(store, GL32.GL_DYNAMIC_DRAW);
+        immutable = true;
+        storageFlags = flags;
+    }
+
+    private static long bytes(java.nio.Buffer source) {
+        int element = source instanceof ByteBuffer ? 1 : source instanceof ShortBuffer ? 2
+                : source instanceof IntBuffer || source instanceof FloatBuffer ? 4 : 8;
+        return (long) source.remaining() * element;
+    }
+
+    /** Raw element bits of a heap typed buffer, in its own byte order, into a native-order store. */
+    private static void copyHeap(java.nio.Buffer source, ByteBuffer store) {
+        if (source instanceof ByteBuffer b) { store.put(b.duplicate()).clear(); return; }
+        int p = source.position(), n = source.remaining();
+        for (int i = 0; i < n; i++) {
+            if (source instanceof ShortBuffer s) store.putShort(i * 2, s.get(p + i));
+            else if (source instanceof IntBuffer s) store.putInt(i * 4, s.get(p + i));
+            else if (source instanceof FloatBuffer s) store.putInt(i * 4, Float.floatToRawIntBits(s.get(p + i)));
+            else if (source instanceof LongBuffer s) store.putLong(i * 8, s.get(p + i));
+            else if (source instanceof DoubleBuffer s) store.putLong(i * 8, Double.doubleToRawLongBits(s.get(p + i)));
+        }
+    }
+
+    private static java.nio.Buffer wrap(Object array) {
+        return array instanceof short[] a ? ShortBuffer.wrap(a) : array instanceof int[] a ? IntBuffer.wrap(a) : array instanceof float[] a ? FloatBuffer.wrap(a)
+                : array instanceof long[] a ? LongBuffer.wrap(a) : array instanceof double[] a ? DoubleBuffer.wrap(a) : null;
     }
 
     public static void glGenBuffers(IntBuffer out) {
@@ -115,6 +254,7 @@ public class VkGlBuffer {
             case GL32.GL_COPY_READ_BUFFER -> copyReadBufferBound = buffer;
             case GL32.GL_COPY_WRITE_BUFFER -> copyWriteBufferBound = buffer;
             case TEXTURE_BUFFER -> textureBufferBound = buffer;
+            case DRAW_INDIRECT_BUFFER -> drawIndirectBufferBound = buffer;
         }
     }
 
@@ -155,6 +295,8 @@ public class VkGlBuffer {
     public static int getUniformBufferBindingCount() { return uniformBindings.length; }
     public static int getCopyReadBufferBinding() { return copyReadBufferBound == null ? 0 : copyReadBufferBound.id; }
     public static int getCopyWriteBufferBinding() { return copyWriteBufferBound == null ? 0 : copyWriteBufferBound.id; }
+    public static int getDrawIndirectBufferBinding() { return drawIndirectBufferBound == null ? 0 : drawIndirectBufferBound.id; }
+    public static VkGlBuffer getDrawIndirectBufferBound() { return drawIndirectBufferBound; }
     public static int getTextureBufferBinding() { return textureBufferBound == null ? 0 : textureBufferBound.id; }
     public static boolean glIsBuffer(int id) {
         VkGlBuffer buffer = map.get(id);
@@ -177,7 +319,7 @@ public class VkGlBuffer {
             error(GlCompatErrors.GL_INVALID_VALUE); return false;
         }
         UniformBinding bound = uniformBindings[binding];
-        if (bound == null || bound.buffer.mapped) { error(GlCompatErrors.GL_INVALID_OPERATION); return false; }
+        if (bound == null || bound.buffer.isMapped()) { error(GlCompatErrors.GL_INVALID_OPERATION); return false; }
         long available = bound.wholeStore ? bound.buffer.size() : bound.size;
         if (available < requiredSize || !within(bound.offset, available, bound.buffer.size())) {
             error(GlCompatErrors.GL_INVALID_OPERATION); return false;
@@ -256,7 +398,7 @@ public class VkGlBuffer {
     public static void glBufferSubData(int target, long offset, short[] source) {
         net.vulkanmod.integration.opengl.GlDrawStateVersion.resourceChanged();
         if (source == null) { error(GlCompatErrors.GL_INVALID_VALUE); return; }
-        VkGlBuffer buffer = transferTarget(target, offset, (long) source.length * Short.BYTES);
+        VkGlBuffer buffer = subDataTarget(target, offset, (long) source.length * Short.BYTES);
         if (buffer != null) buffer.view(offset).asShortBuffer().put(source);
     }
     public static void glGetBufferSubData(int target, long offset, short[] destination) {
@@ -289,7 +431,7 @@ public class VkGlBuffer {
     public static void glBufferSubData(int target, long offset, double[] source) {
         net.vulkanmod.integration.opengl.GlDrawStateVersion.resourceChanged();
         if (source == null) { error(GlCompatErrors.GL_INVALID_VALUE); return; }
-        VkGlBuffer buffer = transferTarget(target, offset, (long) source.length * Double.BYTES);
+        VkGlBuffer buffer = subDataTarget(target, offset, (long) source.length * Double.BYTES);
         if (buffer != null) buffer.view(offset).asDoubleBuffer().put(source);
     }
     public static void glGetBufferSubData(int target, long offset, double[] destination) {
@@ -313,7 +455,7 @@ public class VkGlBuffer {
     public static void glBufferSubData(int target, long offset, ByteBuffer source) {
         net.vulkanmod.integration.opengl.GlDrawStateVersion.resourceChanged();
         if (source == null) { error(GlCompatErrors.GL_INVALID_VALUE); return; }
-        VkGlBuffer buffer = transferTarget(target, offset, (long) source.remaining() * 1);
+        VkGlBuffer buffer = subDataTarget(target, offset, (long) source.remaining() * 1);
         if (buffer != null) buffer.view(offset).put(source.duplicate());
     }
     public static void glBufferData(int target, ShortBuffer source, int usage) {
@@ -338,7 +480,7 @@ public class VkGlBuffer {
             glBufferSubData(target, offset, (long) source.remaining() * Short.BYTES, MemoryUtil.memAddress(source));
             return;
         }
-        VkGlBuffer buffer = transferTarget(target, offset, (long) source.remaining() * Short.BYTES);
+        VkGlBuffer buffer = subDataTarget(target, offset, (long) source.remaining() * Short.BYTES);
         if (buffer != null) buffer.view(offset).order(source.order()).asShortBuffer().put(source.duplicate());
     }
     public static void glBufferData(int target, IntBuffer source, int usage) {
@@ -363,7 +505,7 @@ public class VkGlBuffer {
             glBufferSubData(target, offset, (long) source.remaining() * Integer.BYTES, MemoryUtil.memAddress(source));
             return;
         }
-        VkGlBuffer buffer = transferTarget(target, offset, (long) source.remaining() * Integer.BYTES);
+        VkGlBuffer buffer = subDataTarget(target, offset, (long) source.remaining() * Integer.BYTES);
         if (buffer != null) buffer.view(offset).order(source.order()).asIntBuffer().put(source.duplicate());
     }
     public static void glBufferData(int target, FloatBuffer source, int usage) {
@@ -390,7 +532,7 @@ public class VkGlBuffer {
             glBufferSubData(target, offset, (long) source.remaining() * Float.BYTES, MemoryUtil.memAddress(source));
             return;
         }
-        VkGlBuffer buffer = transferTarget(target, offset, (long) source.remaining() * Float.BYTES);
+        VkGlBuffer buffer = subDataTarget(target, offset, (long) source.remaining() * Float.BYTES);
         if (buffer != null) {
             ByteBuffer targetBytes = buffer.view(offset).order(source.order());
             for (int i = 0; i < source.remaining(); i++)
@@ -421,7 +563,7 @@ public class VkGlBuffer {
             glBufferSubData(target, offset, (long) source.remaining() * Double.BYTES, MemoryUtil.memAddress(source));
             return;
         }
-        VkGlBuffer buffer = transferTarget(target, offset, (long) source.remaining() * Double.BYTES);
+        VkGlBuffer buffer = subDataTarget(target, offset, (long) source.remaining() * Double.BYTES);
         if (buffer != null) {
             ByteBuffer targetBytes = buffer.view(offset).order(source.order());
             for (int i = 0; i < source.remaining(); i++)
@@ -441,7 +583,7 @@ public class VkGlBuffer {
     public static void glBufferSubData(int target, long offset, long[] source) {
         net.vulkanmod.integration.opengl.GlDrawStateVersion.resourceChanged();
         if (source == null) { error(GlCompatErrors.GL_INVALID_VALUE); return; }
-        VkGlBuffer buffer = transferTarget(target, offset, (long) source.length * Long.BYTES);
+        VkGlBuffer buffer = subDataTarget(target, offset, (long) source.length * Long.BYTES);
         if (buffer != null) buffer.view(offset).asLongBuffer().put(source);
     }
     public static void glGetBufferSubData(int target, long offset, long[] destination) {
@@ -471,7 +613,7 @@ public class VkGlBuffer {
             glBufferSubData(target, offset, (long) source.remaining() * Long.BYTES, MemoryUtil.memAddress(source));
             return;
         }
-        VkGlBuffer buffer = transferTarget(target, offset, (long) source.remaining() * Long.BYTES);
+        VkGlBuffer buffer = subDataTarget(target, offset, (long) source.remaining() * Long.BYTES);
         if (buffer != null) buffer.view(offset).order(source.order()).asLongBuffer().put(source.duplicate());
     }
     public static void glGetBufferSubData(int target, long offset, LongBuffer destination) {
@@ -493,13 +635,14 @@ public class VkGlBuffer {
         if (!validUsage(usage)) { error(GlCompatErrors.GL_INVALID_ENUM); return null; }
         VkGlBuffer buffer = getBoundBuffer(target);
         if (buffer == null) return null;
+        if (buffer.immutable) { error(GlCompatErrors.GL_INVALID_OPERATION); return null; }
         if (size > Integer.MAX_VALUE) { error(GL32.GL_OUT_OF_MEMORY); return null; }
         return buffer;
     }
 
     public static void glBufferSubData(int target, long offset, long size, long source) {
         net.vulkanmod.integration.opengl.GlDrawStateVersion.resourceChanged();
-        VkGlBuffer buffer = transferTarget(target, offset, size);
+        VkGlBuffer buffer = subDataTarget(target, offset, size);
         if (buffer == null || !validPointer(source, size)) return;
         if (size != 0) MemoryUtil.memCopy(source, buffer.address() + offset, size);
     }
@@ -513,14 +656,14 @@ public class VkGlBuffer {
     public static void glBufferSubData(int target, long offset, float[] source) {
         net.vulkanmod.integration.opengl.GlDrawStateVersion.resourceChanged();
         if (source == null) { error(GlCompatErrors.GL_INVALID_VALUE); return; }
-        VkGlBuffer buffer = transferTarget(target, offset, (long) source.length * Float.BYTES);
+        VkGlBuffer buffer = subDataTarget(target, offset, (long) source.length * Float.BYTES);
         if (buffer != null) buffer.view(offset).asFloatBuffer().put(source);
     }
 
     public static void glBufferSubData(int target, long offset, int[] source) {
         net.vulkanmod.integration.opengl.GlDrawStateVersion.resourceChanged();
         if (source == null) { error(GlCompatErrors.GL_INVALID_VALUE); return; }
-        VkGlBuffer buffer = transferTarget(target, offset, (long) source.length * Integer.BYTES);
+        VkGlBuffer buffer = subDataTarget(target, offset, (long) source.length * Integer.BYTES);
         if (buffer != null) buffer.view(offset).asIntBuffer().put(source);
     }
 
@@ -580,7 +723,17 @@ public class VkGlBuffer {
         VkGlBuffer buffer = getBoundBuffer(target);
         if (buffer == null) return null;
         if (!within(offset, size, buffer.size())) { error(GlCompatErrors.GL_INVALID_VALUE); return null; }
-        if (buffer.mapped) { error(GlCompatErrors.GL_INVALID_OPERATION); return null; }
+        if (buffer.mapped && !buffer.persistentMap) { error(GlCompatErrors.GL_INVALID_OPERATION); return null; }
+        return buffer;
+    }
+
+    /** BufferSubData: an immutable store accepts client updates only with DYNAMIC_STORAGE_BIT. */
+    private static VkGlBuffer subDataTarget(int target, long offset, long size) {
+        VkGlBuffer buffer = transferTarget(target, offset, size);
+        if (buffer != null && buffer.immutable && (buffer.storageFlags & DYNAMIC_STORAGE_BIT) == 0) {
+            error(GlCompatErrors.GL_INVALID_OPERATION); return null;
+        }
+        if (buffer != null) buffer.written();
         return buffer;
     }
 
@@ -617,6 +770,7 @@ public class VkGlBuffer {
         int flags = access == GL32.GL_READ_ONLY ? GL32.GL_MAP_READ_BIT
                 : access == GL32.GL_WRITE_ONLY ? GL32.GL_MAP_WRITE_BIT
                 : GL32.GL_MAP_READ_BIT | GL32.GL_MAP_WRITE_BIT;
+        if (!storageAllowsMapping(buffer, flags)) { error(GlCompatErrors.GL_INVALID_OPERATION); return null; }
         ByteBuffer result = beginMapping(buffer, 0, buffer.size(), flags);
         if (result == null) return null;
         if (explicitLength) result = result.limit((int) length).slice().order(ByteOrder.nativeOrder());
@@ -638,7 +792,16 @@ public class VkGlBuffer {
                 || ((access & GL32.GL_MAP_FLUSH_EXPLICIT_BIT) != 0 && (access & GL32.GL_MAP_WRITE_BIT) == 0)) {
             error(GlCompatErrors.GL_INVALID_OPERATION); return null;
         }
+        if (!storageAllowsMapping(buffer, access)) { error(GlCompatErrors.GL_INVALID_OPERATION); return null; }
         return beginMapping(buffer, offset, length, access);
+    }
+
+    /** Mutable stores cannot be mapped persistently; immutable ones only with the bits their storage declared. */
+    private static boolean storageAllowsMapping(VkGlBuffer buffer, int access) {
+        if ((access & MAP_COHERENT_BIT) != 0 && (access & MAP_PERSISTENT_BIT) == 0) return false;
+        if (!buffer.immutable) return (access & (MAP_PERSISTENT_BIT | MAP_COHERENT_BIT)) == 0;
+        int requested = access & (GL32.GL_MAP_READ_BIT | GL32.GL_MAP_WRITE_BIT | MAP_PERSISTENT_BIT | MAP_COHERENT_BIT);
+        return (requested & ~buffer.storageFlags) == 0;
     }
 
     public static ByteBuffer glMapBufferRange(int target, long offset, long length, int access, ByteBuffer oldBuffer) {
@@ -648,6 +811,20 @@ public class VkGlBuffer {
 
     private static ByteBuffer beginMapping(VkGlBuffer buffer, long offset, long length, int flags) {
         if (buffer.mapped) { error(GlCompatErrors.GL_INVALID_OPERATION); return null; }
+        if ((flags & MAP_PERSISTENT_BIT) != 0) {
+            // Persistent: the client works on the store itself, which is never reallocated (immutable), so writes
+            // are visible to later draws without unmapping. Every draw-time read treats the store as changed.
+            buffer.written();
+            buffer.mapping = null;
+            buffer.persistentMap = true;
+            buffer.mapOffset = offset; buffer.mapLength = length; buffer.accessFlags = flags;
+            buffer.access = (flags & GL32.GL_MAP_READ_BIT) == 0 ? GL32.GL_WRITE_ONLY
+                    : (flags & GL32.GL_MAP_WRITE_BIT) == 0 ? GL32.GL_READ_ONLY : GL32.GL_READ_WRITE;
+            buffer.mapped = true;
+            ByteBuffer result = buffer.data.duplicate().clear().position((int) offset).limit((int) (offset + length))
+                    .slice().order(ByteOrder.nativeOrder());
+            return (flags & GL32.GL_MAP_WRITE_BIT) == 0 ? result.asReadOnlyBuffer().order(ByteOrder.nativeOrder()) : result;
+        }
         // GL 3.3 core (March 11, 2010), section 2.9.3 permits a zero-length
         // range. Keep a non-null allocation while exposing no client bytes.
         ByteBuffer replacement = allocate((int) Math.max(1L, length));
@@ -674,6 +851,7 @@ public class VkGlBuffer {
             error(GlCompatErrors.GL_INVALID_OPERATION); return;
         }
         if (!within(offset, length, buffer.mapLength)) { error(GlCompatErrors.GL_INVALID_VALUE); return; }
+        if (buffer.persistentMap) { buffer.written(); return; }
         if (length != 0) MemoryUtil.memCopy(MemoryUtil.memAddress0(buffer.mapping) + offset,
                 buffer.address() + buffer.mapOffset + offset, length);
     }
@@ -684,6 +862,7 @@ public class VkGlBuffer {
         VkGlBuffer buffer = getBoundBuffer(target);
         if (buffer == null) return false;
         if (!buffer.mapped) { error(GlCompatErrors.GL_INVALID_OPERATION); return false; }
+        if (buffer.persistentMap) { buffer.written(); buffer.endMapping(); return true; }
         if (buffer.mapLength > 0 && (buffer.accessFlags & GL32.GL_MAP_WRITE_BIT) != 0
                 && (buffer.accessFlags & GL32.GL_MAP_FLUSH_EXPLICIT_BIT) == 0)
             MemoryUtil.memCopy(MemoryUtil.memAddress0(buffer.mapping), buffer.address() + buffer.mapOffset, buffer.mapLength);
@@ -698,6 +877,17 @@ public class VkGlBuffer {
         if (read == null) return;
         VkGlBuffer write = transferTarget(writeTarget, writeOffset, size);
         if (write == null) return;
+        copy(read, write, readOffset, writeOffset, size);
+    }
+
+    private static void copy(VkGlBuffer read, VkGlBuffer write, long readOffset, long writeOffset, long size) {
+        if (readOffset < 0 || writeOffset < 0 || size < 0 || !within(readOffset, size, read.size())
+                || !within(writeOffset, size, write.size())) {
+            error(GlCompatErrors.GL_INVALID_VALUE); return;
+        }
+        if ((read.mapped && !read.persistentMap) || (write.mapped && !write.persistentMap)) {
+            error(GlCompatErrors.GL_INVALID_OPERATION); return;
+        }
         if (read == write && size != 0 && readOffset < writeOffset + size && writeOffset < readOffset + size) {
             error(GlCompatErrors.GL_INVALID_VALUE); return;
         }
@@ -716,6 +906,8 @@ public class VkGlBuffer {
             case GL32.GL_BUFFER_ACCESS_FLAGS -> (long) buffer.accessFlags;
             case GL32.GL_BUFFER_MAP_OFFSET -> buffer.mapOffset;
             case GL32.GL_BUFFER_MAP_LENGTH -> buffer.mapLength;
+            case BUFFER_IMMUTABLE_STORAGE -> buffer.immutable ? 1L : 0L;
+            case BUFFER_STORAGE_FLAGS -> (long) buffer.storageFlags;
             default -> { error(GlCompatErrors.GL_INVALID_ENUM); yield null; }
         };
     }
@@ -761,7 +953,9 @@ public class VkGlBuffer {
         if (!validTarget(target)) return null;
         if (pname != GL32.GL_BUFFER_MAP_POINTER) { error(GlCompatErrors.GL_INVALID_ENUM); return null; }
         VkGlBuffer buffer = getBoundBuffer(target);
-        return buffer == null ? null : buffer.mapped ? MemoryUtil.memAddress0(buffer.mapping) : 0L;
+        if (buffer == null) return null;
+        if (!buffer.mapped) return 0L;
+        return buffer.persistentMap ? buffer.address() + buffer.mapOffset : MemoryUtil.memAddress0(buffer.mapping);
     }
     public static long glGetBufferPointer(int target, int pname) {
         Long result = pointer(target, pname); return result == null ? 0 : result;
@@ -795,6 +989,7 @@ public class VkGlBuffer {
         if (copyReadBufferBound == buffer) bind(GL32.GL_COPY_READ_BUFFER, null);
         if (copyWriteBufferBound == buffer) bind(GL32.GL_COPY_WRITE_BUFFER, null);
         if (textureBufferBound == buffer) bind(TEXTURE_BUFFER, null);
+        if (drawIndirectBufferBound == buffer) bind(DRAW_INDIRECT_BUFFER, null);
         for (int i = 0; i < uniformBindings.length; i++)
             if (uniformBindings[i] != null && uniformBindings[i].buffer == buffer) uniformBindings[i] = null;
         buffer.deleted = true;
@@ -807,10 +1002,12 @@ public class VkGlBuffer {
     public static VkGlBuffer getPixelPackBufferBound() { return pixelPackBufferBound; }
 
     private static boolean validTarget(int target) {
+        if (target == NAMED && named != null) return true;
         if (target == GL32.GL_ARRAY_BUFFER || target == GL32.GL_ELEMENT_ARRAY_BUFFER
                 || target == GL32.GL_PIXEL_PACK_BUFFER || target == GL32.GL_PIXEL_UNPACK_BUFFER
                 || target == GL32.GL_UNIFORM_BUFFER || target == GL32.GL_COPY_READ_BUFFER
-                || target == GL32.GL_COPY_WRITE_BUFFER || target == TEXTURE_BUFFER) return true;
+                || target == GL32.GL_COPY_WRITE_BUFFER || target == TEXTURE_BUFFER
+                || target == DRAW_INDIRECT_BUFFER) return true;
         error(GlCompatErrors.GL_INVALID_ENUM); return false;
     }
 
@@ -830,6 +1027,8 @@ public class VkGlBuffer {
             case GL32.GL_COPY_READ_BUFFER -> copyReadBufferBound;
             case GL32.GL_COPY_WRITE_BUFFER -> copyWriteBufferBound;
             case TEXTURE_BUFFER -> textureBufferBound;
+            case DRAW_INDIRECT_BUFFER -> drawIndirectBufferBound;
+            case NAMED -> named;
             default -> null;
         };
         if (buffer == null) error(GlCompatErrors.GL_INVALID_OPERATION);
@@ -842,10 +1041,11 @@ public class VkGlBuffer {
         if (deleted && vertexReferences == 0) freeData();
     }
     public int byteSize() { return size(); }
-    public boolean isMapped() { return mapped; }
+    /** Mapped in a way that forbids GPU use; a persistent mapping does not. */
+    public boolean isMapped() { return mapped && !persistentMap; }
     /** Bounds checked read-only view; render-thread caller must not keep it across store changes. */
     public ByteBuffer vertexView(long offset, long length) {
-        if (mapped || !within(offset, length, size())) { error(GlCompatErrors.GL_INVALID_OPERATION); return null; }
+        if (isMapped() || !within(offset, length, size())) { error(GlCompatErrors.GL_INVALID_OPERATION); return null; }
         if (data == null) return ByteBuffer.allocate(0).order(ByteOrder.nativeOrder()).asReadOnlyBuffer();
         ByteBuffer view = data.duplicate().clear().position((int) offset).slice(); view.limit((int) length);
         return view.asReadOnlyBuffer().order(ByteOrder.nativeOrder());
@@ -864,15 +1064,20 @@ public class VkGlBuffer {
     private void replace(ByteBuffer replacement, int usage) {
         // BufferData deletes the previous store, including any mapping of that store.
         freeData(); data = replacement; this.usage = usage; written();
+        immutable = false; storageFlags = 0;
         access = GL32.GL_READ_WRITE;
     }
     /** Writable store for pixel pack/unpack paths: counts as a write. */
     public ByteBuffer getData() { written(); return data; }
     void written() { contentGeneration = ++contentGenerations; }
     /** Changes whenever the store may have been written or replaced; equal values mean identical contents. */
-    public long contentGeneration() { return contentGeneration; }
+    public long contentGeneration() {
+        // The client may write a persistent writable mapping at any time: never report it unchanged.
+        if (persistentMap && (accessFlags & GL32.GL_MAP_WRITE_BIT) != 0) written();
+        return contentGeneration;
+    }
     private void endMapping() {
-        MemoryUtil.memFree(mapping); mapping = null; mapped = false;
+        MemoryUtil.memFree(mapping); mapping = null; mapped = false; persistentMap = false;
         accessFlags = 0; mapOffset = 0; mapLength = 0;
     }
     private void freeData() { net.vulkanmod.integration.opengl.GlDrawStateVersion.resourceChanged(); written(); endMapping(); MemoryUtil.memFree(data); data = null; }

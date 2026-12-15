@@ -62,6 +62,7 @@ public final class GlCallsiteDispatch {
             java.util.Map.entry("glBindSampler", new Counters()),
             java.util.Map.entry("glBindTexture", new Counters()),
             java.util.Map.entry("glBindVertexArray", new Counters()),
+            java.util.Map.entry("glBindVertexBuffer", new Counters()),
             java.util.Map.entry("glBlendColor", new Counters()),
             java.util.Map.entry("glBlendEquation", new Counters()),
             java.util.Map.entry("glBlendEquationSeparate", new Counters()),
@@ -69,6 +70,7 @@ public final class GlCallsiteDispatch {
             java.util.Map.entry("glBlendFuncSeparate", new Counters()),
             java.util.Map.entry("glBlitFramebuffer", new Counters()),
             java.util.Map.entry("glBufferData", new Counters()),
+            java.util.Map.entry("glBufferStorage", new Counters()),
             java.util.Map.entry("glBufferSubData", new Counters()),
             java.util.Map.entry("glClampColor", new Counters()),
             java.util.Map.entry("glClear", new Counters()),
@@ -89,12 +91,14 @@ public final class GlCallsiteDispatch {
             java.util.Map.entry("glCompressedTexSubImage2D", new Counters()),
             java.util.Map.entry("glCompressedTexSubImage3D", new Counters()),
             java.util.Map.entry("glCopyBufferSubData", new Counters()),
+            java.util.Map.entry("glCopyNamedBufferSubData", new Counters()),
             java.util.Map.entry("glCopyTexImage1D", new Counters()),
             java.util.Map.entry("glCopyTexImage2D", new Counters()),
             java.util.Map.entry("glCopyTexSubImage1D", new Counters()),
             java.util.Map.entry("glCopyTexSubImage2D", new Counters()),
             java.util.Map.entry("glCopyTexSubImage3D", new Counters()),
             java.util.Map.entry("glCreateBuffers", new Counters()),
+            java.util.Map.entry("glCreateVertexArrays", new Counters()),
             java.util.Map.entry("glCullFace", new Counters()),
             java.util.Map.entry("glDebugMessageCallback", new Counters()),
             java.util.Map.entry("glDeleteBuffers", new Counters()),
@@ -109,18 +113,25 @@ public final class GlCallsiteDispatch {
             java.util.Map.entry("glDepthMask", new Counters()),
             java.util.Map.entry("glDepthRange", new Counters()),
             java.util.Map.entry("glDetachShader", new Counters()),
+            java.util.Map.entry("glDisableVertexArrayAttrib", new Counters()),
             java.util.Map.entry("glDisableVertexAttribArray", new Counters()),
             java.util.Map.entry("glDisablei", new Counters()),
             java.util.Map.entry("glDrawArrays", new Counters()),
+            java.util.Map.entry("glDrawArraysIndirect", new Counters()),
             java.util.Map.entry("glDrawArraysInstanced", new Counters()),
+            java.util.Map.entry("glDrawArraysInstancedBaseInstance", new Counters()),
             java.util.Map.entry("glDrawBuffer", new Counters()),
             java.util.Map.entry("glDrawBuffers", new Counters()),
             java.util.Map.entry("glDrawElements", new Counters()),
             java.util.Map.entry("glDrawElementsBaseVertex", new Counters()),
+            java.util.Map.entry("glDrawElementsIndirect", new Counters()),
             java.util.Map.entry("glDrawElementsInstanced", new Counters()),
+            java.util.Map.entry("glDrawElementsInstancedBaseInstance", new Counters()),
             java.util.Map.entry("glDrawElementsInstancedBaseVertex", new Counters()),
+            java.util.Map.entry("glDrawElementsInstancedBaseVertexBaseInstance", new Counters()),
             java.util.Map.entry("glDrawRangeElements", new Counters()),
             java.util.Map.entry("glDrawRangeElementsBaseVertex", new Counters()),
+            java.util.Map.entry("glEnableVertexArrayAttrib", new Counters()),
             java.util.Map.entry("glEnableVertexAttribArray", new Counters()),
             java.util.Map.entry("glEnablei", new Counters()),
             java.util.Map.entry("glEndQuery", new Counters()),
@@ -128,6 +139,7 @@ public final class GlCallsiteDispatch {
             java.util.Map.entry("glFinish", new Counters()),
             java.util.Map.entry("glFlush", new Counters()),
             java.util.Map.entry("glFlushMappedBufferRange", new Counters()),
+            java.util.Map.entry("glFlushMappedNamedBufferRange", new Counters()),
             java.util.Map.entry("glFramebufferRenderbuffer", new Counters()),
             java.util.Map.entry("glFramebufferTexture", new Counters()),
             java.util.Map.entry("glFramebufferTexture1D", new Counters()),
@@ -183,6 +195,11 @@ public final class GlCallsiteDispatch {
             java.util.Map.entry("glGetIntegeri_v", new Counters()),
             java.util.Map.entry("glGetMultisamplef", new Counters()),
             java.util.Map.entry("glGetMultisamplefv", new Counters()),
+            java.util.Map.entry("glGetNamedBufferParameteri", new Counters()),
+            java.util.Map.entry("glGetNamedBufferParameteri64", new Counters()),
+            java.util.Map.entry("glGetNamedBufferParameteri64v", new Counters()),
+            java.util.Map.entry("glGetNamedBufferParameteriv", new Counters()),
+            java.util.Map.entry("glGetNamedBufferSubData", new Counters()),
             java.util.Map.entry("glGetPointer", new Counters()),
             java.util.Map.entry("glGetPointerv", new Counters()),
             java.util.Map.entry("glGetProgramiv", new Counters()),
@@ -261,11 +278,18 @@ public final class GlCallsiteDispatch {
             java.util.Map.entry("glLoadMatrixf", new Counters()),
             java.util.Map.entry("glMapBuffer", new Counters()),
             java.util.Map.entry("glMapBufferRange", new Counters()),
+            java.util.Map.entry("glMapNamedBuffer", new Counters()),
+            java.util.Map.entry("glMapNamedBufferRange", new Counters()),
             java.util.Map.entry("glMatrixMode", new Counters()),
             java.util.Map.entry("glMultMatrixf", new Counters()),
             java.util.Map.entry("glMultiDrawArrays", new Counters()),
+            java.util.Map.entry("glMultiDrawArraysIndirect", new Counters()),
             java.util.Map.entry("glMultiDrawElements", new Counters()),
             java.util.Map.entry("glMultiDrawElementsBaseVertex", new Counters()),
+            java.util.Map.entry("glMultiDrawElementsIndirect", new Counters()),
+            java.util.Map.entry("glNamedBufferData", new Counters()),
+            java.util.Map.entry("glNamedBufferStorage", new Counters()),
+            java.util.Map.entry("glNamedBufferSubData", new Counters()),
             java.util.Map.entry("glOrtho", new Counters()),
             java.util.Map.entry("glPixelStoref", new Counters()),
             java.util.Map.entry("glPixelStorei", new Counters()),
@@ -348,7 +372,15 @@ public final class GlCallsiteDispatch {
             java.util.Map.entry("glUniformMatrix4x2fv", new Counters()),
             java.util.Map.entry("glUniformMatrix4x3fv", new Counters()),
             java.util.Map.entry("glUnmapBuffer", new Counters()),
+            java.util.Map.entry("glUnmapNamedBuffer", new Counters()),
             java.util.Map.entry("glValidateProgram", new Counters()),
+            java.util.Map.entry("glVertexArrayAttribBinding", new Counters()),
+            java.util.Map.entry("glVertexArrayAttribFormat", new Counters()),
+            java.util.Map.entry("glVertexArrayAttribIFormat", new Counters()),
+            java.util.Map.entry("glVertexArrayBindingDivisor", new Counters()),
+            java.util.Map.entry("glVertexArrayElementBuffer", new Counters()),
+            java.util.Map.entry("glVertexArrayVertexBuffer", new Counters()),
+            java.util.Map.entry("glVertexArrayVertexBuffers", new Counters()),
             java.util.Map.entry("glVertexAttrib1d", new Counters()),
             java.util.Map.entry("glVertexAttrib1dv", new Counters()),
             java.util.Map.entry("glVertexAttrib1f", new Counters()),
@@ -385,7 +417,10 @@ public final class GlCallsiteDispatch {
             java.util.Map.entry("glVertexAttrib4ubv", new Counters()),
             java.util.Map.entry("glVertexAttrib4uiv", new Counters()),
             java.util.Map.entry("glVertexAttrib4usv", new Counters()),
+            java.util.Map.entry("glVertexAttribBinding", new Counters()),
             java.util.Map.entry("glVertexAttribDivisor", new Counters()),
+            java.util.Map.entry("glVertexAttribDivisorARB", new Counters()),
+            java.util.Map.entry("glVertexAttribFormat", new Counters()),
             java.util.Map.entry("glVertexAttribI1i", new Counters()),
             java.util.Map.entry("glVertexAttribI1iv", new Counters()),
             java.util.Map.entry("glVertexAttribI1ui", new Counters()),
@@ -406,6 +441,7 @@ public final class GlCallsiteDispatch {
             java.util.Map.entry("glVertexAttribI4ui", new Counters()),
             java.util.Map.entry("glVertexAttribI4uiv", new Counters()),
             java.util.Map.entry("glVertexAttribI4usv", new Counters()),
+            java.util.Map.entry("glVertexAttribIFormat", new Counters()),
             java.util.Map.entry("glVertexAttribIPointer", new Counters()),
             java.util.Map.entry("glVertexAttribP1ui", new Counters()),
             java.util.Map.entry("glVertexAttribP1uiv", new Counters()),
@@ -423,6 +459,7 @@ public final class GlCallsiteDispatch {
             java.util.Map.entry("nglBindFragDataLocation", new Counters()),
             java.util.Map.entry("nglBindFragDataLocationIndexed", new Counters()),
             java.util.Map.entry("nglBufferData", new Counters()),
+            java.util.Map.entry("nglBufferStorage", new Counters()),
             java.util.Map.entry("nglBufferSubData", new Counters()),
             java.util.Map.entry("nglClearBufferfv", new Counters()),
             java.util.Map.entry("nglClearBufferiv", new Counters()),
@@ -434,6 +471,8 @@ public final class GlCallsiteDispatch {
             java.util.Map.entry("nglCompressedTexSubImage1D", new Counters()),
             java.util.Map.entry("nglCompressedTexSubImage2D", new Counters()),
             java.util.Map.entry("nglCompressedTexSubImage3D", new Counters()),
+            java.util.Map.entry("nglCreateBuffers", new Counters()),
+            java.util.Map.entry("nglCreateVertexArrays", new Counters()),
             java.util.Map.entry("nglDeleteBuffers", new Counters()),
             java.util.Map.entry("nglDeleteFramebuffers", new Counters()),
             java.util.Map.entry("nglDeleteQueries", new Counters()),
@@ -442,11 +481,15 @@ public final class GlCallsiteDispatch {
             java.util.Map.entry("nglDeleteSync", new Counters()),
             java.util.Map.entry("nglDeleteTextures", new Counters()),
             java.util.Map.entry("nglDeleteVertexArrays", new Counters()),
+            java.util.Map.entry("nglDrawArraysIndirect", new Counters()),
             java.util.Map.entry("nglDrawBuffers", new Counters()),
             java.util.Map.entry("nglDrawElements", new Counters()),
             java.util.Map.entry("nglDrawElementsBaseVertex", new Counters()),
+            java.util.Map.entry("nglDrawElementsIndirect", new Counters()),
             java.util.Map.entry("nglDrawElementsInstanced", new Counters()),
+            java.util.Map.entry("nglDrawElementsInstancedBaseInstance", new Counters()),
             java.util.Map.entry("nglDrawElementsInstancedBaseVertex", new Counters()),
+            java.util.Map.entry("nglDrawElementsInstancedBaseVertexBaseInstance", new Counters()),
             java.util.Map.entry("nglDrawRangeElements", new Counters()),
             java.util.Map.entry("nglDrawRangeElementsBaseVertex", new Counters()),
             java.util.Map.entry("nglGenBuffers", new Counters()),
@@ -481,6 +524,9 @@ public final class GlCallsiteDispatch {
             java.util.Map.entry("nglGetIntegeri_v", new Counters()),
             java.util.Map.entry("nglGetIntegerv", new Counters()),
             java.util.Map.entry("nglGetMultisamplefv", new Counters()),
+            java.util.Map.entry("nglGetNamedBufferParameteri64v", new Counters()),
+            java.util.Map.entry("nglGetNamedBufferParameteriv", new Counters()),
+            java.util.Map.entry("nglGetNamedBufferSubData", new Counters()),
             java.util.Map.entry("nglGetPointerv", new Counters()),
             java.util.Map.entry("nglGetProgramInfoLog", new Counters()),
             java.util.Map.entry("nglGetProgramiv", new Counters()),
@@ -522,9 +568,16 @@ public final class GlCallsiteDispatch {
             java.util.Map.entry("nglIsSync", new Counters()),
             java.util.Map.entry("nglMapBuffer", new Counters()),
             java.util.Map.entry("nglMapBufferRange", new Counters()),
+            java.util.Map.entry("nglMapNamedBuffer", new Counters()),
+            java.util.Map.entry("nglMapNamedBufferRange", new Counters()),
             java.util.Map.entry("nglMultiDrawArrays", new Counters()),
+            java.util.Map.entry("nglMultiDrawArraysIndirect", new Counters()),
             java.util.Map.entry("nglMultiDrawElements", new Counters()),
             java.util.Map.entry("nglMultiDrawElementsBaseVertex", new Counters()),
+            java.util.Map.entry("nglMultiDrawElementsIndirect", new Counters()),
+            java.util.Map.entry("nglNamedBufferData", new Counters()),
+            java.util.Map.entry("nglNamedBufferStorage", new Counters()),
+            java.util.Map.entry("nglNamedBufferSubData", new Counters()),
             java.util.Map.entry("nglPointParameterfv", new Counters()),
             java.util.Map.entry("nglPointParameteriv", new Counters()),
             java.util.Map.entry("nglReadPixels", new Counters()),
@@ -563,6 +616,7 @@ public final class GlCallsiteDispatch {
             java.util.Map.entry("nglUniformMatrix4fv", new Counters()),
             java.util.Map.entry("nglUniformMatrix4x2fv", new Counters()),
             java.util.Map.entry("nglUniformMatrix4x3fv", new Counters()),
+            java.util.Map.entry("nglVertexArrayVertexBuffers", new Counters()),
             java.util.Map.entry("nglVertexAttrib1dv", new Counters()),
             java.util.Map.entry("nglVertexAttrib1fv", new Counters()),
             java.util.Map.entry("nglVertexAttrib1sv", new Counters()),
@@ -3502,6 +3556,534 @@ public final class GlCallsiteDispatch {
 
     public static void glVertexAttribP4uiv(int p0, int p1, boolean p2, int[] p3) {
         runService("glVertexAttribP4uiv", () -> GlCoreFunctions.glVertexAttribP4uiv(p0, p1, p2, p3));
+    }
+
+    public static void glCreateBuffers(java.nio.IntBuffer buffers) {
+        runService("glCreateBuffers", () -> GlCoreFunctions.glCreateBuffers(buffers));
+    }
+
+    public static void glCreateBuffers(int[] buffers) {
+        runService("glCreateBuffers", () -> GlCoreFunctions.glCreateBuffers(buffers));
+    }
+
+    public static void nglCreateBuffers(int n, long buffers) {
+        runService("nglCreateBuffers", () -> GlCoreFunctions.nglCreateBuffers(n, buffers));
+    }
+
+    public static void glCopyNamedBufferSubData(int readBuffer, int writeBuffer, long readOffset, long writeOffset, long size) {
+        runService("glCopyNamedBufferSubData", () -> GlCoreFunctions.glCopyNamedBufferSubData(readBuffer, writeBuffer, readOffset, writeOffset, size));
+    }
+
+    public static void nglBufferStorage(int target, long size, long data, int flags) {
+        runService("nglBufferStorage", () -> GlCoreFunctions.nglBufferStorage(target, size, data, flags));
+    }
+
+    public static void glBufferStorage(int target, long size, int flags) {
+        runService("glBufferStorage", () -> GlCoreFunctions.glBufferStorage(target, size, flags));
+    }
+
+    public static void nglNamedBufferStorage(int buffer, long size, long data, int flags) {
+        runService("nglNamedBufferStorage", () -> GlCoreFunctions.nglNamedBufferStorage(buffer, size, data, flags));
+    }
+
+    public static void glNamedBufferStorage(int buffer, long size, int flags) {
+        runService("glNamedBufferStorage", () -> GlCoreFunctions.glNamedBufferStorage(buffer, size, flags));
+    }
+
+    public static void glBufferStorage(int target, java.nio.ByteBuffer data, int flags) {
+        runService("glBufferStorage", () -> GlCoreFunctions.glBufferStorage(target, data, flags));
+    }
+
+    public static void glNamedBufferStorage(int buffer, java.nio.ByteBuffer data, int flags) {
+        runService("glNamedBufferStorage", () -> GlCoreFunctions.glNamedBufferStorage(buffer, data, flags));
+    }
+
+    public static void glBufferStorage(int target, java.nio.ShortBuffer data, int flags) {
+        runService("glBufferStorage", () -> GlCoreFunctions.glBufferStorage(target, data, flags));
+    }
+
+    public static void glNamedBufferStorage(int buffer, java.nio.ShortBuffer data, int flags) {
+        runService("glNamedBufferStorage", () -> GlCoreFunctions.glNamedBufferStorage(buffer, data, flags));
+    }
+
+    public static void glBufferStorage(int target, java.nio.IntBuffer data, int flags) {
+        runService("glBufferStorage", () -> GlCoreFunctions.glBufferStorage(target, data, flags));
+    }
+
+    public static void glNamedBufferStorage(int buffer, java.nio.IntBuffer data, int flags) {
+        runService("glNamedBufferStorage", () -> GlCoreFunctions.glNamedBufferStorage(buffer, data, flags));
+    }
+
+    public static void glBufferStorage(int target, java.nio.FloatBuffer data, int flags) {
+        runService("glBufferStorage", () -> GlCoreFunctions.glBufferStorage(target, data, flags));
+    }
+
+    public static void glNamedBufferStorage(int buffer, java.nio.FloatBuffer data, int flags) {
+        runService("glNamedBufferStorage", () -> GlCoreFunctions.glNamedBufferStorage(buffer, data, flags));
+    }
+
+    public static void glBufferStorage(int target, java.nio.DoubleBuffer data, int flags) {
+        runService("glBufferStorage", () -> GlCoreFunctions.glBufferStorage(target, data, flags));
+    }
+
+    public static void glNamedBufferStorage(int buffer, java.nio.DoubleBuffer data, int flags) {
+        runService("glNamedBufferStorage", () -> GlCoreFunctions.glNamedBufferStorage(buffer, data, flags));
+    }
+
+    public static void glBufferStorage(int target, short[] data, int flags) {
+        runService("glBufferStorage", () -> GlCoreFunctions.glBufferStorage(target, data, flags));
+    }
+
+    public static void glNamedBufferStorage(int buffer, short[] data, int flags) {
+        runService("glNamedBufferStorage", () -> GlCoreFunctions.glNamedBufferStorage(buffer, data, flags));
+    }
+
+    public static void glBufferStorage(int target, int[] data, int flags) {
+        runService("glBufferStorage", () -> GlCoreFunctions.glBufferStorage(target, data, flags));
+    }
+
+    public static void glNamedBufferStorage(int buffer, int[] data, int flags) {
+        runService("glNamedBufferStorage", () -> GlCoreFunctions.glNamedBufferStorage(buffer, data, flags));
+    }
+
+    public static void glBufferStorage(int target, float[] data, int flags) {
+        runService("glBufferStorage", () -> GlCoreFunctions.glBufferStorage(target, data, flags));
+    }
+
+    public static void glNamedBufferStorage(int buffer, float[] data, int flags) {
+        runService("glNamedBufferStorage", () -> GlCoreFunctions.glNamedBufferStorage(buffer, data, flags));
+    }
+
+    public static void glBufferStorage(int target, double[] data, int flags) {
+        runService("glBufferStorage", () -> GlCoreFunctions.glBufferStorage(target, data, flags));
+    }
+
+    public static void glNamedBufferStorage(int buffer, double[] data, int flags) {
+        runService("glNamedBufferStorage", () -> GlCoreFunctions.glNamedBufferStorage(buffer, data, flags));
+    }
+
+    public static void nglNamedBufferData(int buffer, long size, long data, int usage) {
+        runService("nglNamedBufferData", () -> GlCoreFunctions.nglNamedBufferData(buffer, size, data, usage));
+    }
+
+    public static void glNamedBufferData(int buffer, long size, int usage) {
+        runService("glNamedBufferData", () -> GlCoreFunctions.glNamedBufferData(buffer, size, usage));
+    }
+
+    public static void glNamedBufferData(int buffer, java.nio.ByteBuffer data, int usage) {
+        runService("glNamedBufferData", () -> GlCoreFunctions.glNamedBufferData(buffer, data, usage));
+    }
+
+    public static void glNamedBufferData(int buffer, java.nio.ShortBuffer data, int usage) {
+        runService("glNamedBufferData", () -> GlCoreFunctions.glNamedBufferData(buffer, data, usage));
+    }
+
+    public static void glNamedBufferData(int buffer, java.nio.IntBuffer data, int usage) {
+        runService("glNamedBufferData", () -> GlCoreFunctions.glNamedBufferData(buffer, data, usage));
+    }
+
+    public static void glNamedBufferData(int buffer, java.nio.LongBuffer data, int usage) {
+        runService("glNamedBufferData", () -> GlCoreFunctions.glNamedBufferData(buffer, data, usage));
+    }
+
+    public static void glNamedBufferData(int buffer, java.nio.FloatBuffer data, int usage) {
+        runService("glNamedBufferData", () -> GlCoreFunctions.glNamedBufferData(buffer, data, usage));
+    }
+
+    public static void glNamedBufferData(int buffer, java.nio.DoubleBuffer data, int usage) {
+        runService("glNamedBufferData", () -> GlCoreFunctions.glNamedBufferData(buffer, data, usage));
+    }
+
+    public static void glNamedBufferData(int buffer, short[] data, int usage) {
+        runService("glNamedBufferData", () -> GlCoreFunctions.glNamedBufferData(buffer, data, usage));
+    }
+
+    public static void glNamedBufferData(int buffer, int[] data, int usage) {
+        runService("glNamedBufferData", () -> GlCoreFunctions.glNamedBufferData(buffer, data, usage));
+    }
+
+    public static void glNamedBufferData(int buffer, long[] data, int usage) {
+        runService("glNamedBufferData", () -> GlCoreFunctions.glNamedBufferData(buffer, data, usage));
+    }
+
+    public static void glNamedBufferData(int buffer, float[] data, int usage) {
+        runService("glNamedBufferData", () -> GlCoreFunctions.glNamedBufferData(buffer, data, usage));
+    }
+
+    public static void glNamedBufferData(int buffer, double[] data, int usage) {
+        runService("glNamedBufferData", () -> GlCoreFunctions.glNamedBufferData(buffer, data, usage));
+    }
+
+    public static void nglNamedBufferSubData(int buffer, long offset, long size, long data) {
+        runService("nglNamedBufferSubData", () -> GlCoreFunctions.nglNamedBufferSubData(buffer, offset, size, data));
+    }
+
+    public static void nglGetNamedBufferSubData(int buffer, long offset, long size, long data) {
+        runService("nglGetNamedBufferSubData", () -> GlCoreFunctions.nglGetNamedBufferSubData(buffer, offset, size, data));
+    }
+
+    public static void glNamedBufferSubData(int buffer, long offset, java.nio.ByteBuffer data) {
+        runService("glNamedBufferSubData", () -> GlCoreFunctions.glNamedBufferSubData(buffer, offset, data));
+    }
+
+    public static void glGetNamedBufferSubData(int buffer, long offset, java.nio.ByteBuffer data) {
+        runService("glGetNamedBufferSubData", () -> GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data));
+    }
+
+    public static void glNamedBufferSubData(int buffer, long offset, java.nio.ShortBuffer data) {
+        runService("glNamedBufferSubData", () -> GlCoreFunctions.glNamedBufferSubData(buffer, offset, data));
+    }
+
+    public static void glGetNamedBufferSubData(int buffer, long offset, java.nio.ShortBuffer data) {
+        runService("glGetNamedBufferSubData", () -> GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data));
+    }
+
+    public static void glNamedBufferSubData(int buffer, long offset, java.nio.IntBuffer data) {
+        runService("glNamedBufferSubData", () -> GlCoreFunctions.glNamedBufferSubData(buffer, offset, data));
+    }
+
+    public static void glGetNamedBufferSubData(int buffer, long offset, java.nio.IntBuffer data) {
+        runService("glGetNamedBufferSubData", () -> GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data));
+    }
+
+    public static void glNamedBufferSubData(int buffer, long offset, java.nio.LongBuffer data) {
+        runService("glNamedBufferSubData", () -> GlCoreFunctions.glNamedBufferSubData(buffer, offset, data));
+    }
+
+    public static void glGetNamedBufferSubData(int buffer, long offset, java.nio.LongBuffer data) {
+        runService("glGetNamedBufferSubData", () -> GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data));
+    }
+
+    public static void glNamedBufferSubData(int buffer, long offset, java.nio.FloatBuffer data) {
+        runService("glNamedBufferSubData", () -> GlCoreFunctions.glNamedBufferSubData(buffer, offset, data));
+    }
+
+    public static void glGetNamedBufferSubData(int buffer, long offset, java.nio.FloatBuffer data) {
+        runService("glGetNamedBufferSubData", () -> GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data));
+    }
+
+    public static void glNamedBufferSubData(int buffer, long offset, java.nio.DoubleBuffer data) {
+        runService("glNamedBufferSubData", () -> GlCoreFunctions.glNamedBufferSubData(buffer, offset, data));
+    }
+
+    public static void glGetNamedBufferSubData(int buffer, long offset, java.nio.DoubleBuffer data) {
+        runService("glGetNamedBufferSubData", () -> GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data));
+    }
+
+    public static void glNamedBufferSubData(int buffer, long offset, short[] data) {
+        runService("glNamedBufferSubData", () -> GlCoreFunctions.glNamedBufferSubData(buffer, offset, data));
+    }
+
+    public static void glGetNamedBufferSubData(int buffer, long offset, short[] data) {
+        runService("glGetNamedBufferSubData", () -> GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data));
+    }
+
+    public static void glNamedBufferSubData(int buffer, long offset, int[] data) {
+        runService("glNamedBufferSubData", () -> GlCoreFunctions.glNamedBufferSubData(buffer, offset, data));
+    }
+
+    public static void glGetNamedBufferSubData(int buffer, long offset, int[] data) {
+        runService("glGetNamedBufferSubData", () -> GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data));
+    }
+
+    public static void glNamedBufferSubData(int buffer, long offset, long[] data) {
+        runService("glNamedBufferSubData", () -> GlCoreFunctions.glNamedBufferSubData(buffer, offset, data));
+    }
+
+    public static void glGetNamedBufferSubData(int buffer, long offset, long[] data) {
+        runService("glGetNamedBufferSubData", () -> GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data));
+    }
+
+    public static void glNamedBufferSubData(int buffer, long offset, float[] data) {
+        runService("glNamedBufferSubData", () -> GlCoreFunctions.glNamedBufferSubData(buffer, offset, data));
+    }
+
+    public static void glGetNamedBufferSubData(int buffer, long offset, float[] data) {
+        runService("glGetNamedBufferSubData", () -> GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data));
+    }
+
+    public static void glNamedBufferSubData(int buffer, long offset, double[] data) {
+        runService("glNamedBufferSubData", () -> GlCoreFunctions.glNamedBufferSubData(buffer, offset, data));
+    }
+
+    public static void glGetNamedBufferSubData(int buffer, long offset, double[] data) {
+        runService("glGetNamedBufferSubData", () -> GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data));
+    }
+
+    public static java.nio.ByteBuffer glMapNamedBuffer(int buffer, int access) {
+        return callService("glMapNamedBuffer", () -> GlCoreFunctions.glMapNamedBuffer(buffer, access));
+    }
+
+    public static java.nio.ByteBuffer glMapNamedBuffer(int buffer, int access, java.nio.ByteBuffer oldBuffer) {
+        return callService("glMapNamedBuffer", () -> GlCoreFunctions.glMapNamedBuffer(buffer, access, oldBuffer));
+    }
+
+    public static java.nio.ByteBuffer glMapNamedBuffer(int buffer, int access, long length, java.nio.ByteBuffer oldBuffer) {
+        return callService("glMapNamedBuffer", () -> GlCoreFunctions.glMapNamedBuffer(buffer, access, length, oldBuffer));
+    }
+
+    public static long nglMapNamedBuffer(int buffer, int access) {
+        return callService("nglMapNamedBuffer", () -> GlCoreFunctions.nglMapNamedBuffer(buffer, access));
+    }
+
+    public static java.nio.ByteBuffer glMapNamedBufferRange(int buffer, long offset, long length, int access) {
+        return callService("glMapNamedBufferRange", () -> GlCoreFunctions.glMapNamedBufferRange(buffer, offset, length, access));
+    }
+
+    public static java.nio.ByteBuffer glMapNamedBufferRange(int buffer, long offset, long length, int access, java.nio.ByteBuffer oldBuffer) {
+        return callService("glMapNamedBufferRange", () -> GlCoreFunctions.glMapNamedBufferRange(buffer, offset, length, access, oldBuffer));
+    }
+
+    public static long nglMapNamedBufferRange(int buffer, long offset, long length, int access) {
+        return callService("nglMapNamedBufferRange", () -> GlCoreFunctions.nglMapNamedBufferRange(buffer, offset, length, access));
+    }
+
+    public static boolean glUnmapNamedBuffer(int buffer) {
+        return callService("glUnmapNamedBuffer", () -> GlCoreFunctions.glUnmapNamedBuffer(buffer));
+    }
+
+    public static void glFlushMappedNamedBufferRange(int buffer, long offset, long length) {
+        runService("glFlushMappedNamedBufferRange", () -> GlCoreFunctions.glFlushMappedNamedBufferRange(buffer, offset, length));
+    }
+
+    public static void nglGetNamedBufferParameteriv(int buffer, int pname, long params) {
+        runService("nglGetNamedBufferParameteriv", () -> GlCoreFunctions.nglGetNamedBufferParameteriv(buffer, pname, params));
+    }
+
+    public static void glGetNamedBufferParameteriv(int buffer, int pname, java.nio.IntBuffer params) {
+        runService("glGetNamedBufferParameteriv", () -> GlCoreFunctions.glGetNamedBufferParameteriv(buffer, pname, params));
+    }
+
+    public static void glGetNamedBufferParameteriv(int buffer, int pname, int[] params) {
+        runService("glGetNamedBufferParameteriv", () -> GlCoreFunctions.glGetNamedBufferParameteriv(buffer, pname, params));
+    }
+
+    public static int glGetNamedBufferParameteri(int buffer, int pname) {
+        return callService("glGetNamedBufferParameteri", () -> GlCoreFunctions.glGetNamedBufferParameteri(buffer, pname));
+    }
+
+    public static void nglGetNamedBufferParameteri64v(int buffer, int pname, long params) {
+        runService("nglGetNamedBufferParameteri64v", () -> GlCoreFunctions.nglGetNamedBufferParameteri64v(buffer, pname, params));
+    }
+
+    public static void glGetNamedBufferParameteri64v(int buffer, int pname, java.nio.LongBuffer params) {
+        runService("glGetNamedBufferParameteri64v", () -> GlCoreFunctions.glGetNamedBufferParameteri64v(buffer, pname, params));
+    }
+
+    public static void glGetNamedBufferParameteri64v(int buffer, int pname, long[] params) {
+        runService("glGetNamedBufferParameteri64v", () -> GlCoreFunctions.glGetNamedBufferParameteri64v(buffer, pname, params));
+    }
+
+    public static long glGetNamedBufferParameteri64(int buffer, int pname) {
+        return callService("glGetNamedBufferParameteri64", () -> GlCoreFunctions.glGetNamedBufferParameteri64(buffer, pname));
+    }
+
+    public static void glBindVertexBuffer(int bindingindex, int buffer, long offset, int stride) {
+        runService("glBindVertexBuffer", () -> GlCoreFunctions.glBindVertexBuffer(bindingindex, buffer, offset, stride));
+    }
+
+    public static void glVertexAttribFormat(int attribindex, int size, int type, boolean normalized, int relativeoffset) {
+        runService("glVertexAttribFormat", () -> GlCoreFunctions.glVertexAttribFormat(attribindex, size, type, normalized, relativeoffset));
+    }
+
+    public static void glVertexAttribIFormat(int attribindex, int size, int type, int relativeoffset) {
+        runService("glVertexAttribIFormat", () -> GlCoreFunctions.glVertexAttribIFormat(attribindex, size, type, relativeoffset));
+    }
+
+    public static void glVertexAttribBinding(int attribindex, int bindingindex) {
+        runService("glVertexAttribBinding", () -> GlCoreFunctions.glVertexAttribBinding(attribindex, bindingindex));
+    }
+
+    public static void glVertexAttribDivisorARB(int index, int divisor) {
+        runService("glVertexAttribDivisorARB", () -> GlCoreFunctions.glVertexAttribDivisorARB(index, divisor));
+    }
+
+    public static int glCreateVertexArrays() {
+        return callService("glCreateVertexArrays", () -> GlCoreFunctions.glCreateVertexArrays());
+    }
+
+    public static void glCreateVertexArrays(java.nio.IntBuffer arrays) {
+        runService("glCreateVertexArrays", () -> GlCoreFunctions.glCreateVertexArrays(arrays));
+    }
+
+    public static void glCreateVertexArrays(int[] arrays) {
+        runService("glCreateVertexArrays", () -> GlCoreFunctions.glCreateVertexArrays(arrays));
+    }
+
+    public static void nglCreateVertexArrays(int n, long arrays) {
+        runService("nglCreateVertexArrays", () -> GlCoreFunctions.nglCreateVertexArrays(n, arrays));
+    }
+
+    public static void glEnableVertexArrayAttrib(int vaobj, int index) {
+        runService("glEnableVertexArrayAttrib", () -> GlCoreFunctions.glEnableVertexArrayAttrib(vaobj, index));
+    }
+
+    public static void glDisableVertexArrayAttrib(int vaobj, int index) {
+        runService("glDisableVertexArrayAttrib", () -> GlCoreFunctions.glDisableVertexArrayAttrib(vaobj, index));
+    }
+
+    public static void glVertexArrayElementBuffer(int vaobj, int buffer) {
+        runService("glVertexArrayElementBuffer", () -> GlCoreFunctions.glVertexArrayElementBuffer(vaobj, buffer));
+    }
+
+    public static void glVertexArrayVertexBuffer(int vaobj, int bindingindex, int buffer, long offset, int stride) {
+        runService("glVertexArrayVertexBuffer", () -> GlCoreFunctions.glVertexArrayVertexBuffer(vaobj, bindingindex, buffer, offset, stride));
+    }
+
+    public static void nglVertexArrayVertexBuffers(int vaobj, int first, int count, long buffers, long offsets, long strides) {
+        runService("nglVertexArrayVertexBuffers", () -> GlCoreFunctions.nglVertexArrayVertexBuffers(vaobj, first, count, buffers, offsets, strides));
+    }
+
+    public static void glVertexArrayVertexBuffers(int vaobj, int first, java.nio.IntBuffer buffers, org.lwjgl.PointerBuffer offsets, java.nio.IntBuffer strides) {
+        runService("glVertexArrayVertexBuffers", () -> GlCoreFunctions.glVertexArrayVertexBuffers(vaobj, first, buffers, offsets, strides));
+    }
+
+    public static void glVertexArrayAttribFormat(int vaobj, int attribindex, int size, int type, boolean normalized, int relativeoffset) {
+        runService("glVertexArrayAttribFormat", () -> GlCoreFunctions.glVertexArrayAttribFormat(vaobj, attribindex, size, type, normalized, relativeoffset));
+    }
+
+    public static void glVertexArrayAttribIFormat(int vaobj, int attribindex, int size, int type, int relativeoffset) {
+        runService("glVertexArrayAttribIFormat", () -> GlCoreFunctions.glVertexArrayAttribIFormat(vaobj, attribindex, size, type, relativeoffset));
+    }
+
+    public static void glVertexArrayAttribBinding(int vaobj, int attribindex, int bindingindex) {
+        runService("glVertexArrayAttribBinding", () -> GlCoreFunctions.glVertexArrayAttribBinding(vaobj, attribindex, bindingindex));
+    }
+
+    public static void glVertexArrayBindingDivisor(int vaobj, int bindingindex, int divisor) {
+        runService("glVertexArrayBindingDivisor", () -> GlCoreFunctions.glVertexArrayBindingDivisor(vaobj, bindingindex, divisor));
+    }
+
+    public static void glDrawArraysIndirect(int mode, long indirect) {
+        runService("glDrawArraysIndirect", () -> GlCoreFunctions.glDrawArraysIndirect(mode, indirect));
+    }
+
+    public static void nglDrawArraysIndirect(int mode, long indirect) {
+        runService("nglDrawArraysIndirect", () -> GlCoreFunctions.nglDrawArraysIndirect(mode, indirect));
+    }
+
+    public static void glDrawElementsIndirect(int mode, int type, long indirect) {
+        runService("glDrawElementsIndirect", () -> GlCoreFunctions.glDrawElementsIndirect(mode, type, indirect));
+    }
+
+    public static void nglDrawElementsIndirect(int mode, int type, long indirect) {
+        runService("nglDrawElementsIndirect", () -> GlCoreFunctions.nglDrawElementsIndirect(mode, type, indirect));
+    }
+
+    public static void glMultiDrawArraysIndirect(int mode, long indirect, int drawcount, int stride) {
+        runService("glMultiDrawArraysIndirect", () -> GlCoreFunctions.glMultiDrawArraysIndirect(mode, indirect, drawcount, stride));
+    }
+
+    public static void nglMultiDrawArraysIndirect(int mode, long indirect, int drawcount, int stride) {
+        runService("nglMultiDrawArraysIndirect", () -> GlCoreFunctions.nglMultiDrawArraysIndirect(mode, indirect, drawcount, stride));
+    }
+
+    public static void glMultiDrawElementsIndirect(int mode, int type, long indirect, int drawcount, int stride) {
+        runService("glMultiDrawElementsIndirect", () -> GlCoreFunctions.glMultiDrawElementsIndirect(mode, type, indirect, drawcount, stride));
+    }
+
+    public static void nglMultiDrawElementsIndirect(int mode, int type, long indirect, int drawcount, int stride) {
+        runService("nglMultiDrawElementsIndirect", () -> GlCoreFunctions.nglMultiDrawElementsIndirect(mode, type, indirect, drawcount, stride));
+    }
+
+    public static void glDrawArraysIndirect(int mode, java.nio.ByteBuffer indirect) {
+        runService("glDrawArraysIndirect", () -> GlCoreFunctions.glDrawArraysIndirect(mode, indirect));
+    }
+
+    public static void glDrawElementsIndirect(int mode, int type, java.nio.ByteBuffer indirect) {
+        runService("glDrawElementsIndirect", () -> GlCoreFunctions.glDrawElementsIndirect(mode, type, indirect));
+    }
+
+    public static void glMultiDrawArraysIndirect(int mode, java.nio.ByteBuffer indirect, int drawcount, int stride) {
+        runService("glMultiDrawArraysIndirect", () -> GlCoreFunctions.glMultiDrawArraysIndirect(mode, indirect, drawcount, stride));
+    }
+
+    public static void glMultiDrawElementsIndirect(int mode, int type, java.nio.ByteBuffer indirect, int drawcount, int stride) {
+        runService("glMultiDrawElementsIndirect", () -> GlCoreFunctions.glMultiDrawElementsIndirect(mode, type, indirect, drawcount, stride));
+    }
+
+    public static void glDrawArraysIndirect(int mode, java.nio.IntBuffer indirect) {
+        runService("glDrawArraysIndirect", () -> GlCoreFunctions.glDrawArraysIndirect(mode, indirect));
+    }
+
+    public static void glDrawElementsIndirect(int mode, int type, java.nio.IntBuffer indirect) {
+        runService("glDrawElementsIndirect", () -> GlCoreFunctions.glDrawElementsIndirect(mode, type, indirect));
+    }
+
+    public static void glMultiDrawArraysIndirect(int mode, java.nio.IntBuffer indirect, int drawcount, int stride) {
+        runService("glMultiDrawArraysIndirect", () -> GlCoreFunctions.glMultiDrawArraysIndirect(mode, indirect, drawcount, stride));
+    }
+
+    public static void glMultiDrawElementsIndirect(int mode, int type, java.nio.IntBuffer indirect, int drawcount, int stride) {
+        runService("glMultiDrawElementsIndirect", () -> GlCoreFunctions.glMultiDrawElementsIndirect(mode, type, indirect, drawcount, stride));
+    }
+
+    public static void glDrawArraysIndirect(int mode, int[] indirect) {
+        runService("glDrawArraysIndirect", () -> GlCoreFunctions.glDrawArraysIndirect(mode, indirect));
+    }
+
+    public static void glDrawElementsIndirect(int mode, int type, int[] indirect) {
+        runService("glDrawElementsIndirect", () -> GlCoreFunctions.glDrawElementsIndirect(mode, type, indirect));
+    }
+
+    public static void glMultiDrawArraysIndirect(int mode, int[] indirect, int drawcount, int stride) {
+        runService("glMultiDrawArraysIndirect", () -> GlCoreFunctions.glMultiDrawArraysIndirect(mode, indirect, drawcount, stride));
+    }
+
+    public static void glMultiDrawElementsIndirect(int mode, int type, int[] indirect, int drawcount, int stride) {
+        runService("glMultiDrawElementsIndirect", () -> GlCoreFunctions.glMultiDrawElementsIndirect(mode, type, indirect, drawcount, stride));
+    }
+
+    public static void glDrawArraysInstancedBaseInstance(int mode, int first, int count, int primcount, int baseinstance) {
+        runService("glDrawArraysInstancedBaseInstance", () -> GlCoreFunctions.glDrawArraysInstancedBaseInstance(mode, first, count, primcount, baseinstance));
+    }
+
+    public static void glDrawElementsInstancedBaseInstance(int mode, int count, int type, long indices, int primcount, int baseinstance) {
+        runService("glDrawElementsInstancedBaseInstance", () -> GlCoreFunctions.glDrawElementsInstancedBaseInstance(mode, count, type, indices, primcount, baseinstance));
+    }
+
+    public static void nglDrawElementsInstancedBaseInstance(int mode, int count, int type, long indices, int primcount, int baseinstance) {
+        runService("nglDrawElementsInstancedBaseInstance", () -> GlCoreFunctions.nglDrawElementsInstancedBaseInstance(mode, count, type, indices, primcount, baseinstance));
+    }
+
+    public static void glDrawElementsInstancedBaseVertexBaseInstance(int mode, int count, int type, long indices, int primcount, int basevertex, int baseinstance) {
+        runService("glDrawElementsInstancedBaseVertexBaseInstance", () -> GlCoreFunctions.glDrawElementsInstancedBaseVertexBaseInstance(mode, count, type, indices, primcount, basevertex, baseinstance));
+    }
+
+    public static void nglDrawElementsInstancedBaseVertexBaseInstance(int mode, int count, int type, long indices, int primcount, int basevertex, int baseinstance) {
+        runService("nglDrawElementsInstancedBaseVertexBaseInstance", () -> GlCoreFunctions.nglDrawElementsInstancedBaseVertexBaseInstance(mode, count, type, indices, primcount, basevertex, baseinstance));
+    }
+
+    public static void glDrawElementsInstancedBaseInstance(int mode, int type, java.nio.ByteBuffer indices, int primcount, int baseinstance) {
+        runService("glDrawElementsInstancedBaseInstance", () -> GlCoreFunctions.glDrawElementsInstancedBaseInstance(mode, type, indices, primcount, baseinstance));
+    }
+
+    public static void glDrawElementsInstancedBaseInstance(int mode, java.nio.ByteBuffer indices, int primcount, int baseinstance) {
+        runService("glDrawElementsInstancedBaseInstance", () -> GlCoreFunctions.glDrawElementsInstancedBaseInstance(mode, indices, primcount, baseinstance));
+    }
+
+    public static void glDrawElementsInstancedBaseVertexBaseInstance(int mode, java.nio.ByteBuffer indices, int primcount, int basevertex, int baseinstance) {
+        runService("glDrawElementsInstancedBaseVertexBaseInstance", () -> GlCoreFunctions.glDrawElementsInstancedBaseVertexBaseInstance(mode, indices, primcount, basevertex, baseinstance));
+    }
+
+    public static void glDrawElementsInstancedBaseInstance(int mode, java.nio.ShortBuffer indices, int primcount, int baseinstance) {
+        runService("glDrawElementsInstancedBaseInstance", () -> GlCoreFunctions.glDrawElementsInstancedBaseInstance(mode, indices, primcount, baseinstance));
+    }
+
+    public static void glDrawElementsInstancedBaseVertexBaseInstance(int mode, java.nio.ShortBuffer indices, int primcount, int basevertex, int baseinstance) {
+        runService("glDrawElementsInstancedBaseVertexBaseInstance", () -> GlCoreFunctions.glDrawElementsInstancedBaseVertexBaseInstance(mode, indices, primcount, basevertex, baseinstance));
+    }
+
+    public static void glDrawElementsInstancedBaseInstance(int mode, java.nio.IntBuffer indices, int primcount, int baseinstance) {
+        runService("glDrawElementsInstancedBaseInstance", () -> GlCoreFunctions.glDrawElementsInstancedBaseInstance(mode, indices, primcount, baseinstance));
+    }
+
+    public static void glDrawElementsInstancedBaseVertexBaseInstance(int mode, java.nio.IntBuffer indices, int primcount, int basevertex, int baseinstance) {
+        runService("glDrawElementsInstancedBaseVertexBaseInstance", () -> GlCoreFunctions.glDrawElementsInstancedBaseVertexBaseInstance(mode, indices, primcount, basevertex, baseinstance));
+    }
+
+    public static void glDrawElementsInstancedBaseVertexBaseInstance(int mode, int type, java.nio.ByteBuffer indices, int primcount, int basevertex, int baseinstance) {
+        runService("glDrawElementsInstancedBaseVertexBaseInstance", () -> GlCoreFunctions.glDrawElementsInstancedBaseVertexBaseInstance(mode, type, indices, primcount, basevertex, baseinstance));
     }
 
     public static int glGenVertexArrays() {

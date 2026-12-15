@@ -54,6 +54,8 @@ public final class GlRedirectRules {
     private static final Pattern MOD_ID = Pattern.compile("[a-z][a-z0-9_]{1,63}");
 
     private final Set<String> mappings;
+    /** Names of GL entry points with at least one mapped LWJGL signature (any GL owner). */
+    private final Set<String> mappedGlNames;
     private final Set<String> glStateManagerNames;
     private final List<Exclusion> exclusions;
     /** owner#name#desc of LWJGL methods VulkanMod already overwrites at the source (resolved through inheritance). */
@@ -62,6 +64,12 @@ public final class GlRedirectRules {
     private GlRedirectRules(Set<String> mappings, Set<String> glStateManagerNames, List<Exclusion> exclusions,
                             Set<String> sourceCovered) {
         this.mappings = mappings;
+        Set<String> names = new HashSet<>();
+        for (String key : mappings) {
+            String[] parts = key.split("#", -1);
+            if (parts[0].startsWith(GL_PREFIX)) names.add(parts[1]);
+        }
+        this.mappedGlNames = Set.copyOf(names);
         this.glStateManagerNames = glStateManagerNames;
         this.exclusions = exclusions;
         this.sourceCovered = sourceCovered;
@@ -175,6 +183,16 @@ public final class GlRedirectRules {
      */
     public static boolean isCapabilityRead(int opcode, String owner, String descriptor) {
         return opcode == org.objectweb.asm.Opcodes.GETFIELD && GL_CAPABILITIES.equals(owner) && "Z".equals(descriptor);
+    }
+
+    /** A read of a {@code GLCapabilities} function-address ({@code long}) field. */
+    public static boolean isFunctionAddressRead(int opcode, String owner, String descriptor) {
+        return opcode == org.objectweb.asm.Opcodes.GETFIELD && GL_CAPABILITIES.equals(owner) && "J".equals(descriptor);
+    }
+
+    /** True when the compatibility layer serves some LWJGL signature of GL function {@code name}. */
+    public boolean isFunctionServed(String name) {
+        return mappedGlNames.contains(name);
     }
 
     /** GlStateManager calls are already Vulkan-backed; only the mapped ones are GL redirect sites. */

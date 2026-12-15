@@ -42,7 +42,7 @@ public final class GlCallRewriter {
      * @param unmapped   GL sites with no matching mapping (or an unsupported call shape)
      * @param unsupported opaque constants (ConstantDynamic) that could hide GL handles
      * @param missing    distinct missing signatures, at most {@link #MISSING_LIMIT}
-     * @param capabilities rewritten {@code GLCapabilities} boolean flag reads
+     * @param capabilities rewritten {@code GLCapabilities} flag and function-address reads
      */
     public record Result(Outcome outcome, int direct, int ldc, int indy, int unmapped, int unsupported, List<String> missing,
                          int capabilities) {
@@ -81,6 +81,16 @@ public final class GlCallRewriter {
                             instructions.insertBefore(field, new LdcInsnNode(field.name));
                             instructions.set(field, new MethodInsnNode(Opcodes.INVOKESTATIC, GlRedirectRules.DISPATCH,
                                     GlRedirectRules.CAPABILITY_METHOD, GlRedirectRules.CAPABILITY_DESCRIPTOR, false));
+                        });
+                    } else if (GlRedirectRules.isFunctionAddressRead(field.getOpcode(), field.owner, field.desc)) {
+                        // caps.glFoo != 0 is a presence test: answer whether the dispatch serves glFoo. The value is a
+                        // presence token (1), not a callable address; calls themselves are rewritten to the dispatch.
+                        counts[5]++;
+                        boolean served = rules.isFunctionServed(field.name);
+                        InsnList instructions = method.instructions;
+                        edits.add(() -> {
+                            instructions.insertBefore(field, new InsnNode(Opcodes.POP));
+                            instructions.set(field, new InsnNode(served ? Opcodes.LCONST_1 : Opcodes.LCONST_0));
                         });
                     } else if (GlRedirectRules.isGlOwner(field.owner)) {
                         // function addresses, writes, other GL fields: never assumed.

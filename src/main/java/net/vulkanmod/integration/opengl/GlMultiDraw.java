@@ -127,6 +127,54 @@ public final class GlMultiDraw {
         }
     }
 
+    // --- GL 4.0 / 4.3 indirect draws ------------------------------------------------------------------------------
+
+    /**
+     * Commands come from DRAW_INDIRECT_BUFFER, which is CPU-authoritative here (no supported operation writes a buffer
+     * on the GPU), so each command is read at call time and issued as the equivalent direct draw. Client-memory
+     * {@code indirect} pointers are an error in the core profile, as is a missing buffer.
+     */
+    public static void arraysIndirect(int mode, long indirect, int drawCount, int stride) {
+        int[][] commands = commands(indirect, drawCount, stride, 4);
+        if (commands == null) return;
+        for (int[] c : commands) {
+            GlProgramRuntime.drawNative(mode, c[2], c[0], false, 0, 0L, c[1], 0, c[3]);
+        }
+    }
+
+    public static void elementsIndirect(int mode, int type, long indirect, int drawCount, int stride) {
+        int indexBytes = switch (type) { case 0x1401 -> 1; case 0x1403 -> 2; case 0x1405 -> 4; default -> 0; };
+        if (indexBytes == 0) { error(GlCompatErrors.GL_INVALID_ENUM); return; }
+        int[][] commands = commands(indirect, drawCount, stride, 5);
+        if (commands == null) return;
+        for (int[] c : commands) {
+            GlProgramRuntime.drawNative(mode, 0, c[0], true, type, Integer.toUnsignedLong(c[2]) * indexBytes,
+                    c[1], c[3], c[4]);
+        }
+    }
+
+    public static void rejectClientIndirect() { error(GlCompatErrors.GL_INVALID_OPERATION); }
+
+    /** Reads every command before the first draw, so an invalid range leaves no partial work. */
+    private static int[][] commands(long indirect, int drawCount, int stride, int words) {
+        if (drawCount < 0 || stride < 0 || stride % 4 != 0) { error(GlCompatErrors.GL_INVALID_VALUE); return null; }
+        if (indirect < 0 || indirect % 4 != 0) { error(GlCompatErrors.GL_INVALID_VALUE); return null; }
+        var buffer = net.vulkanmod.gl.VkGlBuffer.getDrawIndirectBufferBound();
+        if (buffer == null) { error(GlCompatErrors.GL_INVALID_OPERATION); return null; }
+        long step = stride == 0 ? 4L * words : stride;
+        long total = drawCount == 0 ? 0 : step * (drawCount - 1L) + 4L * words;
+        if (indirect > buffer.byteSize() || total > buffer.byteSize() - indirect) {
+            error(GlCompatErrors.GL_INVALID_OPERATION); return null;
+        }
+        java.nio.ByteBuffer data = buffer.vertexView(indirect, total);
+        if (data == null) return null;
+        int[][] commands = new int[drawCount][words];
+        for (int i = 0; i < drawCount; i++) {
+            for (int w = 0; w < words; w++) commands[i][w] = data.getInt((int) (i * step) + 4 * w);
+        }
+        return commands;
+    }
+
     private static int[] toArray(IntBuffer buffer, int length) {
         int[] out = new int[length];
         buffer.get(buffer.position(), out);

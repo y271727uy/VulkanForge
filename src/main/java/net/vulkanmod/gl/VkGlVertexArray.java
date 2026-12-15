@@ -15,11 +15,34 @@ public final class VkGlVertexArray {
     private static VkGlVertexArray current;
     /** ELEMENT_ARRAY_BUFFER binding while VAO 0 is active; it is not a VAO object. */
     private static VkGlBuffer defaultElement;
+    public static final int MAX_BINDINGS = 16;
+    /** GL 4.3 limits (spec minimums are 2047 / 2048). */
+    public static final int MAX_RELATIVE_OFFSET = 2047, MAX_STRIDE = 2048;
+    /**
+     * Draw paths read the public fields: they are the effective values resolved from this attribute's format and
+     * its vertex buffer binding point (GL 4.3 split). {@code stride} is the effective byte stride, never 0 for
+     * "tightly packed": VertexAttribPointer resolves that when it sets the binding.
+     */
     public static final class Attribute {
         public boolean enabled, normalized, integer;
         public int size = 4, type = 0x1406, stride, divisor;
         public long offset;
         public VkGlBuffer buffer;
+        /** API state: binding point, relative offset and the stride as VertexAttribPointer was given it. */
+        int bindingIndex;
+        int relativeOffset;
+        int pointerStride;
+        private void source(VkGlBuffer replacement) {
+            if (buffer == replacement) return;
+            if (replacement != null) replacement.retainVertexReference();
+            if (buffer != null) buffer.releaseVertexReference();
+            buffer = replacement;
+        }
+    }
+    private static final class Binding {
+        VkGlBuffer buffer;
+        long offset;
+        int stride, divisor;
         private void source(VkGlBuffer replacement) {
             if (buffer == replacement) return;
             if (replacement != null) replacement.retainVertexReference();
@@ -30,13 +53,15 @@ public final class VkGlVertexArray {
     private final int id;
     private boolean created;
     private final Attribute[] attributes = new Attribute[MAX_ATTRIBUTES];
+    private final Binding[] bindings = new Binding[MAX_BINDINGS];
     private VkGlBuffer element;
     /** Renderer-side resources derived from this VAO (GPU copies for GlStateManager._drawElements). */
     public interface Attachment { void free(); }
     Attachment drawCache;
     private VkGlVertexArray(int id) {
         this.id = id;
-        for (int i = 0; i < attributes.length; i++) attributes[i] = new Attribute();
+        for (int i = 0; i < attributes.length; i++) { attributes[i] = new Attribute(); attributes[i].bindingIndex = i; }
+        for (int i = 0; i < bindings.length; i++) bindings[i] = new Binding();
     }
     private static void error(int value) { VRenderSystem.getCompatState().errors().record(value); }
     public static int gen() {
@@ -73,6 +98,7 @@ public final class VkGlVertexArray {
         if (current == vao) bind(0);
         vao.setElement(null);
         for (var attribute : vao.attributes) attribute.source(null);
+        for (var binding : vao.bindings) binding.source(null);
         if (vao.drawCache != null) { vao.drawCache.free(); vao.drawCache = null; }
     }
     public static void delete(IntBuffer names) {
@@ -121,7 +147,8 @@ public final class VkGlVertexArray {
         clearDefaultElement(buffer);
         if (current == null) return;
         if (current.element == buffer) bindElement(null);
-        for (var attribute : current.attributes) if (attribute.buffer == buffer) attribute.source(null);
+        for (var binding : current.bindings) if (binding.buffer == buffer) binding.source(null);
+        current.resolveAll();
     }
     private static Attribute editable(int index) {
         if (index < 0 || index >= MAX_ATTRIBUTES) { error(0x501); return null; }
@@ -133,10 +160,14 @@ public final class VkGlVertexArray {
         Attribute attribute = editable(index);
         if (attribute != null) attribute.enabled = enabled;
     }
+    /** VertexAttribDivisor(i, d) = VertexAttribBinding(i, i) + VertexBindingDivisor(i, d). */
     public static void divisor(int index, int divisor) {
         net.vulkanmod.integration.opengl.GlDrawStateVersion.resourceChanged();
         Attribute attribute = editable(index);
-        if (attribute != null) attribute.divisor = divisor; // GLuint; Java negatives are large divisors.
+        if (attribute == null) return;
+        attribute.bindingIndex = index;
+        current.bindings[index].divisor = divisor; // GLuint; Java negatives are large divisors.
+        current.resolveBinding(index);
     }
     public static void pointer(int index, int size, int type, boolean normalized, boolean integer, int stride, long offset) {
         net.vulkanmod.integration.opengl.GlDrawStateVersion.resourceChanged();
@@ -147,9 +178,153 @@ public final class VkGlVertexArray {
         if (bytes == 0 || (integer && (type == 0x1406 || type == 0x140A || type == 0x140B))) { error(0x500); return; }
         VkGlBuffer source = VkGlBuffer.getBuffer(VRenderSystem.getCompatState().arrayBuffer());
         if (source == null) { error(0x502); return; }
-        attribute.source(source);
-        attribute.size = size; attribute.type = type; attribute.normalized = normalized;
-        attribute.integer = integer; attribute.stride = stride; attribute.offset = offset;
+        // VertexAttribPointer = VertexAttrib*Format(relative 0) + VertexAttribBinding(i, i) + BindVertexBuffer(i, ...)
+        // with the effective (tightly packed) stride.
+        attribute.size = size; attribute.type = type; attribute.normalized = normalized; attribute.integer = integer;
+        attribute.relativeOffset = 0; attribute.pointerStride = stride; attribute.bindingIndex = index;
+        Binding binding = current.bindings[index];
+        binding.source(source);
+        binding.offset = offset;
+        binding.stride = stride == 0 ? size * bytes : stride;
+        current.resolveBinding(index);
+    }
+
+    // ---- GL 4.3 separate attribute format / binding points (current VAO) and GL 4.5 DSA (named VAO) ----
+
+    private void resolve(int index) {
+        Attribute attribute = attributes[index];
+        Binding binding = bindings[attribute.bindingIndex];
+        attribute.source(binding.buffer);
+        attribute.offset = binding.offset + attribute.relativeOffset;
+        attribute.stride = binding.stride;
+        attribute.divisor = binding.divisor;
+    }
+    private void resolveBinding(int bindingIndex) {
+        for (int i = 0; i < attributes.length; i++) if (attributes[i].bindingIndex == bindingIndex) resolve(i);
+    }
+    private void resolveAll() { for (int i = 0; i < attributes.length; i++) resolve(i); }
+
+    private boolean attribFormat(int index, int size, int type, boolean normalized, boolean integer, int relativeOffset) {
+        if (index < 0 || index >= MAX_ATTRIBUTES || size < 1 || size > 4
+                || relativeOffset < 0 || relativeOffset > MAX_RELATIVE_OFFSET) { error(0x501); return false; }
+        if (componentBytes(type) == 0 || (integer && (type == 0x1406 || type == 0x140A || type == 0x140B))) {
+            error(0x500); return false;
+        }
+        Attribute attribute = attributes[index];
+        attribute.size = size; attribute.type = type; attribute.normalized = normalized && !integer;
+        attribute.integer = integer; attribute.relativeOffset = relativeOffset;
+        resolve(index);
+        return true;
+    }
+    private void setAttribBinding(int index, int bindingIndex) {
+        if (index < 0 || index >= MAX_ATTRIBUTES || bindingIndex < 0 || bindingIndex >= MAX_BINDINGS) { error(0x501); return; }
+        attributes[index].bindingIndex = bindingIndex;
+        resolve(index);
+    }
+    private void vertexBuffer(int bindingIndex, int buffer, long offset, int stride) {
+        if (bindingIndex < 0 || bindingIndex >= MAX_BINDINGS || offset < 0 || stride < 0 || stride > MAX_STRIDE) {
+            error(0x501); return;
+        }
+        VkGlBuffer source = buffer == 0 ? null : VkGlBuffer.getBuffer(buffer);
+        if (buffer != 0 && source == null) { error(0x502); return; }
+        Binding binding = bindings[bindingIndex];
+        binding.source(source);
+        binding.offset = offset;
+        binding.stride = stride;
+        resolveBinding(bindingIndex);
+    }
+    private void setBindingDivisor(int bindingIndex, int divisor) {
+        if (bindingIndex < 0 || bindingIndex >= MAX_BINDINGS) { error(0x501); return; }
+        bindings[bindingIndex].divisor = divisor;
+        resolveBinding(bindingIndex);
+    }
+    private void enableAttribute(int index, boolean enabled) {
+        if (index < 0 || index >= MAX_ATTRIBUTES) { error(0x501); return; }
+        attributes[index].enabled = enabled;
+    }
+
+    private static VkGlVertexArray boundForEdit() {
+        net.vulkanmod.integration.opengl.GlDrawStateVersion.resourceChanged();
+        if (current == null) error(0x502);
+        return current;
+    }
+    public static void attribFormat(int index, int size, int type, boolean normalized, int relativeOffset) {
+        VkGlVertexArray vao = boundForEdit(); if (vao != null) vao.attribFormat(index, size, type, normalized, false, relativeOffset);
+    }
+    public static void attribIFormat(int index, int size, int type, int relativeOffset) {
+        VkGlVertexArray vao = boundForEdit(); if (vao != null) vao.attribFormat(index, size, type, false, true, relativeOffset);
+    }
+    public static void attribBinding(int index, int bindingIndex) {
+        VkGlVertexArray vao = boundForEdit(); if (vao != null) vao.setAttribBinding(index, bindingIndex);
+    }
+    public static void bindVertexBuffer(int bindingIndex, int buffer, long offset, int stride) {
+        VkGlVertexArray vao = boundForEdit(); if (vao != null) vao.vertexBuffer(bindingIndex, buffer, offset, stride);
+    }
+    public static void bindingDivisor(int bindingIndex, int divisor) {
+        VkGlVertexArray vao = boundForEdit(); if (vao != null) vao.setBindingDivisor(bindingIndex, divisor);
+    }
+
+    /** DSA object lookup: the name must exist (GenVertexArrays + bind, or CreateVertexArrays). */
+    private static VkGlVertexArray named(int name) {
+        net.vulkanmod.integration.opengl.GlDrawStateVersion.resourceChanged();
+        VkGlVertexArray vao = arrays.get(name);
+        if (vao == null || !vao.created) { error(0x502); return null; }
+        return vao;
+    }
+    public static int create() {
+        int name = gen();
+        if (name != 0) arrays.get(name).created = true;
+        return name;
+    }
+    public static void create(IntBuffer out) {
+        if (out == null || out.isReadOnly()) { error(0x501); return; }
+        for (int i = out.position(); i < out.limit(); i++) out.put(i, create());
+    }
+    public static void create(int[] out) {
+        if (out == null) { error(0x501); return; }
+        for (int i = 0; i < out.length; i++) out[i] = create();
+    }
+    public static void create(int count, long out) {
+        if (count < 0 || (count > 0 && out == 0)) { error(0x501); return; }
+        for (int i = 0; i < count; i++) MemoryUtil.memPutInt(out + 4L * i, create());
+    }
+    public static void enableNamed(int name, int index, boolean enabled) {
+        VkGlVertexArray vao = named(name); if (vao != null) vao.enableAttribute(index, enabled);
+    }
+    public static void elementNamed(int name, int buffer) {
+        VkGlVertexArray vao = named(name);
+        if (vao == null) return;
+        VkGlBuffer source = buffer == 0 ? null : VkGlBuffer.getBuffer(buffer);
+        if (buffer != 0 && source == null) { error(0x502); return; }
+        vao.setElement(source);
+        if (vao == current) VRenderSystem.getCompatState().bindElementArrayBuffer(buffer);
+    }
+    public static void vertexBufferNamed(int name, int bindingIndex, int buffer, long offset, int stride) {
+        VkGlVertexArray vao = named(name); if (vao != null) vao.vertexBuffer(bindingIndex, buffer, offset, stride);
+    }
+    /** VertexArrayVertexBuffers: buffers/offsets/strides may be absent (0) to reset {@code count} bindings. */
+    public static void vertexBuffersNamed(int name, int first, int count, long buffers, long offsets, long strides) {
+        VkGlVertexArray vao = named(name);
+        if (vao == null) return;
+        if (count < 0 || first < 0 || first + (long) count > MAX_BINDINGS) { error(0x502); return; }
+        for (int i = 0; i < count; i++) {
+            if (buffers == 0) { vao.vertexBuffer(first + i, 0, 0, 16); continue; }
+            vao.vertexBuffer(first + i, MemoryUtil.memGetInt(buffers + 4L * i),
+                    MemoryUtil.memGetAddress(offsets + (long) org.lwjgl.system.Pointer.POINTER_SIZE * i),
+                    MemoryUtil.memGetInt(strides + 4L * i));
+        }
+    }
+    public static void attribFormatNamed(int name, int index, int size, int type, boolean normalized, int relativeOffset) {
+        VkGlVertexArray vao = named(name); if (vao != null) vao.attribFormat(index, size, type, normalized, false, relativeOffset);
+    }
+    public static void attribIFormatNamed(int name, int index, int size, int type, int relativeOffset) {
+        VkGlVertexArray vao = named(name); if (vao != null) vao.attribFormat(index, size, type, false, true, relativeOffset);
+    }
+    public static void attribBindingNamed(int name, int index, int bindingIndex) {
+        VkGlVertexArray vao = named(name); if (vao != null) vao.setAttribBinding(index, bindingIndex);
+    }
+    public static void bindingDivisorNamed(int name, int bindingIndex, int divisor) {
+        VkGlVertexArray vao = named(name); if (vao != null) vao.setBindingDivisor(bindingIndex, divisor);
     }
     public static final int CURRENT_VERTEX_ATTRIB=0x8626, ARRAY_POINTER=0x8645;
     private static boolean queryIndex(int index) {
@@ -157,12 +332,13 @@ public final class VkGlVertexArray {
     }
     public static int queryComponents(int pname) { return pname==CURRENT_VERTEX_ATTRIB?4:1; }
     private static boolean knownQuery(int pname) {
-        return switch(pname){case CURRENT_VERTEX_ATTRIB,0x8622,0x8623,0x8624,0x8625,0x886A,0x88FD,0x88FE,0x889F -> true;default->false;};
+        return switch(pname){case CURRENT_VERTEX_ATTRIB,0x8622,0x8623,0x8624,0x8625,0x886A,0x88FD,0x88FE,0x889F,0x82D4,0x82D5 -> true;default->false;};
     }
     private static long formatValue(Attribute a,int pname) {
-        return switch(pname){case 0x8622->a.enabled?1:0;case 0x8623->a.size;case 0x8624->a.stride;
+        return switch(pname){case 0x8622->a.enabled?1:0;case 0x8623->a.size;case 0x8624->a.pointerStride;
             case 0x8625->a.type;case 0x886A->a.normalized?1:0;case 0x88FD->a.integer?1:0;
             case 0x88FE->Integer.toUnsignedLong(a.divisor);case 0x889F->a.buffer==null?0:Integer.toUnsignedLong(a.buffer.id);
+            case 0x82D4->a.bindingIndex;case 0x82D5->a.relativeOffset;
             default->throw new IllegalArgumentException("vertex attribute pname");};
     }
     /** outputKind uses GlVertexAttributeConstants.QUERY_*; no conversion lives in adapters. */

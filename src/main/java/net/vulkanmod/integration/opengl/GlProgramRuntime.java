@@ -179,6 +179,11 @@ public final class GlProgramRuntime {
     /** Native GL entry: validation failure consumes this draw, with no MC fallback. */
     public static void drawNative(int mode, int first, int count, boolean indexed, int type, long offset,
                                   int instanceCount, int baseVertex) {
+        drawNative(mode, first, count, indexed, type, offset, instanceCount, baseVertex, 0);
+    }
+
+    public static void drawNative(int mode, int first, int count, boolean indexed, int type, long offset,
+                                  int instanceCount, int baseVertex, int baseInstance) {
         RenderSystem.assertOnRenderThread();
         var executable=store().currentExecutable();
         boolean valid=customOwner && executable!=null && store().currentProgram()!=0
@@ -191,7 +196,7 @@ public final class GlProgramRuntime {
         if(mode!=0 && mode!=1 && mode!=3 && mode!=4 && mode!=5 && mode!=6 && rejectedModes.add(mode))
             net.vulkanmod.Initializer.LOGGER.warn("GL native draw rejects unsupported primitive mode {}",mode);
         int previousTopology=VRenderSystem.topology;
-        try(var packet=GlVertexDraw.prepare(inputs,valid,mode,first,count,indexed,type,offset,instanceCount,baseVertex)) {
+        try(var packet=GlVertexDraw.prepare(inputs,valid,mode,first,count,indexed,type,offset,instanceCount,baseVertex,baseInstance)) {
             if(packet==null || packet.empty())return;
             Renderer renderer=Renderer.getInstance();
             if(renderer==null || !Renderer.isRecording() || renderer.getBoundRenderPass()==null || !renderer.getBoundRenderPass().isActive()) {
