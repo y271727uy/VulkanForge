@@ -7,7 +7,6 @@ import net.vulkanmod.integration.CompatModDetection;
 import net.vulkanmod.integration.OpenGlOnlyMixinGate;
 import net.vulkanmod.integration.embeddium.EmbeddiumCompat;
 import net.vulkanmod.integration.flywheel.FlywheelCompatAdapter;
-import net.vulkanmod.integration.modernui.ModernUiCompatibility;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.fml.loading.FMLLoader;
 import net.minecraftforge.fml.loading.LoadingModList;
@@ -38,7 +37,7 @@ public class MixinPlugin implements IMixinConfigPlugin {
     public void onLoad(String mixinPackage) {
         // This plugin belongs to the renderer config (vulkanmod.mixins.json). With the OpenGL backend selected
         // none of its mixins are applied this session; backend-neutral mixins live in vulkanmod.common.mixins.json.
-        // Publish the complete cold-switch decision, not a partially resolved backend/bridge pair.
+        // Publish the complete cold-switch decision, not a partially resolved one.
         // Early target visits remain unmodified and are reported by the coremod; there is no retry.
         net.vulkanmod.integration.opengl.GlRedirectLaunchState.beginResolution();
         this.openGlBackend = BackendSelection.isOpenGl();
@@ -48,16 +47,11 @@ public class MixinPlugin implements IMixinConfigPlugin {
             if (fabricRendererBridge()) {
                 OpenGlOnlyMixinGate.registerFabricRendererBridge();
             }
-            if (!ModernUiCompatibility.isOptedOut() && isModLoaded("modernui")) {
-                ModernUiCompatibility.enable();
-            }
         }
         boolean vulkanClient = !this.openGlBackend && client;
-        boolean nativeBridge = vulkanClient && ModernUiCompatibility.isEnabled();
-        net.vulkanmod.integration.opengl.GlRedirectLaunchState.publish(client, vulkanClient, nativeBridge);
+        net.vulkanmod.integration.opengl.GlRedirectLaunchState.publish(client, vulkanClient);
         org.apache.logging.log4j.LogManager.getLogger("VulkanModGLRedirect").info(
-                "VULKANMOD_GL_REDIRECT state=resolved client={} vulkanBackend={} nativeBridge={}",
-                client, vulkanClient, nativeBridge);
+                "VULKANMOD_GL_REDIRECT state=resolved client={} vulkanBackend={}", client, vulkanClient);
         if (this.openGlBackend) {
             return;
         }
@@ -115,9 +109,6 @@ public class MixinPlugin implements IMixinConfigPlugin {
         }
         if (mixinClassName.startsWith("net.vulkanmod.mixin.compatibility.sdmcore.")) {
             return isModLoaded("sdmcore");
-        }
-        if (mixinClassName.startsWith("net.vulkanmod.mixin.compatibility.modernui.")) {
-            return ModernUiCompatibility.isEnabled();
         }
         if ("net.vulkanmod.mixin.screen.ForgeGuiAuditM".equals(mixinClassName)) {
             return Boolean.getBoolean("vulkanmod.devMode")

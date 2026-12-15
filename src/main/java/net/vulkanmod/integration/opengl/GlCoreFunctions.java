@@ -1162,6 +1162,35 @@ public final class GlCoreFunctions {
     public static void glPushDebugGroup(int source, int id, ByteBuffer message) { error(GlCompatErrors.GL_INVALID_OPERATION); }
     public static void glPopDebugGroup() { error(GlCompatErrors.GL_INVALID_OPERATION); }
     public static void glDebugMessageCallback(GLDebugMessageCallbackI callback, long userParam) { error(GlCompatErrors.GL_INVALID_OPERATION); }
+    public static void glDebugMessageCallbackARB(org.lwjgl.opengl.GLDebugMessageARBCallbackI callback, long userParam) { unadvertised(); }
+    public static void glDebugMessageCallbackAMD(org.lwjgl.opengl.GLDebugMessageAMDCallbackI callback, long userParam) { unadvertised(); }
+    // GL 4.1-4.5 entry points whose version/extension flags are reported false (GlCompatCapabilities): callers such as
+    // Arc3D only reach them behind those flags, so the class can be redirected while the call itself stays an error.
+    public static void glObjectLabel(int identifier, int name, CharSequence label) { unadvertised(); }
+    public static void nglObjectLabel(int identifier, int name, int length, long label) { unadvertised(); }
+    public static void glTexStorage2D(int target, int levels, int internalformat, int width, int height) { unadvertised(); }
+    public static void glTextureStorage2D(int texture, int levels, int internalformat, int width, int height) { unadvertised(); }
+    public static int glCreateTextures(int target) { unadvertised(); return 0; }
+    public static void glTextureParameteri(int texture, int pname, int param) { unadvertised(); }
+    public static void glTextureParameteriv(int texture, int pname, IntBuffer params) { unadvertised(); }
+    public static void glTextureSubImage2D(int texture, int level, int xoffset, int yoffset, int width, int height, int format, int type, long pixels) { unadvertised(); }
+    public static void glGenerateTextureMipmap(int texture) { unadvertised(); }
+    public static void glGetTextureImage(int texture, int level, int format, int type, int bufSize, long pixels) { unadvertised(); }
+    public static int glGetTextureLevelParameteri(int texture, int level, int pname) { unadvertised(); return 0; }
+    public static int glGetTextureParameteri(int texture, int pname) { unadvertised(); return 0; }
+    public static void glBindTextureUnit(int unit, int texture) { unadvertised(); }
+    public static int glGetInternalformati(int target, int internalformat, int pname) { unadvertised(); return 0; }
+    public static void glGetInternalformativ(int target, int internalformat, int pname, IntBuffer params) { unadvertised(); }
+    public static void glShaderBinary(IntBuffer shaders, int binaryformat, ByteBuffer binary) { unadvertised(); }
+    public static void glSpecializeShader(int shader, CharSequence pEntryPoint, IntBuffer pConstantIndex, IntBuffer pConstantValue) { unadvertised(); }
+    public static void glSpecializeShaderARB(int shader, CharSequence pEntryPoint, IntBuffer pConstantIndex, IntBuffer pConstantValue) { unadvertised(); }
+    public static void glInvalidateFramebuffer(int target, IntBuffer attachments) { unadvertised(); }
+    public static void glInvalidateBufferSubData(int buffer, long offset, long length) { unadvertised(); }
+    public static void glCopyImageSubData(int srcName, int srcTarget, int srcLevel, int srcX, int srcY, int srcZ, int dstName, int dstTarget, int dstLevel, int dstX, int dstY, int dstZ, int srcWidth, int srcHeight, int srcDepth) { unadvertised(); }
+    public static void glTextureBarrier() { unadvertised(); }
+    public static void glTextureBarrierNV() { unadvertised(); }
+
+    private static void unadvertised() { error(GlCompatErrors.GL_INVALID_OPERATION); }
 
     private static void error(int code) {
         VRenderSystem.getCompatState().errors().record(code);

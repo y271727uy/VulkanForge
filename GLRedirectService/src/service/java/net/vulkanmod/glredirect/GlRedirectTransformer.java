@@ -57,10 +57,6 @@ final class GlRedirectTransformer implements ITransformer<ClassNode> {
         if (!Boolean.getBoolean(PREFIX + "resolved")) return "backend-unresolved";
         if (!Boolean.getBoolean(PREFIX + "client")) return "non-client";
         if (!Boolean.getBoolean(PREFIX + "vulkanBackend")) return "backend-opengl";
-        if (Boolean.getBoolean(PREFIX + "nativeBridge")
-                && (internalName.startsWith("icyllis/modernui/") || internalName.startsWith("icyllis/arc3d/"))) {
-            return "native-bridge-excluded";
-        }
         // Defensive: candidates were already filtered, but exclusions are the contract.
         if (rules.exclusionFor(internalName.replace('/', '.')) != null) return "excluded";
         return null;

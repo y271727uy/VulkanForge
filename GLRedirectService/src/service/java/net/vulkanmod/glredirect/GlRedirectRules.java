@@ -168,7 +168,9 @@ public final class GlRedirectRules {
     }
 
     public static boolean isGlOwner(String owner) {
-        return owner.startsWith(GL_PREFIX);
+        // LWJGL's debug-message callback classes are Java upcall wrappers (allocation, message decoding); they never
+        // touch a GL context, so constructing or using them is not a GL call site.
+        return owner.startsWith(GL_PREFIX) && !owner.startsWith(GL_PREFIX + "GLDebugMessage");
     }
 
     public boolean isMapped(String owner, String name, String descriptor) {

@@ -14,11 +14,10 @@ public final class GlRedirectLaunchState {
         flag("resolved", false);
     }
 
-    public static void publish(boolean client, boolean vulkanBackend, boolean nativeBridge) {
+    public static void publish(boolean client, boolean vulkanBackend) {
         flag("resolved", false);
         flag("client", client);
         flag("vulkanBackend", client && vulkanBackend);
-        flag("nativeBridge", client && vulkanBackend && nativeBridge);
         // The transformer must never see a new resolved decision with stale component flags.
         flag("resolved", true);
     }

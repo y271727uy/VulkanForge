@@ -7,7 +7,6 @@ import net.vulkanmod.integration.CompatEnvironment;
 import net.vulkanmod.integration.CompatModDetection;
 import net.vulkanmod.integration.GlProviderActivationMode;
 import net.vulkanmod.integration.flywheel.FlywheelCompatAdapter;
-import net.vulkanmod.integration.modernui.ModernUiCompatibility;
 import net.vulkanmod.vulkan.VRenderSystem;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL;
@@ -40,20 +39,6 @@ public final class GlCompatRuntime {
      */
     public static void installAccordingToPolicy() {
         if (!BackendSelection.isVulkan()) return;
-        if (ModernUiCompatibility.isEnabled()) {
-            // Modern UI needs native capabilities for its offscreen context. Create them while LWJGL still uses
-            // its native function provider; the bridge swaps them in per scope, so the semantic provider can
-            // serve every other raw GL caller (mods not covered by the GL redirect) at the same time.
-            try {
-                net.vulkanmod.integration.modernui.ModernUiBridge.prepareNativeContext();
-                Initializer.LOGGER.info("Modern UI bridge: native offscreen context prepared; semantic GL provider stays enabled");
-            } catch (Throwable failure) {
-                activationMode = GlProviderActivationMode.OFF;
-                Initializer.LOGGER.error("Modern UI native context could not be prepared; retaining LWJGL's native GL "
-                        + "function provider (raw GL calls outside the GL redirect will fail)", failure);
-                return;
-            }
-        }
         String configured = System.getProperty(PROVIDER_PROPERTY);
         boolean developmentProbe = Boolean.getBoolean(PROBE_PROPERTY);
         try {
