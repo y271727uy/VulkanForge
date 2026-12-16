@@ -139,6 +139,7 @@ public class VkGlTexture {
     }
     private static void deleteTextureAfterCompletion(int i,VkGlTexture glTexture,int drawId,int readId) {
         map.remove(i);
+        net.vulkanmod.integration.opengl.GlDebugState.deleted(0x1702, i);
         drawResourceChanged();
         net.vulkanmod.integration.opengl.GlTexelBuffers.textureDeleted(i);
         VulkanImage image=glTexture.vulkanImage;

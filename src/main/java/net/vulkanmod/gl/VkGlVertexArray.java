@@ -94,6 +94,7 @@ public final class VkGlVertexArray {
     public static void delete(int name) {
         net.vulkanmod.integration.opengl.GlDrawStateVersion.resourceChanged();
         VkGlVertexArray vao = arrays.remove(name);
+        net.vulkanmod.integration.opengl.GlDebugState.deleted(0x8074, name);
         if (vao == null) return;
         if (current == vao) bind(0);
         vao.setElement(null);

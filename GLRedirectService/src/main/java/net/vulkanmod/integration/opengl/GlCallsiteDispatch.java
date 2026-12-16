@@ -105,6 +105,9 @@ public final class GlCallsiteDispatch {
             java.util.Map.entry("glCreateTextures", new Counters()),
             java.util.Map.entry("glCreateVertexArrays", new Counters()),
             java.util.Map.entry("glCullFace", new Counters()),
+            java.util.Map.entry("glDebugMessageControl", new Counters()),
+            java.util.Map.entry("glDebugMessageControlARB", new Counters()),
+            java.util.Map.entry("glDebugMessageEnableAMD", new Counters()),
             java.util.Map.entry("glDebugMessageCallback", new Counters()),
             java.util.Map.entry("glDebugMessageCallbackAMD", new Counters()),
             java.util.Map.entry("glDebugMessageCallbackARB", new Counters()),
@@ -4957,6 +4960,24 @@ public final class GlCallsiteDispatch {
 
     public static void glPopDebugGroup() {
         runService("glPopDebugGroup", () -> GlCoreFunctions.glPopDebugGroup());
+    }
+
+    /** LWJGL's unsupported-debug-output result. Safe during bootstrap, before a renderer exists. */
+    public static org.lwjgl.system.Callback setupDebugMessageCallback(java.io.PrintStream stream) {
+        if (stream != null) stream.println("[VulkanForge] OpenGL driver debug output unavailable; no callback installed.");
+        return null;
+    }
+
+    public static void glDebugMessageControl(int source, int type, int severity, int[] ids, boolean enable) {
+        runService("glDebugMessageControl", () -> VRenderSystem.getCompatState().debug().output.control(source, type, severity, ids, enable, false));
+    }
+
+    public static void glDebugMessageControlARB(int source, int type, int severity, int[] ids, boolean enable) {
+        runService("glDebugMessageControlARB", () -> VRenderSystem.getCompatState().debug().output.control(source, type, severity, ids, enable, true));
+    }
+
+    public static void glDebugMessageEnableAMD(int category, int severity, int[] ids, boolean enable) {
+        runService("glDebugMessageEnableAMD", () -> VRenderSystem.getCompatState().debug().output.amd(category, severity, ids, enable));
     }
 
     public static void glDebugMessageCallback(org.lwjgl.opengl.GLDebugMessageCallbackI callback, long userParam) {

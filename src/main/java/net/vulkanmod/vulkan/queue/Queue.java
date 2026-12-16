@@ -57,6 +57,11 @@ public abstract class Queue {
         }
     }
 
+    /** Submit an already ended buffer under the same lock as submitCommands, preserving VkResult. */
+    public synchronized int submitChecked(org.lwjgl.vulkan.VkSubmitInfo submit, long fence) {
+        return vkQueueSubmit(vkQueue, submit, fence);
+    }
+
     public VkQueue vkQueue() {
         return this.vkQueue;
     }

@@ -20,6 +20,11 @@ public final class GlCompatQueries {
         var s=VRenderSystem.getCompatState();
         if(pname>=0x8825&&pname<0x8825+s.maxDrawBuffers())return ints(VkGlFramebuffer.getDrawBuffer(pname-0x8825));
         switch(pname){
+            case GlDebugOutput.DEBUG_OUTPUT: return bools(s.debug().output.enabled());
+            case 0x826D: return ints(s.debug().depth());
+            case 0x826C: return ints(GlDebugState.MAX_DEPTH);
+            case 0x82E8: return ints(GlDebugState.MAX_LABEL);
+            case 0x9143: return ints(GlDebugState.MAX_MESSAGE);
             case GL11.GL_CURRENT_COLOR: {
                 float[] color = com.mojang.blaze3d.systems.RenderSystem.getShaderColor();
                 return GlQueryValues.normalized(color[0], color[1], color[2], color[3]);

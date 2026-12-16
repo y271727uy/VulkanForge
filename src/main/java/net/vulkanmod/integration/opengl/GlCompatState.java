@@ -153,6 +153,9 @@ public final class GlCompatState {
         };
     }
 
+    private final GlDebugState debug = new GlDebugState(errors);
+    GlDebugState debug() { return debug; }
+
     public GlCompatState() {
         reset();
     }
@@ -164,6 +167,7 @@ public final class GlCompatState {
         fogDensity = 1.0f;
         fogIndex = 0.0f;
         errors.clear();
+        debug.reset();
         samplers = new net.vulkanmod.gl.GlSamplerObjects(MAX_TEXTURE_UNITS, errors::record, this::markDrawStateChanged);
         vertexAttributes = new GlVertexAttributeConstants(16, errors::record, this::markDrawStateChanged);
         smallState = new GlSmallState(errors::record, this::markDrawStateChanged);
@@ -260,14 +264,23 @@ public final class GlCompatState {
     }
 
     public boolean enable(int cap) {
+        if (cap == GlDebugOutput.DEBUG_OUTPUT) {
+            debug.output.setEnabled(true);
+            return true;
+        }
         return setCapability(cap, true);
     }
 
     public boolean disable(int cap) {
+        if (cap == GlDebugOutput.DEBUG_OUTPUT) {
+            debug.output.setEnabled(false);
+            return true;
+        }
         return setCapability(cap, false);
     }
 
     public boolean isEnabled(int cap) {
+        if (cap == GlDebugOutput.DEBUG_OUTPUT) return debug.output.enabled();
         return switch (cap) {
             case GlSmallState.SAMPLE_COVERAGE, GlSmallState.SAMPLE_MASK, GlSmallState.MULTISAMPLE, GlSmallState.PRIMITIVE_RESTART -> smallState.isEnabled(cap);
             case GL11.GL_BLEND -> blendEnabled;

@@ -30,13 +30,18 @@ public final class Gl33Check extends ClassLoader {
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
     }
-    static GlRedirectRules baseline() throws Exception {
+    static final List<Site> debugSites = List.of(
+        new Site("KHRDebug", "glObjectLabel", "(IILjava/lang/CharSequence;)V"),
+        new Site("KHRDebug", "glPushDebugGroup", "(IILjava/lang/CharSequence;)V"),
+        new Site("KHRDebug", "glPopDebugGroup", "()V"));
+
+    static GlRedirectRules baseline(List<Site> excluded) throws Exception {
         var json = com.google.gson.JsonParser.parseString(resource(GlRedirectRules.MAPPINGS_RESOURCE)).getAsJsonObject();
         var entries = json.getAsJsonArray("mappings").iterator();
         while (entries.hasNext()) {
             var e = entries.next();
             var m = e.getAsJsonObject();
-            if (sites.stream().anyMatch(s -> s.path().equals(m.get("source_owner").getAsString())
+            if (excluded.stream().anyMatch(s -> s.path().equals(m.get("source_owner").getAsString())
                     && s.name.equals(m.get("name").getAsString()) && s.desc.equals(m.get("descriptor").getAsString()))) entries.remove();
         }
         return GlRedirectRules.load(json.toString(), resource(GlRedirectRules.EXCLUSIONS_RESOURCE));
@@ -57,7 +62,7 @@ public final class Gl33Check extends ClassLoader {
             int size = Type.getReturnType(s.desc).getSize();
             if (size > 0) m.visitInsn(size == 2 ? POP2 : POP);
         }
-        if (mixed) m.visitMethodInsn(INVOKESTATIC, "org/lwjgl/opengl/KHRDebug", "glPopDebugGroup", "()V", false);
+        if (mixed) m.visitMethodInsn(INVOKESTATIC, "org/lwjgl/opengl/TestUnsupported", "glMissingForAtomicCheck", "()V", false);
         m.visitInsn(RETURN);
         m.visitMaxs(0, 0);
         m.visitEnd();
@@ -65,24 +70,218 @@ public final class Gl33Check extends ClassLoader {
     }
     static void dh(String path, GlRedirectRules old, GlRedirectRules now) throws Exception {
         try (var jar = new JarFile(path)) {
-            for (String name : List.of("LWJGL3Service$VAOMode$2", "LWJGL3Service")) {
-                var entry = jar.stream().filter(e -> e.getName().endsWith("/" + name + ".class")).findFirst().orElseThrow();
-                var reader = new ClassReader(jar.getInputStream(entry));
-                for (var rules : List.of(old, now)) {
-                    var node = new ClassNode();
-                    reader.accept(node, 0);
-                    var result = new GlCallRewriter(rules).rewrite(node);
-                    System.out.println(name + (rules == old ? " before " : " after ") + result);
-                    if (name.contains("$")) check(result.outcome() == (rules == old ? INCOMPLETE : REWRITTEN), result);
-                    else {
-                        check(result.outcome() == INCOMPLETE && result.unmapped() == (rules == old ? 8 : 3), result);
-                        if (rules == now) for (String method : List.of("glObjectLabel", "glPushDebugGroup", "glPopDebugGroup"))
-                            check(result.missing().stream().anyMatch(x -> x.startsWith("org/lwjgl/opengl/KHRDebug." + method + "(")), result);
+            for (String name : List.of("LWJGL3Service", "LWJGL3Service$VAOMode$1", "LWJGL3Service$VAOMode$2",
+                    "GLBuffer", "GLState", "GlGenericObjectRenderer", "ForgeClientProxy", "GlVanillaFadeRenderer",
+                    "GlVanillaFadeRenderer_forge")) {
+                var entry = jar.stream().filter(e -> e.getName().endsWith("/" + name + ".class")).findFirst()
+                        .orElseThrow(() -> new AssertionError(name));
+                try (var input = jar.getInputStream(entry)) {
+                    var reader = new ClassReader(input);
+                    for (var rules : List.of(old, now)) {
+                        var node = new ClassNode();
+                        reader.accept(node, 0);
+                        var r = new GlCallRewriter(rules).rewrite(node);
+                        System.out.println(entry.getName() + (rules == old ? " before " : " after ") + r);
+                        if (name.equals("LWJGL3Service") && rules == old) {
+                            check(r.outcome() == INCOMPLETE && r.direct() == 0 && r.capabilities() == 0
+                                    && r.unmapped() == 3 && r.unsupported() == 0, r);
+                            for (var site : debugSites) check(r.missing().contains(site.path()+"."+site.name+site.desc), r);
+                        } else {
+                            check(r.outcome() == REWRITTEN && r.unmapped() == 0 && r.unsupported() == 0, r);
+                            if (name.equals("LWJGL3Service")) check(r.direct() == 142 && r.capabilities() == 45, r);
+                        }
                     }
                 }
             }
         }
     }
+
+    static void debugChecks(GlRedirectRules now) throws Exception {
+        var c = new ClassNode();
+        c.visit(V17, ACC_PUBLIC, "probe/Debug", null, "java/lang/Object", null);
+        var m = c.visitMethod(ACC_PUBLIC | ACC_STATIC, "run", "()V", null, null);
+        m.visitCode();
+        for (Site site : debugSites) {
+            if (!site.desc.equals("()V")) {
+                m.visitInsn(ICONST_1);
+                m.visitInsn(ICONST_2);
+                m.visitLdcInsn("group");
+            }
+            m.visitMethodInsn(INVOKESTATIC, site.path(), site.name, site.desc, false);
+        }
+        m.visitInsn(RETURN);
+        m.visitMaxs(0, 0);
+        m.visitEnd();
+        var r = new GlCallRewriter(now).rewrite(c);
+        check(r.outcome() == REWRITTEN && r.direct() == 3 && r.unmapped() == 0 && r.unsupported() == 0, r);
+        int i = 0;
+        for (var insn : c.methods.get(0).instructions) if (insn instanceof MethodInsnNode call) {
+            var site = debugSites.get(i++);
+            check(call.owner.equals(GlRedirectRules.DISPATCH) && call.name.equals(site.name) && call.desc.equals(site.desc)
+                    && now.isFunctionServed(site.name), site);
+            MethodHandles.publicLookup().findStatic(GlCallsiteDispatch.class, call.name,
+                    MethodType.fromMethodDescriptorString(call.desc, Gl33Check.class.getClassLoader()));
+        }
+        byte[] code = bytes(c);
+        new Gl33Check().defineClass(null, code, 0, code.length).getDeclaredMethods();
+        check(!GlCompatCapabilities.isSupported("OpenGL43") && !GlCompatCapabilities.isSupported("GL_KHR_debug"), "flags");
+        var state = net.vulkanmod.vulkan.VRenderSystem.getCompatState();
+        var d = state.debug();
+        var errors = state.errors();
+        int app = 0x824A, third = 0x8249;
+        long version = state.drawStateVersion();
+        check(GlCoreFunctions.glGetInteger(0x826D) == 1 && d.current().source() == app, "root");
+        int depth = GlCoreFunctions.glGetInteger(0x826C);
+        int message = GlCoreFunctions.glGetInteger(0x9143);
+        int label = GlCoreFunctions.glGetInteger(0x82E8);
+        GlCoreFunctions.glPushDebugGroup(app, 4, "outer");
+        var outer = d.current();
+        var buf = java.nio.ByteBuffer.wrap(new byte[]{0, 65, 66}).position(1);
+        GlCoreFunctions.glPushDebugGroup(third, -1, buf);
+        check(d.depth() == 3 && d.current().equals(new GlDebugState.Group(third, -1, "AB")) && buf.position() == 1, "nested");
+        GlCoreFunctions.glPopDebugGroup();
+        check(d.current() == outer, "restore");
+        d.push(0, 1, "bad");
+        check(errors.getAndClear() == 0x500 && d.current() == outer, "source");
+        d.push(app, 1, "\u00e9".repeat(message / 2));
+        check(errors.getAndClear() == 0x501 && d.current() == outer, "byte length");
+        for (int n = 2; n < depth; n++) d.push(app, n, "");
+        var top = d.current();
+        d.push(app, 3, "overflow");
+        check(errors.getAndClear() == 0x503 && d.current() == top && d.depth() == depth, "overflow");
+        for (int n = 0; n < depth; n++) d.pop();
+        check(errors.getAndClear() == 0x504 && d.depth() == 1, "underflow");
+        check(state.drawStateVersion() == version, "group affected render state");
+        int b = GlCoreFunctions.glGenBuffers(), a = GlCoreFunctions.glGenVertexArrays();
+        GlCoreFunctions.glBindBuffer(0x8892, b);
+        GlCoreFunctions.glBindVertexArray(a);
+        check(a == b, "fixture needs matching names");
+        version = state.drawStateVersion();
+        int buffer = 0x82E0, vao = 0x8074;
+        GlCoreFunctions.glObjectLabel(buffer, b, "first");
+        GlCoreFunctions.glObjectLabel(vao, a, "array");
+        check("first".equals(d.label(buffer, b)), "namespaces");
+        try (var stack = org.lwjgl.system.MemoryStack.stackPush()) {
+            long ptr = org.lwjgl.system.MemoryUtil.memAddress(stack.UTF8("changed"));
+            GlCoreFunctions.nglObjectLabel(buffer, b, -1, ptr);
+            d.push(app, 55, 3, ptr);
+            check("changed".equals(d.label(buffer, b)) && d.current().message().equals("cha"), "native lengths");
+            d.pop();
+        }
+        d.objectLabel(buffer, b, "\u00e9".repeat(label / 2));
+        check(errors.getAndClear() == 0x501 && "changed".equals(d.label(buffer, b)), "label length");
+        d.objectLabel(0, b, "bad");
+        check(errors.getAndClear() == 0x500, "identifier");
+        d.objectLabel(buffer, 0, "bad");
+        check(errors.getAndClear() == 0x501, "name");
+        d.objectLabel(buffer, b, null);
+        check(d.label(buffer, b) == null && "array".equals(d.label(vao, a)), "clear");
+        d.objectLabel(buffer, b, "a".repeat(label - 1));
+        check(state.drawStateVersion() == version && errors.getAndClear() == 0, "labels affected rendering");
+        GlCoreFunctions.glDeleteBuffers(b);
+        check(d.label(buffer, b) == null && "array".equals(d.label(vao, a)), "delete");
+        // Force allocator wrap in this isolated JVM; exercise actual deletion and re-creation.
+        GlCoreFunctions.glDeleteVertexArrays(a);
+        check(d.label(vao, a) == null, "VAO retired");
+        var allocator = Arrays.stream(net.vulkanmod.gl.VkGlVertexArray.class.getDeclaredFields())
+                .filter(f -> java.lang.reflect.Modifier.isStatic(f.getModifiers()) && f.getType() == int.class
+                        && !java.lang.reflect.Modifier.isFinal(f.getModifiers()) && f.getName().toLowerCase(Locale.ROOT).contains("next"))
+                .findFirst().orElseThrow();
+        allocator.setAccessible(true);
+        allocator.setInt(null, a);
+        int reused = GlCoreFunctions.glGenVertexArrays();
+        GlCoreFunctions.glBindVertexArray(reused);
+        check(reused == a && GlCoreFunctions.glIsVertexArray(a) && d.label(vao, a) == null, "name reuse");
+        d.objectLabel(vao, a, "replacement");
+        check("replacement".equals(d.label(vao, a)), "new label");
+        d.push(app, 44, "reset");
+        state.reset();
+        check(state.debug().depth() == 1 && state.debug().label(vao, a) == null, "context reset");
+        GlCoreFunctions.glDeleteVertexArrays(a);
+        System.out.println("KHRDebug: " + r + "; ABI, state and lifetime OK");
+    }
+
+    static void outputChecks(GlRedirectRules now, String path) throws Exception {
+        var added = List.of(
+            new Site("GLUtil", "setupDebugMessageCallback", "(Ljava/io/PrintStream;)Lorg/lwjgl/system/Callback;"),
+            new Site("GL43C", "glDebugMessageControl", "(III[IZ)V"),
+            new Site("KHRDebug", "glDebugMessageControl", "(III[IZ)V"),
+            new Site("KHRDebug", "glDebugMessageCallback", "(Lorg/lwjgl/opengl/GLDebugMessageCallbackI;J)V"),
+            new Site("ARBDebugOutput", "glDebugMessageControlARB", "(III[IZ)V"),
+            new Site("AMDDebugOutput", "glDebugMessageEnableAMD", "(II[IZ)V"));
+        for (var site : added) {
+            check(now.isMapped(site.path(), site.name, site.desc), site);
+            MethodHandles.publicLookup().findStatic(GlCallsiteDispatch.class, site.name,
+                    MethodType.fromMethodDescriptorString(site.desc, Gl33Check.class.getClassLoader()));
+        }
+        var stream = new java.io.ByteArrayOutputStream();
+        check(GlCallsiteDispatch.setupDebugMessageCallback(new java.io.PrintStream(stream)) == null && stream.size() > 0, "bootstrap");
+        var state = new GlCompatState();
+        int debugOutput = 0x92E0;
+        var live = net.vulkanmod.vulkan.VRenderSystem.getCompatState();
+        long version = live.drawStateVersion();
+        check(!GlCoreFunctions.glIsEnabled(debugOutput) && GlCoreFunctions.glGetInteger(debugOutput) == 0, "debug default");
+        GlCompatFunctions.enable(debugOutput);
+        check(GlCoreFunctions.glIsEnabled(debugOutput) && GlCoreFunctions.glGetBoolean(debugOutput), "debug enabled");
+        GlCompatFunctions.disable(debugOutput);
+        check(!GlCoreFunctions.glIsEnabled(debugOutput) && GlCoreFunctions.glGetInteger(debugOutput) == 0
+                && live.drawStateVersion() == version && live.errors().getAndClear() == 0, "debug disabled");
+        var out = state.debug().output;
+        int[] count = {0};
+        out.register((org.lwjgl.opengl.GLDebugMessageCallbackI) (source, type, id, severity, length, msg, user) -> {
+            check(user == 42 && id == 0x500 && length > 0, "callback ABI");
+            count[0]++;
+        }, 42);
+        state.errors().record(0x500);
+        check(count[0] == 0 && state.errors().getAndClear() == 0x500, "disabled output still records errors");
+        state.enable(debugOutput);
+        state.errors().record(0x500);
+        state.disable(debugOutput);
+        state.errors().record(0x500);
+        check(count[0] == 1, "disabled callback");
+        state.enable(debugOutput);
+        out.control(0x1100, 0x1100, 0x9146, null, false, false);
+        state.errors().record(0x500);
+        state.debug().push(0x824A, 1, "child");
+        out.control(0x8246, 0x824C, 0x1100, new int[]{0x500}, true, true);
+        state.errors().record(0x500);
+        state.debug().pop();
+        state.errors().record(0x500);
+        out.register(null, 0);
+        check(count[0] == 2, "callback filters");
+        state.reset();
+        check(!state.isEnabled(debugOutput), "reset disables output");
+        if (path == null) return;
+        var old = baseline(added);
+        int classes = 0, rewritten = 0, incomplete = 0, direct = 0, flags = 0, targets = 0;
+        try (var jar = new JarFile(path)) {
+            for (var e : jar.stream().filter(e -> e.getName().endsWith(".class")).toList()) {
+                classes++;
+                try (var in = jar.getInputStream(e)) {
+                    var reader = new ClassReader(in);
+                    var node = new ClassNode();
+                    reader.accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+                    if (node.name.endsWith("/GLProxy") || node.name.endsWith("/LWJGL3DebugSupport")) {
+                        var before = new GlCallRewriter(old).rewrite(node);
+                        System.out.println(node.name + " before " + before);
+                        check(before.outcome() == INCOMPLETE && before.unmapped() == (node.name.endsWith("/GLProxy") ? 1 : 16), before);
+                        targets++;
+                    }
+                    var r = new GlCallRewriter(now).rewrite(node);
+                    if (r.outcome() == INCOMPLETE) { incomplete++; System.out.println(node.name + " " + r); }
+                    if (r.outcome() == REWRITTEN) {
+                        rewritten++;
+                        direct += r.direct();
+                        flags += r.capabilities();
+                        System.out.println(node.name + " after " + r);
+                    }
+                }
+            }
+        }
+        System.out.printf("DH classes=%d rewritten=%d incomplete=%d direct=%d flags=%d%n", classes, rewritten, incomplete, direct, flags);
+        check(targets == 2 && incomplete == 0, "DH coverage");
+    }
+
     static void stateChecks(GlRedirectRules rules) {
         var state = new GlCompatState();
         state.fogf(0x0B62, 0.25f);
@@ -120,7 +319,7 @@ public final class Gl33Check extends ClassLoader {
         System.out.println("Fog validation, ARB/core target equality, VAO lifecycle and 64-bit integer attribute OK");
     }
     public static void main(String[] args) throws Exception {
-        var old = baseline();
+        var old = baseline(sites);
         var now = GlRedirectRules.loadBundled();
         var c = fixture(false);
         var before = new GlCallRewriter(old).rewrite(c);
@@ -142,7 +341,9 @@ public final class Gl33Check extends ClassLoader {
         var rejected = new GlCallRewriter(now).rewrite(mixed);
         check(rejected.outcome() == INCOMPLETE && rejected.unmapped() == 1 && Arrays.equals(original, bytes(mixed)), rejected);
         System.out.println("ASM " + before + " -> " + after + "; JVM linkage and atomic rejection OK");
+        outputChecks(now, args.length == 0 ? null : args[0]);
+        debugChecks(now);
         stateChecks(now);
-        if (args.length > 0) dh(args[0], old, now); else System.out.println("DH skipped: supply -PdhJar");
+        if (args.length > 0) dh(args[0], baseline(debugSites), now); else System.out.println("DH skipped: supply -PdhJar");
     }
 }

@@ -48,6 +48,7 @@ public final class GlSamplerObjects {
     public boolean isSampler(int name){return name!=0&&objects.containsKey(name);}
     public void delete(int name) {
         if(objects.remove(name)==null)return;
+        net.vulkanmod.integration.opengl.GlDebugState.deleted(0x82E6, name);
         for(int i=0;i<units.length;i++)if(units[i]==name)units[i]=0;
         onChange.run();
     }

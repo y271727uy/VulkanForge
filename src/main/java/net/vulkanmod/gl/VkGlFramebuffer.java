@@ -72,7 +72,8 @@ public class VkGlFramebuffer {
         Runnable delete=()->{
             if(boundFramebuffer==f){Renderer r=Renderer.getInstance();if(r!=null)r.endRenderPass();boundFramebuffer=null;VRenderSystem.getCompatState().bindDrawFramebuffer(0);if(r!=null&&Renderer.isRecording())r.getMainPass().rebindMainTarget();}
             if(readFramebuffer==f){readFramebuffer=null;VRenderSystem.getCompatState().bindReadFramebuffer(0);}
-            f.cleanUp(false);f.detachAllAttachments();map.remove(name);drawResourceChanged();
+            f.cleanUp(false);f.detachAllAttachments();map.remove(name);
+        net.vulkanmod.integration.opengl.GlDebugState.deleted(0x8D40, name);drawResourceChanged();
         };
         boolean holdsImages=false;for(Ref ref:f.refs)holdsImages|=ref!=null&&ref.image!=null;
         if(f.framebuffer==null&&!holdsImages){delete.run();return;}complete(delete);

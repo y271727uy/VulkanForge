@@ -980,6 +980,7 @@ public class VkGlBuffer {
     public static void glDeleteBuffers(int id) {
         net.vulkanmod.integration.opengl.GlDrawStateVersion.resourceChanged();
         VkGlBuffer buffer = map.remove(id);
+        net.vulkanmod.integration.opengl.GlDebugState.deleted(0x82E0, id);
         if (buffer == null) return;
         if (arrayBufferBound == buffer) bind(GL32.GL_ARRAY_BUFFER, null);
         VkGlVertexArray.bufferDeleted(buffer);

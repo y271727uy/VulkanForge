@@ -165,7 +165,12 @@ public final class GlShaderProgramStore implements AutoCloseable {
             case 0x8B88->s.source.isEmpty()?0:utf8Length(s.source)+1;case 0x8B4F->s.type;default->throw new ApiException(INVALID_ENUM,"unknown shader query");};
     }
     public String getShaderInfoLog(int id,int maxLength) { return log(shader(id).log,maxLength); }
-    public void deleteShader(int id) { if(id==0)return;var s=shader(id);s.deleted=true;if(s.references==0)shaders.remove(id);count("shaderDeleted"); }
+    private void removeShader(int id) {
+        shaders.remove(id);
+        net.vulkanmod.integration.opengl.GlDebugState.deleted(0x82E1, id);
+    }
+
+    public void deleteShader(int id) { if(id==0)return;var s=shader(id);s.deleted=true;if(s.references==0)removeShader(id);count("shaderDeleted"); }
     public int createProgram() { live();int id=GlObjectNames.allocate();programs.put(id,new Program(id));count("programCreated");return id; }
     public void attachShader(int program,int shader) {
         var p=program(program);var s=shader(shader);
@@ -210,7 +215,7 @@ public final class GlShaderProgramStore implements AutoCloseable {
         var p=program(program);var s=shader(shader);
         if(!p.attached.remove(s))throw new ApiException(INVALID_OPERATION,"shader not attached to program");
         s.references--;
-        if(s.deleted&&s.references==0)shaders.remove(s.id);
+        if(s.deleted&&s.references==0)removeShader(s.id);
     }
     /** Records a binding for the next link; explicit shader locations take precedence. */
     public void bindAttribLocation(int program,int index,CharSequence name) {
@@ -343,7 +348,7 @@ public final class GlShaderProgramStore implements AutoCloseable {
         return value.substring(0,end);
     }
     public void deleteProgram(int id) { if(id==0)return;var p=program(id);p.deleted=true;if(current!=id)retire(p); }
-    private void retire(Program p) { invalidateLocations(p);programs.remove(p.id);for(var s:p.attached) {s.references--;if(s.deleted&&s.references==0)shaders.remove(s.id);}p.attached.clear();count("programDeleted"); }
+    private void retire(Program p) { invalidateLocations(p);programs.remove(p.id);net.vulkanmod.integration.opengl.GlDebugState.deleted(0x82E2, p.id);for(var s:p.attached) {s.references--;if(s.deleted&&s.references==0)removeShader(s.id);}p.attached.clear();count("programDeleted"); }
     public void useProgram(int id) {
         live();if(id!=0) {var p=program(id);if(!p.linked||p.executable==null)throw new ApiException(INVALID_OPERATION,"program not successfully linked");}
         int old=current;current=id;if(old!=id&&old!=0) {var p=programs.get(old);if(p!=null&&p.deleted)retire(p);}

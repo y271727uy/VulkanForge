@@ -969,10 +969,15 @@ public final class GlFunctionRegistry {
 
         // KHR_debug is not advertised: calls are client errors (INVALID_OPERATION), as on the call-site path.
         add("glDebugMessageCallback", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.POINTER, GlNativeKind.POINTER), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> GlCoreFunctions.glDebugMessageCallback(null, GlNativeCall.pointerArg(args, 1)));
+                (context, args, ret) -> GlCoreFunctions.glDebugMessageCallback(org.lwjgl.opengl.GLDebugMessageCallback.createSafe(GlNativeCall.pointerArg(args, 0)), GlNativeCall.pointerArg(args, 1)));
+        add("glObjectLabel", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32,
+                GlNativeKind.SINT32, GlNativeKind.POINTER), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlCoreFunctions.nglObjectLabel(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1),
+                        GlNativeCall.intArg(args, 2), GlNativeCall.pointerArg(args, 3)));
         add("glPushDebugGroup", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32,
                         GlNativeKind.POINTER), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> GlCoreFunctions.glPushDebugGroup(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1), (ByteBuffer) null));
+                (context, args, ret) -> VRenderSystem.getCompatState().debug().push(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1),
+                        GlNativeCall.intArg(args, 2), GlNativeCall.pointerArg(args, 3)));
         add("glPopDebugGroup", voidNoArgs, GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlCoreFunctions.glPopDebugGroup());
 

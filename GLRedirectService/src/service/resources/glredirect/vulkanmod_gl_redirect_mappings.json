@@ -1,6 +1,12 @@
 {
   "schema_version": 1,
   "mappings": [
+    {"source_owner": "org/lwjgl/opengl/GLUtil", "name": "setupDebugMessageCallback", "descriptor": "(Ljava/io/PrintStream;)Lorg/lwjgl/system/Callback;", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "setupDebugMessageCallback"},
+    {"source_owner": "org/lwjgl/opengl/GL43C", "name": "glDebugMessageControl", "descriptor": "(III[IZ)V", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glDebugMessageControl"},
+    {"source_owner": "org/lwjgl/opengl/KHRDebug", "name": "glDebugMessageControl", "descriptor": "(III[IZ)V", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glDebugMessageControl"},
+    {"source_owner": "org/lwjgl/opengl/KHRDebug", "name": "glDebugMessageCallback", "descriptor": "(Lorg/lwjgl/opengl/GLDebugMessageCallbackI;J)V", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glDebugMessageCallback"},
+    {"source_owner": "org/lwjgl/opengl/ARBDebugOutput", "name": "glDebugMessageControlARB", "descriptor": "(III[IZ)V", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glDebugMessageControlARB"},
+    {"source_owner": "org/lwjgl/opengl/AMDDebugOutput", "name": "glDebugMessageEnableAMD", "descriptor": "(II[IZ)V", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glDebugMessageEnableAMD"},
     {"source_owner": "org/lwjgl/opengl/GL11", "name": "glColor4f", "descriptor": "(FFFF)V", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glColor4f"},
     {"source_owner": "org/lwjgl/opengl/GL32", "name": "glFogf", "descriptor": "(IF)V", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glFogf"},
     {"source_owner": "org/lwjgl/opengl/ARBVertexArrayObject", "name": "glGenVertexArrays", "descriptor": "()I", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glGenVertexArrays"},
@@ -1051,6 +1057,9 @@
     {"source_owner": "org/lwjgl/opengl/GL*", "name": "glRotated", "descriptor": "(DDDD)V", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glRotated"},
     {"source_owner": "org/lwjgl/opengl/GL*", "name": "glMultMatrixf", "descriptor": "(Ljava/nio/FloatBuffer;)V", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glMultMatrixf"},
     {"source_owner": "org/lwjgl/opengl/GL*", "name": "glLoadMatrixf", "descriptor": "(Ljava/nio/FloatBuffer;)V", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glLoadMatrixf"},
+    {"source_owner": "org/lwjgl/opengl/KHRDebug", "name": "glObjectLabel", "descriptor": "(IILjava/lang/CharSequence;)V", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glObjectLabel"},
+    {"source_owner": "org/lwjgl/opengl/KHRDebug", "name": "glPushDebugGroup", "descriptor": "(IILjava/lang/CharSequence;)V", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glPushDebugGroup"},
+    {"source_owner": "org/lwjgl/opengl/KHRDebug", "name": "glPopDebugGroup", "descriptor": "()V", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glPopDebugGroup"},
     {"source_owner": "org/lwjgl/opengl/GL*", "name": "glPushDebugGroup", "descriptor": "(IILjava/lang/CharSequence;)V", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glPushDebugGroup"},
     {"source_owner": "org/lwjgl/opengl/GL*", "name": "glPushDebugGroup", "descriptor": "(IILjava/nio/ByteBuffer;)V", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glPushDebugGroup"},
     {"source_owner": "org/lwjgl/opengl/GL*", "name": "glPopDebugGroup", "descriptor": "()V", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glPopDebugGroup"},

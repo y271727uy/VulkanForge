@@ -99,6 +99,7 @@ public final class GlQueryObjects {
     /** Deleting an active query ends it first, as the GL name becomes unused immediately. */
     public static void delete(int name) {
         Query query = QUERIES.remove(name);
+        net.vulkanmod.integration.opengl.GlDebugState.deleted(0x82E3, name);
         if (query == null) return; // 0 and unused names are silently ignored
         if (query.active) {
             ACTIVE.remove(query.target);
@@ -174,12 +175,85 @@ public final class GlQueryObjects {
             error(GlCompatErrors.GL_INVALID_OPERATION);
             return;
         }
-        requireSupport(TIMESTAMP);
+        if (!DeviceManager.hostQueryResetEnabled || DeviceManager.graphicsTimestampValidBits == 0
+                || DeviceManager.vkDevice == null || DeviceManager.getGraphicsQueue() == null) {
+            error(GlCompatErrors.GL_INVALID_OPERATION);
+            return;
+        }
+        try {
+            issueCounter(query);
+        } catch (IllegalStateException failure) {
+            timerFailure(failure);
+        }
+    }
+
+    private static void timerFailure(IllegalStateException failure) {
+        error(GlCompatErrors.GL_INVALID_OPERATION);
+        if (!timerFailureReported) {
+            timerFailureReported = true;
+            Initializer.LOGGER.warn("GL timer query failed", failure);
+        }
+    }
+
+    private static boolean timerFailureReported;
+
+    private static void issueCounter(Query query) {
+        SlotPool pool = timestamps();
+        if (!Renderer.isRecording()) GlFrameSync.finish();
+        // Only submit outside pass hooks. A full pool may consist entirely of unread live queries.
+        if (pool.free.isEmpty()) collectTimers();
+        pool.reserve();
+        if (pool.free.isEmpty()) collectTimers();
+        int slot = pool.acquire();
+        if (slot < 0) {
+            error(org.lwjgl.opengl.GL11.GL_OUT_OF_MEMORY);
+            return; // Preserve the previous generation, including its cached value.
+        }
+        if (Renderer.isRecording() && Renderer.getCommandBuffer() != null) {
+            vkCmdWriteTimestamp(Renderer.getCommandBuffer(), VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, pool.handle, slot);
+        } else if (!submitTimestamp(pool, slot)) {
+            error(GlCompatErrors.GL_INVALID_OPERATION);
+            return;
+        }
         discard(query);
-        timestamps().reserve();
         query.target = TIMESTAMP;
-        query.endPending = true;
-        stamp(query);
+        query.endStamp = slot;
+    }
+
+    private static void collectTimers() {
+        for (Query q : QUERIES.values()) {
+            if (!q.active && q.cached == null && (q.target == TIMESTAMP || q.target == TIME_ELAPSED)) {
+                result(q, false);
+                if (!timestamps.free.isEmpty()) return;
+            }
+        }
+    }
+
+    // No frame recorder: put the marker on the graphics queue at the call site, not at a later read.
+    private static boolean submitTimestamp(SlotPool pool, int slot) {
+        var queue = DeviceManager.getGraphicsQueue();
+        net.vulkanmod.vulkan.queue.CommandPool.CommandBuffer commands = null;
+        boolean submitted = false;
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            commands = queue.beginCommands();
+            var handle = commands.getHandle();
+            vkCmdWriteTimestamp(handle, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, pool.handle, slot);
+            if (vkEndCommandBuffer(handle) != VK_SUCCESS
+                    || vkResetFences(DeviceManager.vkDevice, commands.getFence()) != VK_SUCCESS) return false;
+            var submit = org.lwjgl.vulkan.VkSubmitInfo.calloc(stack).sType$Default().pCommandBuffers(stack.pointers(handle));
+            if (queue.submitChecked(submit, commands.getFence()) != VK_SUCCESS) return false;
+            submitted = true;
+            net.vulkanmod.vulkan.Synchronization.INSTANCE.addCommandBuffer(commands);
+            return true;
+        } finally {
+            if (!submitted) {
+                if (commands != null) {
+                    vkResetCommandBuffer(commands.getHandle(), 0);
+                    commands.reset();
+                }
+                pool.release(slot, true);
+            }
+        }
     }
 
     private static void stop(Query query) {
@@ -250,11 +324,15 @@ public final class GlQueryObjects {
         }
         if (query.beginPending) {
             query.beginStamp = writeStamp(commandBuffer);
-            query.beginPending = false;
+            query.beginPending = query.beginStamp < 0;
         }
-        if (query.endPending) {
+        if (query.endPending && !query.beginPending) {
             query.endStamp = writeStamp(commandBuffer);
-            query.endPending = false;
+            query.endPending = query.endStamp < 0;
+        }
+        if (query.beginPending || query.endPending) {
+            if (!PENDING_STAMPS.contains(query)) PENDING_STAMPS.add(query);
+            return;
         }
         PENDING_STAMPS.remove(query);
     }
@@ -285,8 +363,14 @@ public final class GlQueryObjects {
         if (pname != QUERY_RESULT && pname != QUERY_RESULT_AVAILABLE) { error(GlCompatErrors.GL_INVALID_ENUM); return null; }
         Query query = QUERIES.get(name);
         if (query == null || query.target == 0 || query.active) { error(GlCompatErrors.GL_INVALID_OPERATION); return null; }
-        if (pname == QUERY_RESULT_AVAILABLE) return result(query, false) != null ? 1L : 0L;
-        return result(query, true);
+        try {
+            if (pname == QUERY_RESULT_AVAILABLE) return result(query, false) != null ? 1L : 0L;
+            return result(query, true);
+        } catch (IllegalStateException failure) {
+            if (query.target != TIMESTAMP && query.target != TIME_ELAPSED) throw failure;
+            timerFailure(failure);
+            return null;
+        }
     }
 
     public static void queryTarget(int target, int pname, long out) { Long v = queryTarget(target, pname); if (v != null) MemoryUtil.memPutInt(out, clampInt(v)); }
@@ -310,6 +394,8 @@ public final class GlQueryObjects {
         if (value == null && wait) {
             GlFrameSync.finish();
             value = read(query, true);
+            // Never cache a failed read or recycle a slot still owned by the GPU.
+            if (value == null) error(GlCompatErrors.GL_INVALID_OPERATION);
         }
         if (value != null) {
             query.cached = value;
@@ -318,20 +404,15 @@ public final class GlQueryObjects {
         return value;
     }
 
-    /** null while any part is still pending; with {@code settled}, unavailable parts never executed and read as 0. */
+    /** Only draw segments can count as zero after sync. Timers always require actual GPU values. */
     private static Long read(Query query, boolean settled) {
         if (query.target == TF_PRIMITIVES_WRITTEN) return 0L;
         if (query.target == TIMESTAMP || query.target == TIME_ELAPSED) {
-            // A missing timestamp is not a GPU measurement. Keep the query pending for a retry.
-            if (query.target == TIMESTAMP) {
-                Long stamp = query.endPending ? null : stampValue(query.endStamp);
-                if (stamp != null) return nanos(stamp & counterMask());
-                if (settled) throw new IllegalStateException("GPU timestamp unavailable after frame sync");
-                return null;
-            }
             Long end = query.endPending ? null : stampValue(query.endStamp);
+            if (end == null) return null;
+            if (query.target == TIMESTAMP) return nanos(end & counterMask());
             Long begin = query.beginPending ? null : stampValue(query.beginStamp);
-            if (end == null || begin == null) return settled ? 0L : null;
+            if (begin == null) return null;
             return nanos((end - begin) & counterMask());
         }
         long total = 0;
@@ -407,7 +488,7 @@ public final class GlQueryObjects {
         }
 
         /**
-         * Outside render-pass hooks only: guarantees a free slot, completing all GPU work if every slot is still
+         * Outside render-pass hooks only: try to free a slot, completing GPU work if slots are still
          * retired (after a full finish no retired slot can be in use).
          */
         void reserve() {
@@ -481,6 +562,7 @@ public final class GlQueryObjects {
     public static void destroy() {
         for (SlotPool pool : new SlotPool[]{occlusion, statistics, timestamps}) if (pool != null) pool.destroy();
         occlusion = statistics = timestamps = null;
+        timerFailureReported = false;
         QUERIES.clear();
         ACTIVE.clear();
         OPEN.clear();

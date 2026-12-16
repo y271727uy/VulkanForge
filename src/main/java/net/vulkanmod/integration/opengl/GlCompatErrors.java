@@ -16,7 +16,11 @@ public final class GlCompatErrors {
     /** Installed by the client initializer; null in isolated tests. */
     public static volatile java.util.function.Consumer<Throwable> reporter;
 
+    private java.util.function.IntConsumer debugSink;
+    void debugSink(java.util.function.IntConsumer sink) { debugSink = sink; }
+
     public void record(int error) {
+        if (debugSink != null) debugSink.accept(error);
         if (pendingError == GL_NO_ERROR) {
             pendingError = error;
         }

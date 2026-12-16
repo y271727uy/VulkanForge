@@ -36,6 +36,7 @@ public class VkGlRenderbuffer {
         var state=VRenderSystem.getCompatState();int drawId=state.drawFramebuffer(),readId=state.readFramebuffer();
         Runnable delete=()->{
             map.remove(id);
+        net.vulkanmod.integration.opengl.GlDebugState.deleted(0x8D41, id);
             if(bound==r){bound=null;VRenderSystem.getCompatState().bindRenderbuffer(0);}
             VkGlFramebuffer.onGlNamedObjectDeleted(0x8D41,id,r,r.vulkanImage,true,drawId,readId);
         };

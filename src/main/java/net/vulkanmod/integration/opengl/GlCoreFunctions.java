@@ -1167,16 +1167,16 @@ public final class GlCoreFunctions {
     // --- unadvertised entry points --------------------------------------------------------------------------------
     // KHR_debug / GL 4.3 are not advertised (GlCompatCapabilities), so calling these is a client error. They have no
     // rendering effect, so the call is rejected with GL_INVALID_OPERATION instead of reaching a missing native entry.
-    public static void glPushDebugGroup(int source, int id, CharSequence message) { error(GlCompatErrors.GL_INVALID_OPERATION); }
-    public static void glPushDebugGroup(int source, int id, ByteBuffer message) { error(GlCompatErrors.GL_INVALID_OPERATION); }
-    public static void glPopDebugGroup() { error(GlCompatErrors.GL_INVALID_OPERATION); }
-    public static void glDebugMessageCallback(GLDebugMessageCallbackI callback, long userParam) { error(GlCompatErrors.GL_INVALID_OPERATION); }
-    public static void glDebugMessageCallbackARB(org.lwjgl.opengl.GLDebugMessageARBCallbackI callback, long userParam) { unadvertised(); }
-    public static void glDebugMessageCallbackAMD(org.lwjgl.opengl.GLDebugMessageAMDCallbackI callback, long userParam) { unadvertised(); }
+    public static void glPushDebugGroup(int source, int id, CharSequence message) { VRenderSystem.getCompatState().debug().push(source, id, message); }
+    public static void glPushDebugGroup(int source, int id, ByteBuffer message) { VRenderSystem.getCompatState().debug().push(source, id, message); }
+    public static void glPopDebugGroup() { VRenderSystem.getCompatState().debug().pop(); }
+    public static void glDebugMessageCallback(GLDebugMessageCallbackI callback, long userParam) { VRenderSystem.getCompatState().debug().output.register(callback, userParam); }
+    public static void glDebugMessageCallbackARB(org.lwjgl.opengl.GLDebugMessageARBCallbackI callback, long userParam) { VRenderSystem.getCompatState().debug().output.register(callback, userParam); }
+    public static void glDebugMessageCallbackAMD(org.lwjgl.opengl.GLDebugMessageAMDCallbackI callback, long userParam) { VRenderSystem.getCompatState().debug().output.register(callback, userParam); }
     // GL 4.1-4.5 entry points whose version/extension flags are reported false (GlCompatCapabilities): callers such as
     // Arc3D only reach them behind those flags, so the class can be redirected while the call itself stays an error.
-    public static void glObjectLabel(int identifier, int name, CharSequence label) { unadvertised(); }
-    public static void nglObjectLabel(int identifier, int name, int length, long label) { unadvertised(); }
+    public static void glObjectLabel(int identifier, int name, CharSequence label) { VRenderSystem.getCompatState().debug().objectLabel(identifier, name, label); }
+    public static void nglObjectLabel(int identifier, int name, int length, long label) { VRenderSystem.getCompatState().debug().objectLabel(identifier, name, length, label); }
     public static void glTexStorage2D(int target, int levels, int internalformat, int width, int height) { unadvertised(); }
     public static void glTextureStorage2D(int texture, int levels, int internalformat, int width, int height) { unadvertised(); }
     public static int glCreateTextures(int target) { unadvertised(); return 0; }
