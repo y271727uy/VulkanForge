@@ -459,17 +459,14 @@ public class Vulkan {
 
             IntBuffer layerCount = stack.ints(0);
 
-            vkEnumerateInstanceLayerProperties(layerCount, null);
-
-            VkLayerProperties.Buffer availableLayers = VkLayerProperties.malloc(layerCount.get(0), stack);
-
-            vkEnumerateInstanceLayerProperties(layerCount, availableLayers);
-
-            Set<String> availableLayerNames = availableLayers.stream()
-                    .map(VkLayerProperties::layerNameString)
-                    .collect(toSet());
-
-            return availableLayerNames.containsAll(Vulkan.VALIDATION_LAYERS);
+            if (vkEnumerateInstanceLayerProperties(layerCount, null) != VK_SUCCESS) return false;
+            if (layerCount.get(0) == 0) return Vulkan.VALIDATION_LAYERS.isEmpty();
+            try (var layers = VkLayerProperties.malloc(layerCount.get(0))) {
+                if (vkEnumerateInstanceLayerProperties(layerCount, layers) != VK_SUCCESS) return false;
+                layers.limit(layerCount.get(0));
+                return layers.stream().map(VkLayerProperties::layerNameString)
+                        .collect(toSet()).containsAll(Vulkan.VALIDATION_LAYERS);
+            }
         }
     }
 
@@ -481,20 +478,13 @@ public class Vulkan {
                 return false;
             }
 
-            VkExtensionProperties.Buffer availableExtensions =
-                    VkExtensionProperties.malloc(extensionCount.get(0), stack);
-            int enumerateResult = vkEnumerateInstanceExtensionProperties(
-                    (java.nio.ByteBuffer) null, extensionCount, availableExtensions);
-            if (enumerateResult != VK_SUCCESS) {
-                return false;
+            if (extensionCount.get(0) == 0) return false;
+            try (var extensions = VkExtensionProperties.malloc(extensionCount.get(0))) {
+                int result = vkEnumerateInstanceExtensionProperties((java.nio.ByteBuffer) null, extensionCount, extensions);
+                if (result != VK_SUCCESS) return false;
+                extensions.limit(extensionCount.get(0));
+                return extensions.stream().anyMatch(e -> VK_EXT_DEBUG_UTILS_EXTENSION_NAME.equals(e.extensionNameString()));
             }
-
-            for (VkExtensionProperties extension : availableExtensions) {
-                if (VK_EXT_DEBUG_UTILS_EXTENSION_NAME.equals(extension.extensionNameString())) {
-                    return true;
-                }
-            }
-            return false;
         }
     }
 

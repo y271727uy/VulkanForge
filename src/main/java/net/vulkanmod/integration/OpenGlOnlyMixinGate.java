@@ -24,7 +24,7 @@ public final class OpenGlOnlyMixinGate {
                         || mixin.startsWith("net.irisshaders.batchedentityrendering.mixin.")
                         || mixin.startsWith("top.leonx.irisflw.mixin.")
                         || mixin.startsWith("top.leonx.irisflw.forge.mixin.")
-                        || mixin.startsWith("me.srrapero720.chloride.mixins.")
+                        || cancelChlorideMixin(mixin)
                         || mixin.startsWith("com.moepus.flerovium.mixins.")
                         // Third-party mixins that target the mixins cancelled above (MixinSquared) would fail to
                         // find their handler with defaultRequire 1, so they go with them.
@@ -39,6 +39,24 @@ public final class OpenGlOnlyMixinGate {
                         // Cancel rendering hooks, not ImmediatelyFast's plugin or Forge mod construction.
                         || mixin.startsWith("net.raphimc.immediatelyfast.injection.mixins.")
                         || mixin.startsWith("net.raphimc.immediatelyfast.forge.injection.mixins."));
+    }
+
+    private static boolean cancelChlorideMixin(String mixin) {
+        // Chloride's Forge hook redirects the completed Embeddium screen and
+        // can skip its normal initialization. Leave both steps to Embeddium.
+        if (mixin.equals("me.srrapero720.chloride.forge.mixins.SodiumOptionsGUIMixin")) return true;
+        if (!mixin.startsWith("me.srrapero720.chloride.mixins.")) return false;
+
+        // Keep the SaltyConfigBuilder contract and option accessors together.
+        String options = "me.srrapero720.chloride.mixins.impl.sodium.";
+        if (!mixin.startsWith(options)) return true;
+        return switch (mixin.substring(options.length())) {
+            case "ConfigBuilderMixin", "ModOptionsBuilderMixin", "SodiumConfigBuilderMixin",
+                    "OptionGroupBuilderMixin", "OptionPageBuilderMixin", "StatefulOptionMixin",
+                    "OptionAccessor", "OptionBuilderAccessor", "OptionGroupBuilderAccessor",
+                    "PageBuilderAccessor" -> false;
+            default -> true;
+        };
     }
 
     /** A third-party mixin in a package segment named iris, oculus or iris_like (any case). */

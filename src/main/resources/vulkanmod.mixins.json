@@ -10,6 +10,8 @@
     "compatibility.oculus.OculusMixin",
     "compatibility.oculus.OculusFlywheelMixin",
     "compatibility.ChlorideEventsMixin",
+    "compatibility.ChlorideForgeEventsMixin",
+    "compatibility.ChlorideIrisShadersMixin",
     "compatibility.ImmediatelyFastForgeMixin",
     "compatibility.acceleratedrendering.AcceleratedRenderingAvailabilityMixin",
     "compatibility.acceleratedrendering.AcceleratedRenderingLoginNoticeMixin",

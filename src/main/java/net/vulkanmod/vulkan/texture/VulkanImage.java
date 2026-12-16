@@ -152,12 +152,10 @@ public class VulkanImage {
     }
 
     public static VulkanImage createWhiteTexture(int width, int height) {
-        try (MemoryStack stack = stackPush()) {
-            int i = 0xFFFFFFFF;
-            ByteBuffer buffer = stack.malloc(width * height * 4);
-            for (int pixel = 0; pixel < width * height; pixel++) {
-                buffer.putInt(pixel * 4, i);
-            }
+        int bytes = Math.multiplyExact(Math.multiplyExact(width, height), 4);
+        ByteBuffer buffer = MemoryUtil.memAlloc(bytes);
+        try {
+            MemoryUtil.memSet(buffer, 0xFF);
 
             VulkanImage image = VulkanImage.builder(width, height)
                                            .setFormat(DefaultFormat)
@@ -167,6 +165,8 @@ public class VulkanImage {
                                            .createVulkanImage();
             image.uploadSubTextureAsync(0, 0, image.width, image.height, 0, 0, 0, 0, 0, buffer);
             return image;
+        } finally {
+            MemoryUtil.memFree(buffer);
         }
     }
 

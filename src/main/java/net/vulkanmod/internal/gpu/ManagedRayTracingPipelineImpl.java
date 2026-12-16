@@ -117,12 +117,17 @@ final class ManagedRayTracingPipelineImpl implements ManagedRayTracingPipeline {
     }
 
     private static long createShaderModule(RayTracingManager manager, byte[] bytes, MemoryStack stack) {
-        ByteBuffer code = stack.malloc(bytes.length).put(bytes).flip();
-        var create = VkShaderModuleCreateInfo.calloc(stack).sType$Default().pCode(code);
-        var out = stack.callocLong(1);
-        RayTracingManager.checked(vkCreateShaderModule(manager.device(), create, null, out),
-                RayTracingFailure.INVALID_SHADER, "Create SPIR-V shader module");
-        return out.get(0);
+        ByteBuffer code = MemoryUtil.memAlloc(bytes.length);
+        try {
+            code.put(bytes).flip();
+            var create = VkShaderModuleCreateInfo.calloc(stack).sType$Default().pCode(code);
+            var out = stack.callocLong(1);
+            RayTracingManager.checked(vkCreateShaderModule(manager.device(), create, null, out),
+                    RayTracingFailure.INVALID_SHADER, "Create SPIR-V shader module");
+            return out.get(0);
+        } finally {
+            MemoryUtil.memFree(code);
+        }
     }
 
     private static void stage(VkPipelineShaderStageCreateInfo stage, int shaderStage,

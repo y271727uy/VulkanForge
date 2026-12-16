@@ -245,7 +245,9 @@ public abstract class DeviceManager {
             VkPhysicalDeviceAccelerationStructureFeaturesKHR accelerationStructureFeatures = null;
             VkPhysicalDeviceRayQueryFeaturesKHR rayQueryFeatures = null;
             VkPhysicalDeviceRayTracingPipelineFeaturesKHR rayTracingPipelineFeatures = null;
-            Set<String> diagnosticExtensions = diagnosticExtensions(stack);
+            Set<String> availableExtensions = Vulkan.isCompatibilityInstanceMode()
+                    ? Set.of() : extensionNames(stack, physicalDevice);
+            Set<String> diagnosticExtensions = diagnosticExtensions(availableExtensions);
 
             if (requirementPlan.enables(DeviceCapability.BUFFER_DEVICE_ADDRESS)) {
                 deviceVulkan12Features = VkPhysicalDeviceVulkan12Features.calloc(stack);
@@ -392,7 +394,7 @@ public abstract class DeviceManager {
             // GL clip space keeps z in [-w, w]; Vulkan keeps [0, w]. Matrices built by
             // GL callers (vanilla, mods, raw GL) therefore lose everything nearer than
             // the GL midpoint. Depth clip control makes the pipelines use GL's range.
-            boolean depthClipControl = supportsDepthClipControl(physicalDevice, stack);
+            boolean depthClipControl = supportsDepthClipControl(physicalDevice, stack, availableExtensions);
             if (depthClipControl) {
                 VkPhysicalDeviceDepthClipControlFeaturesEXT clipControlFeatures =
                         VkPhysicalDeviceDepthClipControlFeaturesEXT.calloc(stack).sType$Default().depthClipControl(true);
@@ -444,21 +446,10 @@ public abstract class DeviceManager {
     /** True after device creation when pipelines may request GL's [-1, 1] clip-space depth. */
     public static boolean depthClipControlEnabled;
 
-    private static boolean supportsDepthClipControl(VkPhysicalDevice physicalDevice, MemoryStack stack) {
+    private static boolean supportsDepthClipControl(VkPhysicalDevice physicalDevice, MemoryStack stack, Set<String> extensions) {
         depthClipControlEnabled = false;
         if (Vulkan.isCompatibilityInstanceMode()) return false;
-        IntBuffer count = stack.ints(0);
-        vkEnumerateDeviceExtensionProperties(physicalDevice, (String) null, count, null);
-        VkExtensionProperties.Buffer extensions = VkExtensionProperties.malloc(count.get(0), stack);
-        vkEnumerateDeviceExtensionProperties(physicalDevice, (String) null, count, extensions);
-        boolean listed = false;
-        for (VkExtensionProperties extension : extensions) {
-            if (EXTDepthClipControl.VK_EXT_DEPTH_CLIP_CONTROL_EXTENSION_NAME.equals(extension.extensionNameString())) {
-                listed = true;
-                break;
-            }
-        }
-        if (!listed) {
+        if (!extensions.contains(EXTDepthClipControl.VK_EXT_DEPTH_CLIP_CONTROL_EXTENSION_NAME)) {
             Initializer.LOGGER.warn("VK_EXT_depth_clip_control unavailable: GL clip-space depth below 0 will be clipped.");
             return false;
         }
@@ -485,15 +476,7 @@ public abstract class DeviceManager {
                 Initializer.LOGGER.warn("DeviceManager: skipping device extension enumeration in compatibility instance mode");
                 extensionsSupported = true;
             } else {
-                VkExtensionProperties.Buffer availableExtensions = getAvailableExtension(stack, device);
-                try {
-                    extensionsSupported = availableExtensions.stream()
-                            .map(VkExtensionProperties::extensionNameString)
-                            .collect(toSet())
-                            .containsAll(Vulkan.REQUIRED_EXTENSION);
-                } finally {
-                    availableExtensions.free();
-                }
+                extensionsSupported = extensionNames(stack, device).containsAll(Vulkan.REQUIRED_EXTENSION);
             }
             Initializer.LOGGER.debug("DeviceManager: extensionsSupported={}", extensionsSupported);
 
@@ -515,7 +498,7 @@ public abstract class DeviceManager {
         }
     }
 
-    private static VkExtensionProperties.Buffer getAvailableExtension(MemoryStack stack, VkPhysicalDevice device) {
+    static Set<String> extensionNames(MemoryStack stack, VkPhysicalDevice device) {
         IntBuffer extensionCount = stack.ints(0);
         Initializer.LOGGER.debug("DeviceManager: enumerate device extensions count");
         int countResult = vkEnumerateDeviceExtensionProperties(device, (String) null, extensionCount, null);
@@ -526,40 +509,33 @@ public abstract class DeviceManager {
         );
         Vulkan.checkResult(countResult, "Failed to enumerate device extension count");
 
-        VkExtensionProperties.Buffer availableExtensions = VkExtensionProperties.malloc(extensionCount.get(0));
-        Initializer.LOGGER.debug("DeviceManager: enumerate device extensions properties");
-        int propertiesResult = vkEnumerateDeviceExtensionProperties(device, (String) null, extensionCount, availableExtensions);
-        Initializer.LOGGER.debug(
-                "DeviceManager: enumerate device extensions properties result={} count={}",
-                propertiesResult,
-                extensionCount.get(0)
-        );
-        Vulkan.checkResult(propertiesResult, "Failed to enumerate device extensions");
+        if (extensionCount.get(0) == 0) return Set.of();
 
-        return availableExtensions;
+        // Driver-sized extension tables can exceed the entire LWJGL thread stack.
+        // Copy the names before freeing the native table, including on query failure.
+        try (var properties = VkExtensionProperties.malloc(extensionCount.get(0))) {
+            int result = vkEnumerateDeviceExtensionProperties(device, (String) null, extensionCount, properties);
+            Vulkan.checkResult(result, "Failed to enumerate device extensions");
+            properties.limit(extensionCount.get(0));
+            return properties.stream().map(VkExtensionProperties::extensionNameString).collect(toSet());
+        }
     }
 
-    private static Set<String> diagnosticExtensions(MemoryStack stack) {
+    private static Set<String> diagnosticExtensions(Set<String> available) {
         if (!Boolean.getBoolean("vulkanmod.rt.diagnostics") || Vulkan.isCompatibilityInstanceMode()) {
             return Set.of();
         }
-        VkExtensionProperties.Buffer available = getAvailableExtension(stack, physicalDevice);
-        try {
-            Set<String> names = new LinkedHashSet<>();
-            for (int i = 0; i < available.remaining(); i++) {
-                String name = available.get(i).extensionNameString();
-                if (name.equals(NVDeviceDiagnosticCheckpoints.VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME)
-                        || name.equals(NVDeviceDiagnosticsConfig.VK_NV_DEVICE_DIAGNOSTICS_CONFIG_EXTENSION_NAME)) {
-                    names.add(name);
-                }
+        Set<String> names = new LinkedHashSet<>();
+        for (String name : available) {
+            if (name.equals(NVDeviceDiagnosticCheckpoints.VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME)
+                    || name.equals(NVDeviceDiagnosticsConfig.VK_NV_DEVICE_DIAGNOSTICS_CONFIG_EXTENSION_NAME)) {
+                names.add(name);
             }
-            Initializer.LOGGER.info("[RT_DIAGNOSTICS_EXTENSIONS] checkpoints={} config={}",
-                    names.contains(NVDeviceDiagnosticCheckpoints.VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME),
-                    names.contains(NVDeviceDiagnosticsConfig.VK_NV_DEVICE_DIAGNOSTICS_CONFIG_EXTENSION_NAME));
-            return names;
-        } finally {
-            available.free();
         }
+        Initializer.LOGGER.info("[RT_DIAGNOSTICS_EXTENSIONS] checkpoints={} config={}",
+                names.contains(NVDeviceDiagnosticCheckpoints.VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME),
+                names.contains(NVDeviceDiagnosticsConfig.VK_NV_DEVICE_DIAGNOSTICS_CONFIG_EXTENSION_NAME));
+        return names;
     }
 
     // Use the optimal most performant depth format for the specific GPU

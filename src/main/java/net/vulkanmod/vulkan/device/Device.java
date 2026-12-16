@@ -3,11 +3,9 @@ package net.vulkanmod.vulkan.device;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.*;
 
-import java.nio.IntBuffer;
 import java.util.HashSet;
 import java.util.Set;
 
-import static java.util.stream.Collectors.toSet;
 import static org.lwjgl.glfw.GLFW.GLFW_PLATFORM_WIN32;
 import static org.lwjgl.glfw.GLFW.glfwGetPlatform;
 import static org.lwjgl.system.MemoryStack.stackPush;
@@ -131,25 +129,9 @@ public class Device {
 
         try (MemoryStack stack = stackPush()) {
 
-            IntBuffer extensionCount = stack.ints(0);
-
-            vkEnumerateDeviceExtensionProperties(physicalDevice, (String) null, extensionCount, null);
-
-            VkExtensionProperties.Buffer availableExtensions = VkExtensionProperties.malloc(extensionCount.get(0));
-            try {
-                vkEnumerateDeviceExtensionProperties(physicalDevice, (String) null, extensionCount, availableExtensions);
-
-                Set<String> extensions = availableExtensions.stream()
-                        .map(VkExtensionProperties::extensionNameString)
-                        .collect(toSet());
-
-                Set<String> unsupportedExtensions = new HashSet<>(requiredExtensions);
-                unsupportedExtensions.removeAll(extensions);
-
-                return unsupportedExtensions;
-            } finally {
-                availableExtensions.free();
-            }
+            Set<String> unsupported = new HashSet<>(requiredExtensions);
+            unsupported.removeAll(DeviceManager.extensionNames(stack, physicalDevice));
+            return unsupported;
         }
     }
 

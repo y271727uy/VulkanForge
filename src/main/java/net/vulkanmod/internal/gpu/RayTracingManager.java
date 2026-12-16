@@ -340,12 +340,14 @@ public final class RayTracingManager {
                 Initializer.LOGGER.error("[RT_DEVICE_LOST] location={} checkpoints=NONE", location);
                 return;
             }
-            var data = org.lwjgl.vulkan.VkCheckpointDataNV.calloc(count.get(0), stack);
-            org.lwjgl.vulkan.NVDeviceDiagnosticCheckpoints.vkGetQueueCheckpointDataNV(
-                    queue.vkQueue(), count, data);
-            for (int i = 0; i < data.capacity(); i++) {
-                Initializer.LOGGER.error("[RT_CHECKPOINT] location={} stage={} marker={}", location,
-                        data.get(i).stage(), checkpointName(data.get(i).pCheckpointMarker()));
+            try (var data = org.lwjgl.vulkan.VkCheckpointDataNV.calloc(count.get(0))) {
+                for (var checkpoint : data) checkpoint.sType$Default();
+                org.lwjgl.vulkan.NVDeviceDiagnosticCheckpoints.vkGetQueueCheckpointDataNV(
+                        queue.vkQueue(), count, data);
+                for (int i = 0; i < count.get(0); i++) {
+                    Initializer.LOGGER.error("[RT_CHECKPOINT] location={} stage={} marker={}", location,
+                            data.get(i).stage(), checkpointName(data.get(i).pCheckpointMarker()));
+                }
             }
         } catch (RuntimeException diagnosticFailure) {
             Initializer.LOGGER.error("[RT_DEVICE_LOST] checkpoint query failed at {}", location, diagnosticFailure);

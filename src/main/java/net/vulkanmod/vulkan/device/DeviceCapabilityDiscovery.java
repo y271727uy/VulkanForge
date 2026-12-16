@@ -3,7 +3,6 @@ package net.vulkanmod.vulkan.device;
 import net.vulkanmod.internal.device.DeviceCapabilityFacts;
 import net.vulkanmod.vulkan.Vulkan;
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.vulkan.VkExtensionProperties;
 import org.lwjgl.vulkan.VkPhysicalDeviceAccelerationStructureFeaturesKHR;
 import org.lwjgl.vulkan.VkPhysicalDeviceFeatures2;
 import org.lwjgl.vulkan.VkPhysicalDeviceRayQueryFeaturesKHR;
@@ -11,14 +10,11 @@ import org.lwjgl.vulkan.VkPhysicalDeviceRayTracingPipelineFeaturesKHR;
 import org.lwjgl.vulkan.VkPhysicalDeviceVulkan11Features;
 import org.lwjgl.vulkan.VkPhysicalDeviceVulkan12Features;
 
-import java.nio.IntBuffer;
-import java.util.HashSet;
 import java.util.Set;
 
 import static org.lwjgl.system.MemoryStack.stackPush;
 import static org.lwjgl.vulkan.VK10.VK_VERSION_MAJOR;
 import static org.lwjgl.vulkan.VK10.VK_VERSION_MINOR;
-import static org.lwjgl.vulkan.VK10.vkEnumerateDeviceExtensionProperties;
 import static org.lwjgl.vulkan.VK11.vkGetPhysicalDeviceFeatures2;
 import static org.lwjgl.vulkan.KHRAccelerationStructure.VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME;
 import static org.lwjgl.vulkan.KHRRayQuery.VK_KHR_RAY_QUERY_EXTENSION_NAME;
@@ -35,7 +31,7 @@ final class DeviceCapabilityDiscovery {
         }
 
         try (MemoryStack stack = stackPush()) {
-            Set<String> extensions = enumerateExtensions(device, stack);
+            Set<String> extensions = DeviceManager.extensionNames(stack, device.physicalDevice);
             boolean api12 = VK_VERSION_MAJOR(device.properties.apiVersion()) > 1
                     || (VK_VERSION_MAJOR(device.properties.apiVersion()) == 1
                     && VK_VERSION_MINOR(device.properties.apiVersion()) >= 2);
@@ -89,20 +85,6 @@ final class DeviceCapabilityDiscovery {
                     accelerationStructure != null && accelerationStructure.accelerationStructure(),
                     rayQuery != null && rayQuery.rayQuery(),
                     rayTracingPipeline != null && rayTracingPipeline.rayTracingPipeline());
-        }
-    }
-
-    private static Set<String> enumerateExtensions(Device device, MemoryStack stack) {
-        IntBuffer extensionCount = stack.ints(0);
-        vkEnumerateDeviceExtensionProperties(device.physicalDevice, (String) null, extensionCount, null);
-        VkExtensionProperties.Buffer available = VkExtensionProperties.malloc(extensionCount.get(0));
-        try {
-            vkEnumerateDeviceExtensionProperties(device.physicalDevice, (String) null, extensionCount, available);
-            Set<String> extensions = new HashSet<>();
-            available.forEach(extension -> extensions.add(extension.extensionNameString()));
-            return extensions;
-        } finally {
-            available.free();
         }
     }
 

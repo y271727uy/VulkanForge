@@ -3,7 +3,6 @@ package net.vulkanmod.mixin.compatibility;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Group;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
@@ -18,8 +17,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
         "me.srrapero720.chloride.impl.Zoom$ModEvents"
 }, remap = false)
 abstract class ChlorideEventsMixin {
-    // Forge still invokes these event callbacks and the fullscreen setter during client setup.
-    @Group(name = "chlorideEvents", min = 1)
+    // Chloride 2.0.2 moved callbacks out of the impl classes. Some targets now
+    // have no callbacks, so a per-target minimum would reject valid classes.
     @Inject(method = {
             "setFullScreenMode", "reloadFullscreenMode",
             "onChestSettingUpdateEvent", "onBedSettingUpdateEvent", "registerResourcePacks",

@@ -100,7 +100,9 @@ public class MixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.startsWith("net.vulkanmod.mixin.compatibility.asyncparticles.")) {
             return isModLoaded("asyncparticles");
         }
-        if ("net.vulkanmod.mixin.compatibility.ChlorideEventsMixin".equals(mixinClassName)) {
+        if ("net.vulkanmod.mixin.compatibility.ChlorideEventsMixin".equals(mixinClassName)
+                || "net.vulkanmod.mixin.compatibility.ChlorideForgeEventsMixin".equals(mixinClassName)
+                || "net.vulkanmod.mixin.compatibility.ChlorideIrisShadersMixin".equals(mixinClassName)) {
             return isModLoaded("chloride");
         }
         if ("net.vulkanmod.mixin.compatibility.EmbeddiumVideoOptionsMixin".equals(mixinClassName)
