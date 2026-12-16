@@ -45,6 +45,8 @@ public final class OpenGlOnlyMixinGate {
         // Chloride's Forge hook redirects the completed Embeddium screen and
         // can skip its normal initialization. Leave both steps to Embeddium.
         if (mixin.equals("me.srrapero720.chloride.forge.mixins.SodiumOptionsGUIMixin")) return true;
+        // The Forge particle redirect casts to IParticleTypeData, supplied by the cancelled ParticleTypeMixin.
+        if (mixin.equals("me.srrapero720.chloride.forge.mixins.ParticleEngineMixin")) return true;
         if (!mixin.startsWith("me.srrapero720.chloride.mixins.")) return false;
 
         // Keep the SaltyConfigBuilder contract and option accessors together.
