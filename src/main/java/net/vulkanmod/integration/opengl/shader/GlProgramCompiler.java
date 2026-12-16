@@ -27,6 +27,13 @@ final class GlProgramCompiler implements AutoCloseable {
     private static final Pattern LAYOUT_PART=Pattern.compile("(location|index)\\s*=\\s*(\\d+)");
     private static final Pattern PROTOTYPE=Pattern.compile("(?:(?:highp|mediump|lowp|precise)\\s+)*[A-Za-z_]\\w*\\s+[A-Za-z_]\\w*\\s*\\([^;{}]*\\)\\s*;",Pattern.DOTALL);
     private static final Pattern DECL=Pattern.compile("(?m)^[ \\t]*(?:layout\\s*\\(\\s*([^)]*?)\\s*\\)\\s*)?(?:(flat|smooth|noperspective)\\s+)?(uniform|in|out)\\s+(\\w+)\\s+(\\w+)\\s*(?:\\[\\s*(\\d+)\\s*])?\\s*(?:=\\s*([^;]+))?;");
+    private static final Pattern FRAG_COORD_INPUT = Pattern.compile("in\\s+vec4\\s+gl_FragCoord\\s*;");
+    private static final Pattern LEGACY_VERSION = Pattern.compile("(?m)^\\h*#\\h*version\\h+[123]\\d\\d\\b");
+    private static final Pattern DERIVATIVE_REQUIRED = Pattern.compile(
+            "(?m)^\\h*#\\h*extension\\h+GL_ARB_derivative_control\\h*:\\h*require\\b");
+    private static final Pattern DERIVATIVE_TEST = Pattern.compile(
+            "(?m)^\\h*#\\h*(?:if|ifdef|ifndef|elif)\\b(?:[^\\r\\n]*\\\\\\R)*[^\\r\\n]*");
+    private static final Pattern DERIVATIVE_MACRO = Pattern.compile("\\bGL_ARB_derivative_control\\b");
     private long compiler;
     private String lastLog="";
     record Validation(String source,String log,boolean versionRaised) { }
@@ -47,6 +54,14 @@ final class GlProgramCompiler implements AutoCloseable {
         }
     }
     private Validation validateVersion(int type,String source,boolean raised,String policy) {
+        // shaderc defines the extension macro even where its GLSL 3.x front end rejects
+        // the fine/coarse overloads. Let optional guards select the author's fallback.
+        if (type == 0x8B30 && source.contains("GL_ARB_derivative_control")) {
+            if (LEGACY_VERSION.matcher(source).find() && !DERIVATIVE_REQUIRED.matcher(source).find()) {
+                source = DERIVATIVE_TEST.matcher(source).replaceAll(line -> Matcher.quoteReplacement(
+                        DERIVATIVE_MACRO.matcher(line.group()).replaceAll("VULKANMOD_UNAVAILABLE_DERIVATIVE_CONTROL")));
+            }
+        }
         long options=options(false);
         try {
             long result=shaderc_compile_into_preprocessed_text(compiler(),source,kind(type),"generic-stage.glsl","main",options);
@@ -345,6 +360,9 @@ final class GlProgramCompiler implements AutoCloseable {
             }
             // Function prototypes (`bool f(vec3 a, out S s);`) declare no interface; their in/out are parameter qualifiers.
             if(PROTOTYPE.matcher(text).matches())continue;
+            // Leave the plain built-in redeclaration to shaderc. It has no vertex output
+            // or user location. Coordinate-changing layout qualifiers still go through the audit.
+            if(FRAG_COORD_INPUT.matcher(text).matches())continue;
             Matcher matcher=DECL.matcher(text);
             if(matcher.matches()) {
                 String name=matcher.group(5);if(!names.add(name))throw new Failure("duplicate global declaration: "+name);

@@ -344,6 +344,9 @@ public final class Gl33Check extends ClassLoader {
         outputChecks(now, args.length == 0 ? null : args[0]);
         debugChecks(now);
         stateChecks(now);
-        if (args.length > 0) dh(args[0], baseline(debugSites), now); else System.out.println("DH skipped: supply -PdhJar");
+        if (args.length > 0) {
+            dh(args[0], baseline(debugSites), now);
+            net.vulkanmod.integration.opengl.shader.DhShaderCheck.verify(args[0]);
+        } else System.out.println("DH skipped: supply -PdhJar");
     }
 }
