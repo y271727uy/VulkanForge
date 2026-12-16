@@ -102,7 +102,8 @@ public class MixinPlugin implements IMixinConfigPlugin {
         }
         if ("net.vulkanmod.mixin.compatibility.ChlorideEventsMixin".equals(mixinClassName)
                 || "net.vulkanmod.mixin.compatibility.ChlorideForgeEventsMixin".equals(mixinClassName)
-                || "net.vulkanmod.mixin.compatibility.ChlorideIrisShadersMixin".equals(mixinClassName)) {
+                || "net.vulkanmod.mixin.compatibility.ChlorideIrisShadersMixin".equals(mixinClassName)
+                || "net.vulkanmod.mixin.compatibility.ChlorideOptionLifecycleMixin".equals(mixinClassName)) {
             return isModLoaded("chloride");
         }
         if ("net.vulkanmod.mixin.compatibility.EmbeddiumVideoOptionsMixin".equals(mixinClassName)

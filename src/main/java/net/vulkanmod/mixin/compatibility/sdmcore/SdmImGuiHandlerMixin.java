@@ -5,7 +5,11 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.blaze3d.systems.RenderSystem;
 import imgui.ImDrawData;
 import imgui.gl3.ImGuiImplGl3;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.NoSuchElementException;
 import net.minecraft.client.Minecraft;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.client.gui.GuiGraphics;
 import net.sixik.sdm_core.modules.imgui.IRenderable;
 import net.vulkanmod.integration.sdmcore.SdmCoreBridge;
@@ -41,6 +45,29 @@ abstract class SdmImGuiHandlerMixin {
     @WrapOperation(method = "drawFrame", at = @At(value = "INVOKE", target = "Lorg/lwjgl/glfw/GLFW;glfwSwapInterval(I)V"))
     private void vulkanmod$noGlSwapInterval(int interval, Operation<Void> original) {
         // The Vulkan presentation mode owns swap cadence. There is deliberately no current GL context.
+    }
+
+    @WrapOperation(
+            method = "initFonts",
+            at = @At(value = "INVOKE", target = "Lnet/sixik/sdm_core/utils/FileUtils;readResourceBytes(Lnet/minecraft/resources/ResourceLocation;)[B"),
+            require = 0
+    )
+    private byte[] vulkanmod$readBundledFont(ResourceLocation id, Operation<byte[]> original) {
+        try {
+            return original.call(id);
+        } catch (NoSuchElementException missingFromResourceManager) {
+            String path = "/assets/" + id.getNamespace() + "/" + id.getPath();
+            try {
+                ClassLoader loader = Thread.currentThread().getContextClassLoader();
+                try (InputStream input = loader.getResourceAsStream(path.substring(1))) {
+                    if (input == null) throw missingFromResourceManager;
+                    return input.readAllBytes();
+                }
+            } catch (IOException | RuntimeException failure) {
+                if (failure != missingFromResourceManager) missingFromResourceManager.addSuppressed(failure);
+                throw missingFromResourceManager;
+            }
+        }
     }
 
     @Inject(method = "drawFrame", at = @At("HEAD"))
