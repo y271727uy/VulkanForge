@@ -103,7 +103,7 @@ public class VkGlFramebuffer {
     public static void framebufferTexture2D(int t,int a,int textureTarget,int texture,int level){
         if(!validateAttachmentOwner(t,a))return;
         if(texture==0){selected(t).replaceAttachment(a,null);return;}
-        if(textureTarget!=0xDE1&&!GlTextureObjectState.cubeFace(textureTarget)){error(0x500);return;}
+        if(textureTarget!=0xDE1&&textureTarget!=GlTextureObjectState.TEXTURE_RECTANGLE&&!GlTextureObjectState.cubeFace(textureTarget)){error(0x500);return;}
         attachTexture(selected(t),a,textureTarget,texture,level,0,false);
     }
     public static void framebufferTexture1D(int t,int a,int textureTarget,int texture,int level){
@@ -123,7 +123,7 @@ public class VkGlFramebuffer {
         if(texture==0){selected(t).replaceAttachment(a,null);return;}
         VkGlTexture object=VkGlTexture.getTexture(texture);
         if(object==null||!VkGlTexture.isTexture(texture)){error(0x502);return;}
-        if(object.getTarget()!=0x806F&&object.getTarget()!=0x8C1A){error(0x502);return;}
+        if(object.getTarget()!=0x806F&&object.getTarget()!=0x8C1A&&object.getTarget()!=GlTextureObjectState.TEXTURE_1D_ARRAY){error(0x502);return;}
         attachTexture(selected(t),a,object.getTarget(),texture,level,layer,false);
     }
     public static void framebufferTexture(int t,int a,int texture,int level){
@@ -134,7 +134,8 @@ public class VkGlFramebuffer {
         int textureTarget=object.getTarget();
         if(!GlTextureObjectState.supportedTarget(textureTarget)){error(0x502);return;}
         // Only 3D, array and cube textures attach layered; 1D and 2D attach their single image.
-        attachTexture(selected(t),a,textureTarget,texture,level,0,textureTarget!=0xDE1&&textureTarget!=GlTextureObjectState.TEXTURE_1D);
+        attachTexture(selected(t),a,textureTarget,texture,level,0,textureTarget!=0xDE1&&textureTarget!=GlTextureObjectState.TEXTURE_1D
+                &&textureTarget!=GlTextureObjectState.TEXTURE_RECTANGLE);
     }
     private static void attachTexture(VkGlFramebuffer f,int a,int textureTarget,int name,int level,int layer,boolean layered){
         if(level<0||level>30||layer<0){error(0x501);return;}
@@ -279,7 +280,7 @@ public class VkGlFramebuffer {
             VkGlTexture object=(VkGlTexture)ref.owner;
             GlTextureObjectState.Level level=object==null?null:object.definedLevel(ref.textureTarget==0x8513?0x8515:ref.textureTarget,ref.level);
             // Deleted GL names may remain attached; the retained image still defines the attached object's storage.
-            if(level!=null){width=level.width();height=level.height();defined=width>0&&height>0&&level.depth()>0;}
+            if(level!=null){width=level.width();height=GlTextureObjectState.layersInRows(ref.textureTarget)?1:level.height();defined=width>0&&level.height()>0&&level.depth()>0;}
             else if(object==null&&image!=null&&ref.level<image.mipLevels){width=Math.max(1,image.width>>ref.level);height=Math.max(1,image.height>>ref.level);defined=true;}
             if(image!=null){layers=ref.layered?(ref.textureTarget==0x806F?Math.max(1,image.depth>>ref.level):image.arrayLayers):1;if(!ref.layered&&(ref.textureTarget==0x806F?ref.layer>=Math.max(1,image.depth>>ref.level):ref.layer>=image.arrayLayers))defined=false;}
         }else{
@@ -290,7 +291,8 @@ public class VkGlFramebuffer {
         int aspect=image==null?0:image.aspect;boolean renderable=defined&&image!=null&&ref.level<image.mipLevels;
         if(image!=null)renderable&=(image.usage&(category(image).color()?VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT:VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))!=0;
         long view=0;
-        if(views&&renderable){int type=ref.layered?VK_IMAGE_VIEW_TYPE_2D_ARRAY:ref.textureTarget==GlTextureObjectState.TEXTURE_1D?VK_IMAGE_VIEW_TYPE_1D:VK_IMAGE_VIEW_TYPE_2D;
+        if(views&&renderable){boolean oneD=ref.textureTarget==GlTextureObjectState.TEXTURE_1D||ref.textureTarget==GlTextureObjectState.TEXTURE_1D_ARRAY;
+            int type=ref.layered?(oneD?VK_IMAGE_VIEW_TYPE_1D_ARRAY:VK_IMAGE_VIEW_TYPE_2D_ARRAY):oneD?VK_IMAGE_VIEW_TYPE_1D:VK_IMAGE_VIEW_TYPE_2D;
             view=image.getSubresourceView(type,aspect,ref.level,1,ref.layered?0:ref.layer,ref.layered?layers:1,VK_COMPONENT_SWIZZLE_IDENTITY,VK_COMPONENT_SWIZZLE_IDENTITY,VK_COMPONENT_SWIZZLE_IDENTITY,VK_COMPONENT_SWIZZLE_IDENTITY);}
         return new GlFramebufferPlan.Attachment(ref.type,ref.name,image,ref.textureTarget,ref.level,ref.layer,ref.layered,layers,width,height,samples,true,image==null?0:image.format,category(image),aspect,image==null?0:image.getId(),view,renderable);
     }
@@ -325,7 +327,7 @@ public class VkGlFramebuffer {
         if(pname==0x8DA7)return ref.layered?1:0;
         if(pname==0x8CD2||pname==0x8CD3||pname==0x8CD4){
             if(ref.type!=0x1702){error(0x500);return null;}
-            return switch(pname){case 0x8CD2->ref.level;case 0x8CD3->GlTextureObjectState.cubeFace(ref.textureTarget)?ref.textureTarget:0;default->ref.textureTarget==0x806F||ref.textureTarget==0x8C1A?ref.layer:0;};
+            return switch(pname){case 0x8CD2->ref.level;case 0x8CD3->GlTextureObjectState.cubeFace(ref.textureTarget)?ref.textureTarget:0;default->ref.textureTarget==0x806F||ref.textureTarget==0x8C1A||ref.textureTarget==GlTextureObjectState.TEXTURE_1D_ARRAY?ref.layer:0;};
         }
         return imageParameter(ref.image,pname,a>=COLOR0&&a<COLOR0+8?VK_IMAGE_ASPECT_COLOR_BIT:a==DEPTH?VK_IMAGE_ASPECT_DEPTH_BIT:a==STENCIL?VK_IMAGE_ASPECT_STENCIL_BIT:VK_IMAGE_ASPECT_DEPTH_BIT|VK_IMAGE_ASPECT_STENCIL_BIT);
     }

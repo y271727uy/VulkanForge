@@ -8,7 +8,8 @@ import java.util.function.IntConsumer;
 /** Host-side texture object description. GPU allocation is deliberately separate from GL validation. */
 public final class GlTextureObjectState {
     public static final int TEXTURE_1D=0x0DE0, TEXTURE_2D=0x0DE1, TEXTURE_3D=0x806F, TEXTURE_CUBE_MAP=0x8513,
-            TEXTURE_2D_ARRAY=0x8C1A, TEXTURE_BUFFER=0x8C2A, POSITIVE_X=0x8515, NEGATIVE_Z=0x851A;
+            TEXTURE_2D_ARRAY=0x8C1A, TEXTURE_BUFFER=0x8C2A, POSITIVE_X=0x8515, NEGATIVE_Z=0x851A,
+            TEXTURE_1D_ARRAY=0x8C18, TEXTURE_RECTANGLE=0x84F5;
     private final IntConsumer errors;
     private final Map<Long,Level> levels=new HashMap<>();
     private int target,baseLevel,maxLevel=1000;
@@ -17,10 +18,16 @@ public final class GlTextureObjectState {
     public record Level(int width,int height,int depth,int internalFormat,boolean compressed,int byteSize) {}
     public GlTextureObjectState(IntConsumer errors){this.errors=errors;}
     /** Image targets only, i.e. targets with levels, parameters and a Vulkan image. */
-    public static boolean supportedTarget(int t){return t==TEXTURE_1D||t==TEXTURE_2D||t==TEXTURE_3D||t==TEXTURE_CUBE_MAP||t==TEXTURE_2D_ARRAY;}
+    public static boolean supportedTarget(int t){return t==TEXTURE_1D||t==TEXTURE_2D||t==TEXTURE_3D||t==TEXTURE_CUBE_MAP||t==TEXTURE_2D_ARRAY
+            ||t==TEXTURE_1D_ARRAY||t==TEXTURE_RECTANGLE;}
+    /** 1D array textures: specified through the 2D entry points, the second coordinate selects the layer. */
+    public static boolean layersInRows(int t){return t==TEXTURE_1D_ARRAY;}
+    /** Targets whose levels (and per-face images) GetTexLevelParameter / GetTexImage accept. */
+    public static boolean levelTarget(int t){return supportedTarget(t)&&t!=TEXTURE_CUBE_MAP||cubeFace(t);}
     /** Image-specification targets of the 1D, 2D (incl. cube faces) and 3D (incl. 2D array) entry points. */
     public static boolean imageTarget(int t,int dims){
-        return switch(dims){case 1->t==TEXTURE_1D;case 2->t==TEXTURE_2D||cubeFace(t);case 3->t==TEXTURE_3D||t==TEXTURE_2D_ARRAY;default->false;};
+        return switch(dims){case 1->t==TEXTURE_1D;case 2->t==TEXTURE_2D||cubeFace(t)||t==TEXTURE_1D_ARRAY||t==TEXTURE_RECTANGLE;
+            case 3->t==TEXTURE_3D||t==TEXTURE_2D_ARRAY;default->false;};
     }
     /** Every target BindTexture accepts: image targets plus buffer textures, which own no image. */
     public static boolean bindableTarget(int t){return supportedTarget(t)||t==TEXTURE_BUFFER;}
@@ -30,7 +37,15 @@ public final class GlTextureObjectState {
     public boolean bind(int t){
         if(!bindableTarget(t)){errors.accept(0x500);return false;}
         if(target!=0&&target!=t){errors.accept(0x502);return false;}
-        if(target!=t){target=t;changed();}return true;
+        if(target!=t){
+            target=t;
+            // Rectangle textures have no mipmaps or repeat: GL defaults are LINEAR and CLAMP_TO_EDGE.
+            if(t==TEXTURE_RECTANGLE)sampler=sampler.withScalar(GlSamplerParameters.MIN_FILTER,0x2601)
+                    .withScalar(GlSamplerParameters.WRAP_S,0x812F).withScalar(GlSamplerParameters.WRAP_T,0x812F)
+                    .withScalar(GlSamplerParameters.WRAP_R,0x812F);
+            changed();
+        }
+        return true;
     }
     public int target(){return target;}
     public boolean created(){return target!=0;}
@@ -48,7 +63,7 @@ public final class GlTextureObjectState {
     /** {@code dims}: 1, 2 or 3 for the TexImage1D/2D/3D family the call came from. */
     public boolean validateImage(int t,int level,int width,int height,int depth,int border,int dims){
         if(!imageTarget(t,dims)||bindingTarget(t)!=target){errors.accept(0x500);return false;}
-        if(level<0||level>30||width<0||height<0||depth<0||border!=0||cubeFace(t)&&width!=height
+        if(level<0||level>30||width<0||height<0||depth<0||border!=0||cubeFace(t)&&width!=height||t==TEXTURE_RECTANGLE&&level!=0
                 ||dims==1&&(height!=1||depth!=1)){errors.accept(0x501);return false;}
         return true;
     }
@@ -69,6 +84,14 @@ public final class GlTextureObjectState {
         return true;
     }
     public boolean parameter(int pname,float value){
+        if(target==TEXTURE_RECTANGLE){
+            int e=(int)value;
+            boolean repeat=(pname==GlSamplerParameters.WRAP_S||pname==GlSamplerParameters.WRAP_T||pname==GlSamplerParameters.WRAP_R)
+                    &&(e==0x2901||e==0x8370);
+            boolean mipmapped=pname==GlSamplerParameters.MIN_FILTER&&e>=0x2700&&e<=0x2703;
+            if(repeat||mipmapped){errors.accept(0x500);return false;}
+            if(pname==0x813C&&value!=0){errors.accept(0x502);return false;}
+        }
         if(pname==0x813C||pname==0x813D){
             if(!Float.isFinite(value)||value<0||value>Integer.MAX_VALUE){errors.accept(0x501);return false;}
             if(pname==0x813C)baseLevel=(int)value;else maxLevel=(int)value;changed();return true;

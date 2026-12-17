@@ -38,6 +38,8 @@ public final class GlCompatQueries {
             case 0x0C01:return ints(VkGlFramebuffer.getDrawBuffer(0));
             case 0x0C02:return ints(VkGlFramebuffer.getReadBuffer());
             case 0x8824:return ints(s.maxDrawBuffers());
+            // GL_MAX_CLIP_DISTANCES: 0 without the device's shaderClipDistance feature (gl_ClipDistance is then refused).
+            case 0x0D32:return ints(net.vulkanmod.vulkan.device.DeviceManager.maxClipDistances());
             // GL_MAX_DUAL_SOURCE_DRAW_BUFFERS: the linker allows one (GlShaderProgramStore.MAX_DUAL_SOURCE_DRAW_BUFFERS),
             // and none without the device's dualSrcBlend feature.
             case 0x88FC:return ints(Math.min(1,net.vulkanmod.vulkan.device.DeviceManager.dualSourceDrawBuffers));
@@ -83,7 +85,7 @@ public final class GlCompatQueries {
             case 0x8F9D:return bools(s.primitiveRestartEnabled());
             case 0x8F9E:return GlQueryValues.unsignedIntegers(s.primitiveRestartIndex());
             case 0x891C:return ints(s.clampReadColor());
-            case 0x8073,0x851C,0x88FF,0x0D3A,0x8872,0x8B4C:return physicalLimit(pname);
+            case 0x8073,0x851C,0x88FF,0x0D3A,0x8872,0x8B4C,0x84F8:return physicalLimit(pname);
             case 0x0BA2:return ints(s.viewportX(),s.viewportY(),s.viewportWidth(),s.viewportHeight());
             case 0x0C10:return ints(s.scissorX(),s.scissorY(),s.scissorWidth(),s.scissorHeight());
             case 0x0C23:return bools(s.colorMaskRed(),s.colorMaskGreen(),s.colorMaskBlue(),s.colorMaskAlpha());
@@ -99,7 +101,8 @@ public final class GlCompatQueries {
             case 0x8801:return ints(s.backStencil().failOperation());
             case 0x8802:return ints(s.backStencil().depthFailOperation());
             case 0x8803:return ints(s.backStencil().passOperation());
-            case 0x0BE2,0x0B71,0x0B90,0x0B44,0x0C11,0x8037,0x0BF2,0x884F:return bools(s.isEnabled(pname));
+            case 0x0BE2,0x0B71,0x0B90,0x0B44,0x0C11,0x8037,0x0BF2,0x884F,
+                 0x864F,0x8C89,0x809E,0x8DB9,0x3000,0x3001,0x3002,0x3003,0x3004,0x3005,0x3006,0x3007:return bools(s.isEnabled(pname));
         }
         if(stateScalar(pname))return ints(s.getInteger(pname));
         return invalid();
@@ -111,6 +114,7 @@ public final class GlCompatQueries {
         return switch(pname){
             case 0x8073->ints(limits.maxImageDimension3D());
             case 0x851C->ints(limits.maxImageDimensionCube());
+            case 0x84F8->ints(limits.maxImageDimension2D()); // GL_MAX_RECTANGLE_TEXTURE_SIZE
             case 0x88FF->ints(limits.maxImageArrayLayers());
             case 0x0D3A->ints(limits.maxViewportDimensions(0),limits.maxViewportDimensions(1));
             case 0x8872,0x8B4C->ints(Math.min(VRenderSystem.getCompatState().samplers().unitCount(),
@@ -120,7 +124,7 @@ public final class GlCompatQueries {
     }
     private static boolean stateScalar(int pname){
         return switch(pname){
-            case 0x84E0,0x8068,0x8069,0x806A,0x8514,0x8C1D,
+            case 0x84E0,0x8068,0x8069,0x806A,0x8514,0x8C1D,0x8C1C,0x84F6,
                  0x8894,0x8895,0x85B5,0x8CA6,0x8CAA,0x8CA7,0x8B8D,
                  0x0B74,0x0B72,0x80C9,0x80C8,0x80CB,0x80CA,0x8009,0x883D,
                  0x0B92,0x0B97,0x0B93,0x0B98,0x8800,0x8CA3,0x8CA4,0x8CA5,

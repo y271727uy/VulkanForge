@@ -1,0 +1,22 @@
+package net.vulkanmod.integration.opengl.shader;
+
+/**
+ * Contract between translated GL programs and pipeline creation: specialization constant ids (uint) the translator
+ * declares, and the device limits it compiles against. Context-free so the translator stays testable offline.
+ */
+public final class GlShaderSpecialization {
+    // glslang accepts constant_id up to 2047; these sit at the top of that range, away from author-chosen ids.
+    /** Enabled GL_CLIP_DISTANCEi planes, bit i. */
+    public static final int CLIP_MASK = 2040;
+    /** Color outputs (by location) to store unencoded into an sRGB attachment. */
+    public static final int SRGB_RAW = 2041;
+
+    private static volatile int maxClipDistances = 8;
+
+    private GlShaderSpecialization() { }
+
+    /** GL_MAX_CLIP_DISTANCES of the logical device; 0 refuses gl_ClipDistance. */
+    public static int maxClipDistances() { return maxClipDistances; }
+
+    public static void setMaxClipDistances(int value) { maxClipDistances = Math.max(0, value); }
+}

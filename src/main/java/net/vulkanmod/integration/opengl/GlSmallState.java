@@ -9,6 +9,14 @@ public final class GlSmallState {
     public static final int SAMPLE_COVERAGE=0x80A0, SAMPLE_MASK=0x8E51, MULTISAMPLE=0x809D, PRIMITIVE_RESTART=0x8F9D;
     public static final int FIRST_VERTEX=0x8E4D, LAST_VERTEX=0x8E4E, CLAMP_READ_COLOR=0x891C, FIXED_ONLY=0x891D;
     public static final int SAMPLE_MASK_WORDS=2;
+    public static final int DEPTH_CLAMP=0x864F, RASTERIZER_DISCARD=0x8C89, SAMPLE_ALPHA_TO_COVERAGE=0x809E,
+            FRAMEBUFFER_SRGB=0x8DB9, CLIP_DISTANCE0=0x3000, MAX_CLIP_DISTANCES=8;
+    /** {@link #rasterFlags()} bits; clip plane i enables are bits {@code CLIP_SHIFT+i}. */
+    public static final int FLAG_DEPTH_CLAMP=1, FLAG_RASTERIZER_DISCARD=2, FLAG_ALPHA_TO_COVERAGE=4, FLAG_FRAMEBUFFER_SRGB=8,
+            CLIP_SHIFT=8;
+    /** Specialization constant ids (uint) read by translated GL programs; see GlSpecialization. */
+    public static final int SPEC_CLIP_MASK=net.vulkanmod.integration.opengl.shader.GlShaderSpecialization.CLIP_MASK,
+            SPEC_SRGB_RAW=net.vulkanmod.integration.opengl.shader.GlShaderSpecialization.SRGB_RAW;
     private final IntConsumer errors;
     private final Runnable onChange;
     private final float[] blendColor=new float[4];
@@ -19,6 +27,7 @@ public final class GlSmallState {
     private int provokingVertex=LAST_VERTEX;
     private boolean primitiveRestartEnabled;
     private int primitiveRestartIndex;
+    private int rasterFlags;
     public GlSmallState(IntConsumer errors){this(errors,()->{});}
     public GlSmallState(IntConsumer errors,Runnable onChange){this.errors=Objects.requireNonNull(errors);this.onChange=Objects.requireNonNull(onChange);}
     private boolean error(int code){errors.accept(code);return false;}
@@ -65,11 +74,27 @@ public final class GlSmallState {
             case SAMPLE_MASK->{if(maskEnabled==enabled)return true;maskEnabled=enabled;}
             case PRIMITIVE_RESTART->{if(primitiveRestartEnabled==enabled)return true;primitiveRestartEnabled=enabled;}
             case MULTISAMPLE->{if(!enabled)return error(0x502);return true;}
-            default->{return error(0x500);}
+            default->{
+                int bit=flagBit(cap);
+                if(bit==0)return error(0x500);
+                int next=enabled?rasterFlags|bit:rasterFlags&~bit;
+                if(next==rasterFlags)return true;
+                rasterFlags=next;
+            }
         }
         onChange.run();return true;
     }
-    public boolean isEnabled(int cap){return switch(cap){case SAMPLE_COVERAGE->coverageEnabled;case SAMPLE_MASK->maskEnabled;case PRIMITIVE_RESTART->primitiveRestartEnabled;case MULTISAMPLE->true;default->{error(0x500);yield false;}};}
+    public boolean isEnabled(int cap){return switch(cap){case SAMPLE_COVERAGE->coverageEnabled;case SAMPLE_MASK->maskEnabled;case PRIMITIVE_RESTART->primitiveRestartEnabled;case MULTISAMPLE->true;default->{int bit=flagBit(cap);if(bit==0){error(0x500);yield false;}yield (rasterFlags&bit)!=0;}};}
+    /** Whether {@code cap} is one of the capabilities owned by this state. */
+    public static boolean owns(int cap){return cap==SAMPLE_COVERAGE||cap==SAMPLE_MASK||cap==MULTISAMPLE||cap==PRIMITIVE_RESTART||flagBit(cap)!=0;}
+    private static int flagBit(int cap){
+        if(cap>=CLIP_DISTANCE0&&cap<CLIP_DISTANCE0+MAX_CLIP_DISTANCES)return 1<<(CLIP_SHIFT+cap-CLIP_DISTANCE0);
+        return switch(cap){case DEPTH_CLAMP->FLAG_DEPTH_CLAMP;case RASTERIZER_DISCARD->FLAG_RASTERIZER_DISCARD;
+            case SAMPLE_ALPHA_TO_COVERAGE->FLAG_ALPHA_TO_COVERAGE;case FRAMEBUFFER_SRGB->FLAG_FRAMEBUFFER_SRGB;default->0;};
+    }
+    /** Depth clamp, rasterizer discard, alpha-to-coverage, framebuffer sRGB and clip plane enables (pipeline inputs). */
+    public int rasterFlags(){return rasterFlags;}
+    public int clipDistanceMask(){return (rasterFlags>>>CLIP_SHIFT)&((1<<MAX_CLIP_DISTANCES)-1);}
     /** Native draw packing consumes FIRST/LAST explicitly while preserving topology winding. */
     public boolean setProvokingVertex(int mode){
         if(mode!=FIRST_VERTEX&&mode!=LAST_VERTEX)return error(0x500);
@@ -89,7 +114,7 @@ public final class GlSmallState {
     /** Captures only semantic context values; the error queue and device capabilities are never part of a draw scope. */
     public Snapshot capture(){
         return new Snapshot(blendColor,depthNear,depthFar,sampleCoverage,coverageInvert,coverageEnabled,maskEnabled,
-            sampleMask,provokingVertex,primitiveRestartEnabled,primitiveRestartIndex);
+            sampleMask,provokingVertex,primitiveRestartEnabled,primitiveRestartIndex,rasterFlags);
     }
     /** Restore through VRenderSystem.restoreSmallState when a renderer can be recording, so dynamic state is replayed. */
     public void restore(Snapshot saved){
@@ -99,7 +124,7 @@ public final class GlSmallState {
         coverageInvert=saved.coverageInvert;coverageEnabled=saved.coverageEnabled;maskEnabled=saved.maskEnabled;
         System.arraycopy(saved.sampleMask,0,sampleMask,0,SAMPLE_MASK_WORDS);
         provokingVertex=saved.provokingVertex;primitiveRestartEnabled=saved.primitiveRestartEnabled;
-        primitiveRestartIndex=saved.primitiveRestartIndex;
+        primitiveRestartIndex=saved.primitiveRestartIndex;rasterFlags=saved.rasterFlags;
         onChange.run();
     }
     /** Opaque immutable capture; construction is restricted to a real context state. */
@@ -109,14 +134,16 @@ public final class GlSmallState {
         private final float sampleCoverage;
         private final boolean coverageInvert,coverageEnabled,maskEnabled,primitiveRestartEnabled;
         private final int[] sampleMask;
-        private final int provokingVertex,primitiveRestartIndex;
+        private final int provokingVertex,primitiveRestartIndex,rasterFlags;
         private Snapshot(float[] blendColor,double depthNear,double depthFar,float sampleCoverage,boolean coverageInvert,
-                boolean coverageEnabled,boolean maskEnabled,int[] sampleMask,int provokingVertex,boolean restartEnabled,int restartIndex){
+                boolean coverageEnabled,boolean maskEnabled,int[] sampleMask,int provokingVertex,boolean restartEnabled,int restartIndex,
+                int rasterFlags){
             this.blendColor=blendColor.clone();this.depthNear=depthNear;this.depthFar=depthFar;this.sampleCoverage=sampleCoverage;
             this.coverageInvert=coverageInvert;this.coverageEnabled=coverageEnabled;this.maskEnabled=maskEnabled;
             this.sampleMask=sampleMask.clone();this.provokingVertex=provokingVertex;
-            this.primitiveRestartEnabled=restartEnabled;this.primitiveRestartIndex=restartIndex;
+            this.primitiveRestartEnabled=restartEnabled;this.primitiveRestartIndex=restartIndex;this.rasterFlags=rasterFlags;
         }
+        public int rasterFlags(){return rasterFlags;}
         public float[] blendColor(){return blendColor.clone();}
         public double[] depthRange(){return new double[]{depthNear,depthFar};}
         public double depthRangeNear(){return depthNear;}public double depthRangeFar(){return depthFar;}
@@ -133,11 +160,12 @@ public final class GlSmallState {
                 &&Float.floatToIntBits(sampleCoverage)==Float.floatToIntBits(saved.sampleCoverage)
                 &&coverageInvert==saved.coverageInvert&&coverageEnabled==saved.coverageEnabled&&maskEnabled==saved.maskEnabled
                 &&Arrays.equals(sampleMask,saved.sampleMask)&&provokingVertex==saved.provokingVertex
-                &&primitiveRestartEnabled==saved.primitiveRestartEnabled&&primitiveRestartIndex==saved.primitiveRestartIndex;
+                &&primitiveRestartEnabled==saved.primitiveRestartEnabled&&primitiveRestartIndex==saved.primitiveRestartIndex
+                &&rasterFlags==saved.rasterFlags;
         }
         @Override public int hashCode(){
             int result=Objects.hash(depthNear,depthFar,sampleCoverage,coverageInvert,coverageEnabled,maskEnabled,
-                provokingVertex,primitiveRestartEnabled,primitiveRestartIndex);
+                provokingVertex,primitiveRestartEnabled,primitiveRestartIndex,rasterFlags);
             result=31*result+Arrays.hashCode(blendColor);return 31*result+Arrays.hashCode(sampleMask);
         }
     }

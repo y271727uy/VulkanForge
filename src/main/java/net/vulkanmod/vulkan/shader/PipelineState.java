@@ -89,6 +89,8 @@ public class PipelineState {
     final int[] colorFormats;
     final int samples;
     final net.vulkanmod.integration.opengl.GlSmallState.SampleState smallSampleState;
+    /** GL depth clamp / rasterizer discard / alpha-to-coverage / framebuffer sRGB / clip plane enables. */
+    final int rasterFlags;
     final DepthStencilAttachmentState depthStencilState;
 
     public PipelineState(int assemblyRasterState, int blendState, int depthState, int logicOp, int colorMask,
@@ -118,6 +120,7 @@ public class PipelineState {
         this.colorFormats = new int[count];
         this.samples = renderPass == null ? VK_SAMPLE_COUNT_1_BIT : renderPass.getFramebuffer().getSamples();
         this.smallSampleState = VRenderSystem.getCompatState().smallState().sampleState(this.samples);
+        this.rasterFlags = VRenderSystem.getCompatState().smallState().rasterFlags();
         var compat = VRenderSystem.getCompatState();
         for (int i = 0; i < count; i++) {
             // Existing shader-pack overrides retain their established priority.
@@ -147,6 +150,7 @@ public class PipelineState {
                && Arrays.equals(this.colorFormats, that.colorFormats)
                && this.samples == that.samples
                && this.smallSampleState.equals(that.smallSampleState)
+               && this.rasterFlags == that.rasterFlags
                && this.depthStencilState.equals(that.depthStencilState);
     }
 
@@ -158,6 +162,7 @@ public class PipelineState {
         result = 31 * result + Arrays.hashCode(colorFormats);
         result = 31 * result + samples;
         result = 31 * result + smallSampleState.hashCode();
+        result = 31 * result + rasterFlags;
         result = 31 * result + depthStencilState.hashCode();
         return result;
     }

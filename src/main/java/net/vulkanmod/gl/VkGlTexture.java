@@ -788,7 +788,7 @@ public class VkGlTexture {
         return t;
     }
     private static int viewType(int target) {
-        return switch(target) { case 0x0DE0->VK_IMAGE_VIEW_TYPE_1D;case 0x806F->VK_IMAGE_VIEW_TYPE_3D;case 0x8C1A->VK_IMAGE_VIEW_TYPE_2D_ARRAY;case 0x8513->VK_IMAGE_VIEW_TYPE_CUBE;default->VK_IMAGE_VIEW_TYPE_2D;};
+        return switch(target) { case 0x0DE0->VK_IMAGE_VIEW_TYPE_1D;case 0x806F->VK_IMAGE_VIEW_TYPE_3D;case 0x8C1A->VK_IMAGE_VIEW_TYPE_2D_ARRAY;case 0x8C18->VK_IMAGE_VIEW_TYPE_1D_ARRAY;case 0x8513->VK_IMAGE_VIEW_TYPE_CUBE;default->VK_IMAGE_VIEW_TYPE_2D;};
     }
     private static int imageUsage(int format) {
         int usage=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT;
@@ -901,6 +901,7 @@ public class VkGlTexture {
         } finally {MemoryUtil.memFree(packed);}
     }
     public static void texImage(int target,int level,int internal,int w,int h,int d,int border,int format,int type,ByteBuffer pixels,int dims) {
+        if(proxyBase(target)!=0){proxyImage(target,level,internal,w,h,d,border,format,type,dims);return;}
         if(VkGlBuffer.getPixelUnpackBufferBound()!=null){compatError(0x502);return;}
         long required=requiredUnpack(w,h,d,format,type);
         if(required<0)return;
@@ -939,9 +940,10 @@ public class VkGlTexture {
     }
     private boolean allocateGeneric(int target,int level,int w,int h,int d,int format) {
         if(w==0||h==0||d==0)return true;
-        long bw=(long)w<<level,bh=getTarget()==GlTextureObjectState.TEXTURE_1D?1:(long)h<<level,bd=getTarget()==0x806F?(long)d<<level:d;
+        boolean rowLayers=GlTextureObjectState.layersInRows(getTarget());
+        long bw=(long)w<<level,bh=getTarget()==GlTextureObjectState.TEXTURE_1D||rowLayers?1:(long)h<<level,bd=getTarget()==0x806F?(long)d<<level:d;
         if(bw>Integer.MAX_VALUE||bh>Integer.MAX_VALUE||bd>Integer.MAX_VALUE){compatError(0x501);return false;}
-        int layers=getTarget()==0x8513?6:getTarget()==0x8C1A?d:1;
+        int layers=getTarget()==0x8513?6:getTarget()==0x8C1A?d:rowLayers?h:1;
         int depth=getTarget()==0x806F?(int)bd:1;
         int levels=Math.max(level+1,allocatedLevels);
         int usage=imageUsage(format);
@@ -972,6 +974,13 @@ public class VkGlTexture {
     }
     private void uploadGeneric(int target,int level,int x,int y,int z,int w,int h,int d,ByteBuffer packed) {
         if(w==0||h==0||d==0)return;
+        if(GlTextureObjectState.layersInRows(getTarget())) {
+            // Rows are layers: h layers of w texels each have exactly the tightly packed row layout.
+            vulkanImage.uploadSubresourceTightlyPacked(level,y,h,x,0,0,w,1,1,packed);
+            SpriteUpdateUtil.addTransitionedLayout(vulkanImage);
+            drawResourceChanged();
+            return;
+        }
         int layer=GlTextureObjectState.cubeFace(target)?GlTextureObjectState.face(target):getTarget()==0x8C1A?z:0;
         int count=getTarget()==0x8C1A?d:1;
         vulkanImage.uploadSubresourceTightlyPacked(level,layer,count,x,y,getTarget()==0x806F?z:0,w,h,getTarget()==0x806F?d:1,packed);
@@ -1003,6 +1012,10 @@ public class VkGlTexture {
         ReadSource source=readSource();
         if(source==null||t.vulkanImage==null){if(source!=null)compatError(0x502);return;}
         if(x<0||y<0||w>source.width-x||h>source.height-y||source.image.format!=t.vulkanImage.format){compatError(0x502);return;}
+        if(GlTextureObjectState.layersInRows(target)) {
+            for(int row=0;row<h;row++)copyRegion(source,x,y+row,t.vulkanImage,level,yOffset+row,xOffset,0,0,w,1);
+            return;
+        }
         int layer=GlTextureObjectState.cubeFace(target)?GlTextureObjectState.face(target):target==0x8C1A?zOffset:0;
         copyRegion(source,x,y,t.vulkanImage,level,layer,xOffset,yOffset,target==0x806F?zOffset:0,w,h);
     }
@@ -1048,10 +1061,52 @@ public class VkGlTexture {
     public static int textureLevelParameter(int target,int level,int pname) {
         Integer value=textureLevelParameterValue(target,level,pname);return value==null?0:value;
     }
+    // Proxy targets: GL context state per proxy target and level. Absent = never specified; FAILED = did not fit.
+    private static final java.util.Map<Integer,java.util.Map<Integer,GlTextureObjectState.Level>> PROXIES=new java.util.HashMap<>();
+    private static final GlTextureObjectState.Level PROXY_FAILED=new GlTextureObjectState.Level(0,0,0,0,false,0);
+    /** The texture target a GL_PROXY_TEXTURE_* target stands for, or 0. */
+    private static int proxyBase(int target) {
+        return switch(target){case 0x8063->0x0DE0;case 0x8064->0x0DE1;case 0x8070->0x806F;case 0x851B->0x8513;
+            case 0x8C19->0x8C18;case 0x8C1B->0x8C1A;case 0x84F7->0x84F5;default->0;};
+    }
+    /** Proxy TexImage: validates like TexImage, then records whether the image could be allocated, without storage. */
+    private static void proxyImage(int target,int level,int internal,int w,int h,int d,int border,int format,int type,int dims) {
+        int base=proxyBase(target);
+        boolean family=switch(dims){case 1->base==0x0DE0;case 2->base==0x0DE1||base==0x8513||base==0x8C18||base==0x84F5;
+            case 3->base==0x806F||base==0x8C1A;default->false;};
+        if(!family){compatError(0x500);return;}
+        if(level<0||level>30||w<0||h<0||d<0||border!=0){compatError(0x501);return;}
+        if(pixelBytes(format,type)==0){compatError(0x500);return;}
+        int vk=genericFormat(internal,format,type);
+        if(vk==0){compatError(0x500);return;}
+        boolean rows=GlTextureObjectState.layersInRows(base);
+        long bw=(long)w<<level,bh=base==0x0DE0||rows?1:(long)h<<level,bd=base==0x806F?(long)d<<level:1;
+        int layers=base==0x8513?6:base==0x8C1A?d:rows?h:1;
+        boolean fits=(base!=0x84F5||level==0)&&(base!=0x8513||w==h);
+        if(fits&&w!=0&&h!=0&&d!=0)fits=bw<=Integer.MAX_VALUE&&bh<=Integer.MAX_VALUE&&bd<=Integer.MAX_VALUE
+                &&VulkanImage.isFormatSupported(vk,viewType(base),imageUsage(vk),(int)bw,(int)bh,(int)bd,layers,level+1);
+        PROXIES.computeIfAbsent(target,k->new java.util.HashMap<>())
+                .put(level,fits?new GlTextureObjectState.Level(w,h,d,internal,false,0):PROXY_FAILED);
+    }
+    private static Integer proxyLevelParameter(int target,int level,int pname) {
+        if(level<0||level>30){compatError(0x501);return null;}
+        var l=PROXIES.getOrDefault(target,java.util.Map.of()).get(level);
+        return switch(pname){
+            case 0x1000->l==null?0:l.width();
+            case 0x1001->l==null?0:l.height();
+            case 0x8071->l==null?0:l.depth();
+            case 0x1003->l==null?GL11.GL_RGBA:l.internalFormat();
+            case 0x1005,0x86A1->0;
+            // Component sizes/types (RED..ALPHA, DEPTH, STENCIL sizes; component types): not tracked for proxies.
+            case 0x805C,0x805D,0x805E,0x805F,0x884A,0x88F1,0x8C10,0x8C11,0x8C12,0x8C13,0x8C16,0x8C17->0;
+            default->{compatError(0x500);yield null;}
+        };
+    }
     public static Integer textureLevelParameterValue(int target,int level,int pname) {
         if(target==GlTextureObjectState.TEXTURE_BUFFER)return net.vulkanmod.integration.opengl.GlTexelBuffers.levelParameter(level,pname);
+        if(proxyBase(target)!=0)return proxyLevelParameter(target,level,pname);
         VkGlTexture t=editable(target);if(t==null)return null;
-        if(target!=0x0DE0&&target!=0x0DE1&&target!=0x806F&&target!=0x8C1A&&!GlTextureObjectState.cubeFace(target)){compatError(0x500);return null;}
+        if(!GlTextureObjectState.levelTarget(target)){compatError(0x500);return null;}
         if(level<0||level>30){compatError(0x501);return null;}
         var l=t.objectState.level(target,level);
         if(pname==0x1000)return l==null?0:l.width();
@@ -1124,8 +1179,9 @@ public class VkGlTexture {
         var l=t.objectState.level(target,level);
         if(l==null||!l.compressed()||t.vulkanImage==null){compatError(0x502);return false;}
         int layer=GlTextureObjectState.cubeFace(target)?GlTextureObjectState.face(target):0;
-        int count=t.getTarget()==0x8C1A?l.depth():1;
-        ByteBuffer bytes=nativeDownload(t.vulkanImage,level,layer,count,0,0,0,l.width(),l.height(),t.getTarget()==0x806F?l.depth():1);
+        boolean rowLayers=GlTextureObjectState.layersInRows(t.getTarget());
+        int count=t.getTarget()==0x8C1A?l.depth():rowLayers?l.height():1;
+        ByteBuffer bytes=nativeDownload(t.vulkanImage,level,layer,count,0,0,0,l.width(),rowLayers?1:l.height(),t.getTarget()==0x806F?l.depth():1);
         try{
             var pbo=VkGlBuffer.getPixelPackBufferBound();long ptr=destination;
             if(pbo!=null){if(pbo.isMapped()||destination<0||destination>pbo.byteSize()||bytes.remaining()>pbo.byteSize()-destination){compatError(0x502);return false;}ptr=MemoryUtil.memAddress(pbo.getData())+destination;}
@@ -1137,7 +1193,7 @@ public class VkGlTexture {
 
     private static boolean getTextureImageAfterCompletion(int target,int level,int format,int type,long destination) {
         VkGlTexture t=editable(target);if(t==null)return false;
-        if(target!=0x0DE0&&target!=0x0DE1&&target!=0x806F&&target!=0x8C1A&&!GlTextureObjectState.cubeFace(target)){compatError(0x500);return false;}
+        if(!GlTextureObjectState.levelTarget(target)){compatError(0x500);return false;}
         if(level<0||level>30){compatError(0x501);return false;}
         var l=t.objectState.level(target,level);
         if(l==null||t.vulkanImage==null||l.compressed()){compatError(0x502);return false;}
@@ -1147,8 +1203,9 @@ public class VkGlTexture {
         if(pbo!=null){if(pbo.isMapped()||destination<0||destination>pbo.byteSize()||required>pbo.byteSize()-destination){compatError(0x502);return false;}ptr=MemoryUtil.memAddress(pbo.getData())+destination;}
         else if(ptr==0&&required!=0){compatError(0x501);return false;}
         int layer=GlTextureObjectState.cubeFace(target)?GlTextureObjectState.face(target):0;
-        int count=t.getTarget()==0x8C1A?l.depth():1;
-        ByteBuffer bytes=nativeDownload(t.vulkanImage,level,layer,count,0,0,0,l.width(),l.height(),t.getTarget()==0x806F?l.depth():1);
+        boolean rowLayers=GlTextureObjectState.layersInRows(t.getTarget());
+        int count=t.getTarget()==0x8C1A?l.depth():rowLayers?l.height():1;
+        ByteBuffer bytes=nativeDownload(t.vulkanImage,level,layer,count,0,0,0,l.width(),rowLayers?1:l.height(),t.getTarget()==0x806F?l.depth():1);
         try {
             reorderRgba(bytes,format,type,true);
             var s=VRenderSystem.getCompatState();int pixel=pixelBytes(format,type);
@@ -1251,13 +1308,15 @@ public class VkGlTexture {
         if(first==null||first.width()==0||first.height()==0||first.depth()==0)return false;
         int last=base;
         if(effective.minFilter()>=0x2700&&effective.minFilter()<=0x2703) {
-            int size=Math.max(first.width(),first.height());if(getTarget()==0x806F)size=Math.max(size,first.depth());
+            int size=GlTextureObjectState.layersInRows(getTarget())?first.width():Math.max(first.width(),first.height());
+            if(getTarget()==0x806F)size=Math.max(size,first.depth());
             last=Math.min(max,base+(31-Integer.numberOfLeadingZeros(size)));
         }
         if(last>=vulkanImage.mipLevels)return false;
         for(int level=base;level<=last;level++) {
             var l=objectState.level(face,level);
-            if(l==null||l.width()!=Math.max(1,first.width()>>(level-base))||l.height()!=Math.max(1,first.height()>>(level-base))
+            int height=GlTextureObjectState.layersInRows(getTarget())?first.height():Math.max(1,first.height()>>(level-base));
+            if(l==null||l.width()!=Math.max(1,first.width()>>(level-base))||l.height()!=height
                     ||l.depth()!=(getTarget()==0x806F?Math.max(1,first.depth()>>(level-base)):first.depth())||l.internalFormat()!=first.internalFormat())return false;
             if(getTarget()==0x8513&&!objectState.cubeComplete(level))return false;
         }
@@ -1313,7 +1372,8 @@ public class VkGlTexture {
      * pair a 1D image with a 2D one, so differing image types go through a packed host round trip instead.
      */
     private static void copyRegion(ReadSource source,int x,int y,VulkanImage destination,int level,int layer,int dx,int dy,int dz,int w,int h) {
-        boolean sourceOneD=source.image.viewType==VK_IMAGE_VIEW_TYPE_1D,destinationOneD=destination.viewType==VK_IMAGE_VIEW_TYPE_1D;
+        boolean sourceOneD=source.image.viewType==VK_IMAGE_VIEW_TYPE_1D||source.image.viewType==VK_IMAGE_VIEW_TYPE_1D_ARRAY;
+        boolean destinationOneD=destination.viewType==VK_IMAGE_VIEW_TYPE_1D||destination.viewType==VK_IMAGE_VIEW_TYPE_1D_ARRAY;
         if(sourceOneD==destinationOneD) {
             ImageUtil.copySubresource(source.image,source.mip,source.layer,x,y,source.z,destination,level,layer,dx,dy,dz,w,h,1,1);
             return;
@@ -1343,18 +1403,21 @@ public class VkGlTexture {
         if(format==0){compatError(0x500);return;}
         if(format!=source.image.format||x<0||y<0||x>source.width||y>source.height||w>source.width-x||h>source.height-y){compatError(0x502);return;}
         if(!t.allocateGeneric(target,level,w,h,1,format))return;
-        if(w!=0&&h!=0)copyRegion(source,x,y,t.vulkanImage,level,GlTextureObjectState.face(target),0,0,0,w,h);
+        if(w!=0&&h!=0&&GlTextureObjectState.layersInRows(target))
+            for(int row=0;row<h;row++)copyRegion(source,x,y+row,t.vulkanImage,level,row,0,0,0,w,1);
+        else if(w!=0&&h!=0)copyRegion(source,x,y,t.vulkanImage,level,GlTextureObjectState.face(target),0,0,0,w,h);
         t.objectState.define(target,level,new GlTextureObjectState.Level(w,h,1,internal,false,0));t.genericParameters=true;
     }
     private static void generateTextureMipmapAfterCompletion(int target) {
-        if(!GlTextureObjectState.supportedTarget(target)){compatError(0x500);return;}
+        if(!GlTextureObjectState.supportedTarget(target)||target==GlTextureObjectState.TEXTURE_RECTANGLE){compatError(0x500);return;}
         VkGlTexture t=editable(target);if(t==null)return;
         int base=t.genericParameters?t.baseLevel():0;
         int face=target==0x8513?GlTextureObjectState.POSITIVE_X:target;
         var l=t.objectState.level(face,base);
         if(l==null||l.width()==0||l.height()==0||l.depth()==0||base!=0||target==0x8513&&!t.objectState.cubeComplete(base)) {compatError(0x502);return;}
         if(l.compressed()||t.vulkanImage==null||!ImageUtil.canGenerateMipmaps(t.vulkanImage)){compatError(0x502);return;}
-        int size=Math.max(l.width(),l.height());if(target==0x806F)size=Math.max(size,l.depth());
+        boolean rowLayers=GlTextureObjectState.layersInRows(target);
+        int size=rowLayers?l.width():Math.max(l.width(),l.height());if(target==0x806F)size=Math.max(size,l.depth());
         int end=Math.min(t.maxLevel(),31-Integer.numberOfLeadingZeros(size));
         if(end<=base)return;
         int oldLevels=t.allocatedLevels;t.allocatedLevels=end+1;
@@ -1364,7 +1427,7 @@ public class VkGlTexture {
         ImageUtil.generateMipmaps(t.vulkanImage);
         drawResourceChanged();
         for(int m=base+1;m<=end;m++) {
-            var generated=new GlTextureObjectState.Level(Math.max(1,l.width()>>m),Math.max(1,l.height()>>m),target==0x806F?Math.max(1,l.depth()>>m):l.depth(),l.internalFormat(),false,0);
+            var generated=new GlTextureObjectState.Level(Math.max(1,l.width()>>m),rowLayers?l.height():Math.max(1,l.height()>>m),target==0x806F?Math.max(1,l.depth()>>m):l.depth(),l.internalFormat(),false,0);
             if(target==0x8513)for(int f=GlTextureObjectState.POSITIVE_X;f<=GlTextureObjectState.NEGATIVE_Z;f++)t.objectState.define(f,m,generated);
             else t.objectState.define(target,m,generated);
         }
@@ -1378,7 +1441,10 @@ public class VkGlTexture {
         catch(IllegalArgumentException|IllegalStateException failure){compatError(0x502);return failureValue;}
         catch(OutOfMemoryError failure){compatError(0x505);return failureValue;}
     }
-    public static void texImage(int target,int level,int internal,int w,int h,int d,int border,int format,int type,long pixels,int dims) { completeTransfer(() -> { texImageAfterCompletion(target,level,internal,w,h,d,border,format,type,pixels,dims);return null; },null); }
+    public static void texImage(int target,int level,int internal,int w,int h,int d,int border,int format,int type,long pixels,int dims) {
+        if(proxyBase(target)!=0){proxyImage(target,level,internal,w,h,d,border,format,type,dims);return;}
+        completeTransfer(() -> { texImageAfterCompletion(target,level,internal,w,h,d,border,format,type,pixels,dims);return null; },null);
+    }
     public static void texSubImage(int target,int level,int x,int y,int z,int w,int h,int d,int format,int type,long pixels,int dims) { completeTransfer(() -> { texSubImageAfterCompletion(target,level,x,y,z,w,h,d,format,type,pixels,dims);return null; },null); }
     public static void copyTexSubImage(int target,int level,int xOffset,int yOffset,int zOffset,int x,int y,int w,int h,int dims) { completeTransfer(() -> { copyTexSubImageAfterCompletion(target,level,xOffset,yOffset,zOffset,x,y,w,h,dims);return null; },null); }
     public static void compressedTexImage(int target,int level,int internal,int w,int h,int d,int border,int imageSize,long data,int dims) { completeTransfer(() -> { compressedTexImageAfterCompletion(target,level,internal,w,h,d,border,imageSize,data,dims);return null; },null); }
@@ -1403,7 +1469,7 @@ public class VkGlTexture {
     public static void generateTextureMipmap(int target) { completeTransfer(() -> { generateTextureMipmapAfterCompletion(target);return null; },null); }
 
     private static boolean imageQueryTarget(int target,int level) {
-        if(target!=0x0DE0&&target!=0x0DE1&&target!=0x806F&&target!=0x8C1A&&!GlTextureObjectState.cubeFace(target)){compatError(0x500);return false;}
+        if(!GlTextureObjectState.levelTarget(target)){compatError(0x500);return false;}
         if(level<0||level>30){compatError(0x501);return false;}return true;
     }
 

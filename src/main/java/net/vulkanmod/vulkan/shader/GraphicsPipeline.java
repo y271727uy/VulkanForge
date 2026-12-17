@@ -150,6 +150,11 @@ public class GraphicsPipeline extends Pipeline {
             fragShaderStageInfo.module(fragShaderModule);
             fragShaderStageInfo.pName(entryPoint);
 
+            // GL context state that translated GL programs read as specialization constants. Shaders that do not
+            // declare these constant ids ignore them (Vulkan permits map entries for absent ids).
+            VkSpecializationInfo specialization = GlSpecialization.describe(state, stack);
+            for (int i = 0; i < shaderStageCount; i++) shaderStages.get(i).pSpecializationInfo(specialization);
+
             // ===> VERTEX STAGE <===
 
             VkPipelineVertexInputStateCreateInfo vertexInputInfo = VkPipelineVertexInputStateCreateInfo.calloc(stack);
@@ -198,8 +203,10 @@ public class GraphicsPipeline extends Pipeline {
 
             VkPipelineRasterizationStateCreateInfo rasterizer = VkPipelineRasterizationStateCreateInfo.calloc(stack);
             rasterizer.sType(VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO);
-            rasterizer.depthClampEnable(false);
-            rasterizer.rasterizerDiscardEnable(false);
+            int rasterFlags = state.rasterFlags;
+            rasterizer.depthClampEnable((rasterFlags & net.vulkanmod.integration.opengl.GlSmallState.FLAG_DEPTH_CLAMP) != 0
+                    && net.vulkanmod.vulkan.device.DeviceManager.depthClampEnabled());
+            rasterizer.rasterizerDiscardEnable((rasterFlags & net.vulkanmod.integration.opengl.GlSmallState.FLAG_RASTERIZER_DISCARD) != 0);
             net.vulkanmod.integration.opengl.GlSmallStateDescription.rasterization(rasterizer,polygonMode);
             rasterizer.lineWidth(1.0f);
             rasterizer.cullMode(cullMode);
@@ -212,6 +219,7 @@ public class GraphicsPipeline extends Pipeline {
 
             VkPipelineMultisampleStateCreateInfo multisampling = VkPipelineMultisampleStateCreateInfo.calloc(stack);
             net.vulkanmod.integration.opengl.GlSmallStateDescription.multisampling(multisampling,state.smallSampleState,stack);
+            multisampling.alphaToCoverageEnable((state.rasterFlags & net.vulkanmod.integration.opengl.GlSmallState.FLAG_ALPHA_TO_COVERAGE) != 0);
 
             // ===> DEPTH TEST <===
 

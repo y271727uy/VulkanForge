@@ -33,6 +33,8 @@ public final class GlCompatState {
     private final int[] textureBindings3D = new int[MAX_TEXTURE_UNITS];
     private final int[] textureBindingsBuffer = new int[MAX_TEXTURE_UNITS];
     private final int[] textureBindings1D = new int[MAX_TEXTURE_UNITS];
+    private final int[] textureBindings1DArray = new int[MAX_TEXTURE_UNITS];
+    private final int[] textureBindingsRectangle = new int[MAX_TEXTURE_UNITS];
 
     public static final int MAX_DRAW_BUFFERS = 8;
     private int drawBufferLimit = MAX_DRAW_BUFFERS;
@@ -177,6 +179,8 @@ public final class GlCompatState {
         Arrays.fill(textureBindings3D, 0);
         Arrays.fill(textureBindingsBuffer, 0);
         Arrays.fill(textureBindings1D, 0);
+        Arrays.fill(textureBindings1DArray, 0);
+        Arrays.fill(textureBindingsRectangle, 0);
 
         blendEnabled = true;
         Arrays.fill(indexedBlend, true);
@@ -282,7 +286,11 @@ public final class GlCompatState {
     public boolean isEnabled(int cap) {
         if (cap == GlDebugOutput.DEBUG_OUTPUT) return debug.output.enabled();
         return switch (cap) {
-            case GlSmallState.SAMPLE_COVERAGE, GlSmallState.SAMPLE_MASK, GlSmallState.MULTISAMPLE, GlSmallState.PRIMITIVE_RESTART -> smallState.isEnabled(cap);
+            case GlSmallState.SAMPLE_COVERAGE, GlSmallState.SAMPLE_MASK, GlSmallState.MULTISAMPLE, GlSmallState.PRIMITIVE_RESTART,
+                 GlSmallState.DEPTH_CLAMP, GlSmallState.RASTERIZER_DISCARD, GlSmallState.SAMPLE_ALPHA_TO_COVERAGE,
+                 GlSmallState.FRAMEBUFFER_SRGB, GlSmallState.CLIP_DISTANCE0, GlSmallState.CLIP_DISTANCE0 + 1,
+                 GlSmallState.CLIP_DISTANCE0 + 2, GlSmallState.CLIP_DISTANCE0 + 3, GlSmallState.CLIP_DISTANCE0 + 4,
+                 GlSmallState.CLIP_DISTANCE0 + 5, GlSmallState.CLIP_DISTANCE0 + 6, GlSmallState.CLIP_DISTANCE0 + 7 -> smallState.isEnabled(cap);
             case GL11.GL_BLEND -> blendEnabled;
             case 0x884F -> cubeMapSeamless; // GL_TEXTURE_CUBE_MAP_SEAMLESS
             case GL11.GL_DEPTH_TEST -> depthTestEnabled;
@@ -301,7 +309,11 @@ public final class GlCompatState {
 
     private boolean setCapability(int cap, boolean enabled) {
         switch (cap) {
-            case GlSmallState.SAMPLE_COVERAGE, GlSmallState.SAMPLE_MASK, GlSmallState.MULTISAMPLE, GlSmallState.PRIMITIVE_RESTART -> { return smallState.setCapability(cap,enabled); }
+            case GlSmallState.SAMPLE_COVERAGE, GlSmallState.SAMPLE_MASK, GlSmallState.MULTISAMPLE, GlSmallState.PRIMITIVE_RESTART,
+                 GlSmallState.DEPTH_CLAMP, GlSmallState.RASTERIZER_DISCARD, GlSmallState.SAMPLE_ALPHA_TO_COVERAGE,
+                 GlSmallState.FRAMEBUFFER_SRGB, GlSmallState.CLIP_DISTANCE0, GlSmallState.CLIP_DISTANCE0 + 1,
+                 GlSmallState.CLIP_DISTANCE0 + 2, GlSmallState.CLIP_DISTANCE0 + 3, GlSmallState.CLIP_DISTANCE0 + 4,
+                 GlSmallState.CLIP_DISTANCE0 + 5, GlSmallState.CLIP_DISTANCE0 + 6, GlSmallState.CLIP_DISTANCE0 + 7 -> { return smallState.setCapability(cap,enabled); }
             case GL11.GL_BLEND -> {
                 boolean same=blendEnabled==enabled;
                 for(boolean value:indexedBlend) same &= value==enabled;
@@ -624,6 +636,8 @@ public final class GlCompatState {
             case GL12.GL_TEXTURE_3D -> textureBindings3D;
             case 0x8C2A -> textureBindingsBuffer; // GL_TEXTURE_BUFFER
             case 0x0DE0 -> textureBindings1D; // GL_TEXTURE_1D
+            case 0x8C18 -> textureBindings1DArray; // GL_TEXTURE_1D_ARRAY
+            case 0x84F5 -> textureBindingsRectangle; // GL_TEXTURE_RECTANGLE
             default -> null;
         };
     }
@@ -654,7 +668,7 @@ public final class GlCompatState {
     }
 
     public void deleteTextureBindings(int texture) {
-        for (int[] bindings : new int[][] { textureBindings, textureBindingsArray, textureBindingsCube, textureBindings3D, textureBindingsBuffer, textureBindings1D }) {
+        for (int[] bindings : new int[][] { textureBindings, textureBindingsArray, textureBindingsCube, textureBindings3D, textureBindingsBuffer, textureBindings1D, textureBindings1DArray, textureBindingsRectangle }) {
             for (int unit = 0; unit < bindings.length; unit++)
                 if (bindings[unit] == texture) { bindings[unit]=0;markDrawStateChanged(); }
         }
@@ -741,6 +755,8 @@ public final class GlCompatState {
             case GL13.GL_TEXTURE_BINDING_CUBE_MAP -> textureBindingsCube[activeTexture - GL13.GL_TEXTURE0];
             case 0x8C1D -> textureBindingsArray[activeTexture - GL13.GL_TEXTURE0]; // GL_TEXTURE_BINDING_2D_ARRAY
             case 0x8068 -> textureBindings1D[activeTexture - GL13.GL_TEXTURE0]; // GL_TEXTURE_BINDING_1D
+            case 0x8C1C -> textureBindings1DArray[activeTexture - GL13.GL_TEXTURE0]; // GL_TEXTURE_BINDING_1D_ARRAY
+            case 0x84F6 -> textureBindingsRectangle[activeTexture - GL13.GL_TEXTURE0]; // GL_TEXTURE_BINDING_RECTANGLE
             case GL15.GL_ARRAY_BUFFER_BINDING -> arrayBuffer;
             case GL15.GL_ELEMENT_ARRAY_BUFFER_BINDING -> elementArrayBuffer;
             case GL30.GL_VERTEX_ARRAY_BINDING -> vertexArray;

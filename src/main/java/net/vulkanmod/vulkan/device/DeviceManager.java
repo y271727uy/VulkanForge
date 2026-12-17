@@ -36,9 +36,15 @@ public abstract class DeviceManager {
     public static VkDevice vkDevice;
     private static boolean compressionBCEnabled, compressionETC2Enabled;
     private static boolean fillModeNonSolidEnabled;
+    private static boolean depthClampEnabled;
+    private static int maxClipDistances;
 
     /** Actual successfully-created logical-device features, not physical support guesses. */
     public static boolean fillModeNonSolidEnabled() { return vkDevice != null && fillModeNonSolidEnabled; }
+    /** GL_DEPTH_CLAMP is applied only when the logical device enabled depthClamp. */
+    public static boolean depthClampEnabled() { return vkDevice != null && depthClampEnabled; }
+    /** GL_MAX_CLIP_DISTANCES: min(8, maxClipDistances) with shaderClipDistance enabled, else 0. */
+    public static int maxClipDistances() { return vkDevice != null ? maxClipDistances : 0; }
     public static boolean textureCompressionBCEnabled() { return vkDevice != null && compressionBCEnabled; }
     public static boolean textureCompressionETC2Enabled() { return vkDevice != null && compressionETC2Enabled; }
 
@@ -215,7 +221,8 @@ public abstract class DeviceManager {
     }
 
     public static void createLogicalDevice() {
-        compressionBCEnabled = compressionETC2Enabled = fillModeNonSolidEnabled = false;
+        compressionBCEnabled = compressionETC2Enabled = fillModeNonSolidEnabled = depthClampEnabled = false;
+        maxClipDistances = 0;
         occlusionQueryPreciseEnabled = pipelineStatisticsQueryEnabled = hostQueryResetEnabled = false;
         dualSourceDrawBuffers = 0;
         graphicsTimestampValidBits = 0;
@@ -318,6 +325,9 @@ public abstract class DeviceManager {
             deviceFeatures.features().pipelineStatisticsQuery(device.availableFeatures.features().pipelineStatisticsQuery());
             deviceFeatures.features().dualSrcBlend(device.availableFeatures.features().dualSrcBlend());
             deviceFeatures.features().fillModeNonSolid(device.availableFeatures.features().fillModeNonSolid());
+            // GL 3.2 GL_DEPTH_CLAMP and GL 3.0 gl_ClipDistance.
+            deviceFeatures.features().depthClamp(device.availableFeatures.features().depthClamp());
+            deviceFeatures.features().shaderClipDistance(device.availableFeatures.features().shaderClipDistance());
             deviceFeatures.features().geometryShader(device.availableFeatures.features().geometryShader());
             deviceFeatures.features().tessellationShader(device.availableFeatures.features().tessellationShader());
             // Preserve independent per-attachment blend state whenever the
@@ -431,6 +441,11 @@ public abstract class DeviceManager {
             compressionBCEnabled = deviceFeatures.features().textureCompressionBC();
             compressionETC2Enabled = deviceFeatures.features().textureCompressionETC2();
             fillModeNonSolidEnabled = deviceFeatures.features().fillModeNonSolid();
+            depthClampEnabled = deviceFeatures.features().depthClamp();
+            maxClipDistances = deviceFeatures.features().shaderClipDistance() && deviceProperties != null
+                    ? Math.min(net.vulkanmod.integration.opengl.GlSmallState.MAX_CLIP_DISTANCES,
+                    deviceProperties.limits().maxClipDistances()) : 0;
+            net.vulkanmod.integration.opengl.shader.GlShaderSpecialization.setMaxClipDistances(maxClipDistances);
             occlusionQueryPreciseEnabled = deviceFeatures.features().occlusionQueryPrecise();
             pipelineStatisticsQueryEnabled = deviceFeatures.features().pipelineStatisticsQuery();
             dualSourceDrawBuffers = deviceFeatures.features().dualSrcBlend() && deviceProperties != null
@@ -607,7 +622,8 @@ public abstract class DeviceManager {
     }
 
     public static void destroy() {
-        compressionBCEnabled = compressionETC2Enabled = fillModeNonSolidEnabled = false;
+        compressionBCEnabled = compressionETC2Enabled = fillModeNonSolidEnabled = depthClampEnabled = false;
+        maxClipDistances = 0;
         graphicsQueue.cleanUp();
         transferQueue.cleanUp();
         computeQueue.cleanUp();

@@ -224,7 +224,7 @@ final class GlProgramCompiler implements AutoCloseable {
             inputs.add(new GlShaderProgramStore.Input(location,d.name,d.type,d.count,d.array));location+=locationWidth(d);
         }
         String prefix= size>0?block.toString():"";
-        for(var sampler:samplers)prefix+="layout(set=0,binding="+sampler.binding()+") uniform "+sampler.type()+" "+sampler.name()+";\n";
+        for(var sampler:samplers)prefix+="layout(set=0,binding="+sampler.binding()+") uniform "+sampler.typeInfo().nativeType().glsl()+" "+sampler.name()+";\n";
         List<GlShaderProgramStore.UniformBlock> blocks=new ArrayList<>();List<Integer> blockBindings=new ArrayList<>();
         Map<String,Integer> descriptors=new LinkedHashMap<>();
         for(var b:mergedBlocks.values()) {
@@ -331,8 +331,8 @@ final class GlProgramCompiler implements AutoCloseable {
             if(vi!=null&&fi!=null&&!vi.equals(fi))throw new Failure("native sampler stage type mismatch: "+sampler.name());
             var image=vi!=null?vi:fi;
             GlSamplerType type=GlSamplerType.fromImage(image);
-            if(type==null||type!=sampler.typeInfo())throw new Failure("native sampler image type mismatch: "+sampler.name()+" "+image);
-            active.add(new GlShaderProgramStore.Sampler(sampler.binding(),sampler.slot(),sampler.name(),type,image,
+            if(type==null||type!=sampler.typeInfo().nativeType())throw new Failure("native sampler image type mismatch: "+sampler.name()+" "+image);
+            active.add(new GlShaderProgramStore.Sampler(sampler.binding(),sampler.slot(),sampler.name(),sampler.typeInfo(),image,
                     (vi!=null?1:0)|(fi!=null?16:0)));
         }
         if(!expected.containsAll(v.keySet())||!expected.containsAll(f.keySet()))throw new Failure("unmapped native sampler binding");
@@ -364,6 +364,8 @@ final class GlProgramCompiler implements AutoCloseable {
             // or user location. Coordinate-changing layout qualifiers still go through the audit.
             if(FRAG_COORD_INPUT.matcher(text).matches())continue;
             Matcher matcher=DECL.matcher(text);
+            // Built-in redeclarations (e.g. `out float gl_ClipDistance[4];`) size built-ins; shaderc owns them.
+            if(matcher.matches()&&matcher.group(5).startsWith("gl_"))continue;
             if(matcher.matches()) {
                 String name=matcher.group(5);if(!names.add(name))throw new Failure("duplicate global declaration: "+name);
                 if(structs.containsKey(matcher.group(4)))
@@ -436,7 +438,122 @@ final class GlProgramCompiler implements AutoCloseable {
             if(!main.find())throw new Failure("unsupported vertex main signature");
             body=body.substring(0,main.end())+"\ngl_PointSize=1.0;\n"+body.substring(main.end());
         }
-        return "#version 450\n"+prefix+body;
+        StringBuilder state=new StringBuilder(),epilogue=new StringBuilder(),preamble=new StringBuilder();
+        body=rectangleSamplers(body,stage,state);
+        if(vertex&&GlUniformBlocks.word(body,"gl_ClipDistance"))clipDistances(body,state,preamble,epilogue);
+        // Final translation only (outputIndices given): the active-output probe must see the author's own uses.
+        if(!vertex&&outputIndices!=null)srgbOutputs(stage,outputLocations,outputIndices,state,epilogue);
+        if(epilogue.length()>0) {
+            Matcher main=USER_MAIN.matcher(body);
+            if(!main.find())throw new Failure("unsupported main signature");
+            body=body.substring(0,main.start())+"void vulkanmod_user_main()"+body.substring(main.end())
+                    +"\nvoid main(){\n"+preamble+"vulkanmod_user_main();\n"+epilogue+"}\n";
+        }
+        return "#version 450\n"+prefix+state+body;
+    }
+    private static final Pattern RECT_TYPE=Pattern.compile("\\b([iu]?)sampler2DRect(Shadow)?\\b");
+    private static final Pattern RECT_PARAMETER=Pattern.compile("\\b[iu]?sampler2DRect(?:Shadow)?\\s+([A-Za-z_]\\w*)");
+    private static final String[] RECT_FUNCTIONS={"textureProjGrad","textureGradOffset","textureGrad","textureProjOffset",
+            "textureProj","textureOffset","texelFetchOffset","texelFetch","texture"};
+    /**
+     * Vulkan has no rectangle sampler dimension: rectangle samplers become 2D samplers and every call that takes
+     * unnormalized coordinates divides them by the level-0 size. Calls are recognized by the sampler name as the first
+     * argument (uniforms and function parameters declared with a rectangle type).
+     */
+    private static String rectangleSamplers(String body,StageDeclarations stage,StringBuilder state) {
+        Set<String> names=new LinkedHashSet<>();
+        for(var d:stage.ordinary()) {
+            GlSamplerType type=d.storage.equals("uniform")?GlSamplerType.fromGlsl(d.type):null;
+            if(type!=null&&type.rectangle())names.add(d.name);
+        }
+        Matcher parameters=RECT_PARAMETER.matcher(body);
+        while(parameters.find())names.add(parameters.group(1));
+        if(names.isEmpty())return body;
+        body=RECT_TYPE.matcher(body).replaceAll("$1sampler2D$2");
+        for(String name:names) {
+            String quoted=Pattern.quote(name);
+            body=body.replaceAll("\\btextureSize\\s*\\(\\s*"+quoted+"\\s*\\)","textureSize("+Matcher.quoteReplacement(name)+",0)");
+            for(String function:RECT_FUNCTIONS)
+                body=body.replaceAll("\\b"+function+"\\s*\\(\\s*"+quoted+"\\s*,","vulkanmod_rect_"+function+"("+Matcher.quoteReplacement(name)+",");
+        }
+        String size="vec2(textureSize(s,0))";
+        for(String g:new String[]{"","i","u"}) {
+            state.append("vec2 vulkanmod_rectCoord(").append(g).append("sampler2D s,vec2 p){return p/").append(size).append(";}\n")
+                 .append("vec2 vulkanmod_rectProj(").append(g).append("sampler2D s,vec3 p){return p.xy/p.z/").append(size).append(";}\n")
+                 .append("vec2 vulkanmod_rectProj(").append(g).append("sampler2D s,vec4 p){return p.xy/p.w/").append(size).append(";}\n");
+        }
+        state.append("vec3 vulkanmod_rectCoord(sampler2DShadow s,vec3 p){return vec3(p.xy/").append(size).append(",p.z);}\n")
+             .append("vec3 vulkanmod_rectProj(sampler2DShadow s,vec4 p){return vec3(p.xy/p.w/").append(size).append(",p.z/p.w);}\n")
+             .append("#define vulkanmod_rect_texture(s,p) texture(s,vulkanmod_rectCoord(s,p))\n")
+             .append("#define vulkanmod_rect_textureOffset(s,p,o) textureOffset(s,vulkanmod_rectCoord(s,p),o)\n")
+             .append("#define vulkanmod_rect_textureProj(s,p) texture(s,vulkanmod_rectProj(s,p))\n")
+             .append("#define vulkanmod_rect_textureProjOffset(s,p,o) textureOffset(s,vulkanmod_rectProj(s,p),o)\n")
+             .append("#define vulkanmod_rect_textureGrad(s,p,x,y) textureGrad(s,vulkanmod_rectCoord(s,p),(x)/vec2(textureSize(s,0)),(y)/vec2(textureSize(s,0)))\n")
+             .append("#define vulkanmod_rect_textureGradOffset(s,p,x,y,o) textureGradOffset(s,vulkanmod_rectCoord(s,p),(x)/vec2(textureSize(s,0)),(y)/vec2(textureSize(s,0)),o)\n")
+             .append("#define vulkanmod_rect_textureProjGrad(s,p,x,y) textureGrad(s,vulkanmod_rectProj(s,p),(x)/vec2(textureSize(s,0)),(y)/vec2(textureSize(s,0)))\n")
+             .append("#define vulkanmod_rect_texelFetch(s,p) texelFetch(s,p,0)\n")
+             .append("#define vulkanmod_rect_texelFetchOffset(s,p,o) texelFetchOffset(s,p,0,o)\n");
+        return body;
+    }
+    private static final Pattern USER_MAIN=Pattern.compile("\\bvoid\\s+main\\s*\\(\\s*(?:void\\s*)?\\)");
+    private static final Pattern CLIP_REDECLARATION=Pattern.compile("\\bout\\s+float\\s+gl_ClipDistance\\s*\\[\\s*(\\d+)\\s*]\\s*;");
+    /**
+     * Vulkan clips against every clip distance the shader writes; GL only against enabled GL_CLIP_DISTANCEi planes.
+     * Disabled planes get a non-clipping distance from the pipeline's clip mask. Unwritten planes start non-clipping.
+     */
+    private static void clipDistances(String body,StringBuilder state,StringBuilder preamble,StringBuilder epilogue) {
+        int max=GlShaderSpecialization.maxClipDistances();
+        if(max==0)throw new Failure("gl_ClipDistance requires the Vulkan shaderClipDistance feature");
+        Matcher declared=CLIP_REDECLARATION.matcher(body);
+        int count;
+        if(declared.find()) {
+            count=Integer.parseInt(declared.group(1));
+            if(count<1||count>max)throw new Failure("gl_ClipDistance size exceeds GL_MAX_CLIP_DISTANCES "+max);
+        } else {
+            count=max;
+            state.append("out float gl_ClipDistance[").append(count).append("];\n");
+        }
+        state.append("layout(constant_id=").append(GlShaderSpecialization.CLIP_MASK)
+                .append(") const uint vulkanmod_ClipMask=0u;\n");
+        preamble.append("for(int vulkanmod_i=0;vulkanmod_i<").append(count).append(";vulkanmod_i++)gl_ClipDistance[vulkanmod_i]=1.0;\n");
+        epilogue.append("for(int vulkanmod_i=0;vulkanmod_i<").append(count).append(";vulkanmod_i++)")
+                .append("if(((vulkanmod_ClipMask>>uint(vulkanmod_i))&1u)==0u)gl_ClipDistance[vulkanmod_i]=1.0;\n");
+    }
+    /**
+     * GL stores color unencoded into an sRGB attachment while GL_FRAMEBUFFER_SRGB is disabled; Vulkan always encodes.
+     * Outputs flagged in the pipeline's sRGB-raw mask are decoded first, so the hardware encode yields the GL value.
+     * Blending of those outputs then happens on decoded values (documented divergence).
+     */
+    private static void srgbOutputs(StageDeclarations stage,Map<String,Integer> locations,Map<String,Integer> indices,
+                                    StringBuilder state,StringBuilder epilogue) {
+        StringBuilder body=new StringBuilder();
+        for(var d:stage.ordinary()) {
+            if(!d.storage.equals("out"))continue;
+            Integer location=locations.get(d.name);
+            if(location==null||location<0)continue;
+            if(indices!=null&&indices.getOrDefault(d.name,0)!=0)continue; // Second dual-source input: never stored.
+            String lhs,expression;
+            switch(d.type) {
+                case "vec4"->{lhs="%s.rgb";expression="vulkanmod_srgbDecode(%s.rgb)";}
+                case "vec3"->{lhs="%s";expression="vulkanmod_srgbDecode(%s)";}
+                case "vec2"->{lhs="%s";expression="vulkanmod_srgbDecode(vec3(%s,0.0)).xy";}
+                case "float"->{lhs="%s";expression="vulkanmod_srgbDecode(vec3(%s)).x";}
+                default->{continue;} // Integer outputs never target sRGB formats.
+            }
+            for(int k=0;k<d.count;k++) {
+                int slot=location+k;
+                if(slot>=32)break;
+                String ref=d.array?d.name+"["+k+"]":d.name;
+                body.append("if(((vulkanmod_SrgbRaw>>").append(slot).append("u)&1u)!=0u)")
+                        .append(String.format(lhs,ref)).append('=').append(String.format(expression,ref)).append(";\n");
+            }
+        }
+        if(body.length()==0)return;
+        state.append("layout(constant_id=").append(GlShaderSpecialization.SRGB_RAW)
+                .append(") const uint vulkanmod_SrgbRaw=0u;\n")
+                .append("vec3 vulkanmod_srgbDecode(vec3 c){c=clamp(c,0.0,1.0);")
+                .append("return mix(c/12.92,pow((c+0.055)/1.055,vec3(2.4)),step(vec3(0.04045),c));}\n");
+        epilogue.append(body);
     }
     private static int align(int value,int alignment) {return (value+alignment-1)/alignment*alignment;}
     private static int columns(String type){return type.matches("mat[234](?:x[234])?")?type.charAt(3)-'0':0;}
