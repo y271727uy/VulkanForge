@@ -39,6 +39,7 @@ import java.util.function.Consumer;
 @Mixin(value = ForgeLoadingOverlay.class, remap = false)
 public abstract class ForgeLoadingOverlayM {
     @Unique private static final ResourceLocation VULKANMOD$SNAPSHOT = new ResourceLocation("vulkanmod", "early_display_snapshot");
+    @Unique private static final ResourceLocation VULKANMOD$ANIMATION = new ResourceLocation("vulkanmod", "early_loading_animation");
     /** Frames the Vulkan window draws (hidden, then shown) before the early window goes away, so no blank frame shows. */
     @Unique private static final int VULKANMOD$SHOW_AFTER_FRAMES = 2;
     @Unique private static final int VULKANMOD$RETIRE_AFTER_FRAMES = 4;
@@ -61,6 +62,8 @@ public abstract class ForgeLoadingOverlayM {
     private void vulkanmod$addMojangLogoToEarlyContext(DisplayWindow window, int minecraftTextureId) {
         // Minecraft's texture id means nothing in the early window's own GL context under Vulkan.
         EarlyDisplayBridge.addMojangLogo(window, Minecraft.getInstance().getResourceManager());
+        // First moment the enabled resource packs can be read: a resource-pack early loading animation goes in now.
+        EarlyDisplayBridge.installResourcePackAnimation(window, Minecraft.getInstance().getResourceManager());
     }
 
     @Inject(method = {"render", "m_88315_"}, at = @At("HEAD"), cancellable = true, remap = false)
@@ -154,6 +157,9 @@ public abstract class ForgeLoadingOverlayM {
             this.minecraft.setOverlay(null);
             if (this.vulkanmod$snapshot != null) {
                 this.minecraft.getTextureManager().release(VULKANMOD$SNAPSHOT);
+                if (this.vulkanmod$snapshot.animation() != null) {
+                    this.minecraft.getTextureManager().release(VULKANMOD$ANIMATION);
+                }
                 this.vulkanmod$snapshot = null;
             }
         }
@@ -166,6 +172,9 @@ public abstract class ForgeLoadingOverlayM {
             return;
         }
         this.minecraft.getTextureManager().register(VULKANMOD$SNAPSHOT, new DynamicTexture(snapshot.image()));
+        if (snapshot.animation() != null) {
+            this.minecraft.getTextureManager().register(VULKANMOD$ANIMATION, new DynamicTexture(snapshot.animation().sheet()));
+        }
         this.vulkanmod$snapshot = snapshot;
     }
 
@@ -199,6 +208,22 @@ public abstract class ForgeLoadingOverlayM {
         guiGraphics.fill(right, top, fbWidth, bottom, background);
         guiGraphics.setColor(1.0F, 1.0F, 1.0F, fade);
         guiGraphics.blit(VULKANMOD$SNAPSHOT, left, top, right - left, bottom - top, 0.0F, 0.0F, texWidth, texHeight, texWidth, texHeight);
+        EarlyDisplayBridge.EarlyAnimation animation = s.animation();
+        if (animation != null) {
+            // Same place in the scene as in the early window, still advancing on the early window's clock.
+            float sx = (float)(right - left) / texWidth;
+            float sy = (float)(bottom - top) / texHeight;
+            int x0 = left + Math.round(animation.x0() * sx);
+            int y0 = top + Math.round(animation.y0() * sy);
+            int x1 = left + Math.round(animation.x1() * sx);
+            int y1 = top + Math.round(animation.y1() * sy);
+            int frame = animation.frameAt(System.nanoTime());
+            int u = (frame % animation.columns()) * animation.frameWidth();
+            int v = (frame / animation.columns()) * animation.frameHeight();
+            guiGraphics.blit(VULKANMOD$ANIMATION, x0, y0, x1 - x0, y1 - y0, u, v,
+                    animation.frameWidth(), animation.frameHeight(),
+                    animation.sheet().getWidth(), animation.sheet().getHeight());
+        }
         guiGraphics.setColor(1.0F, 1.0F, 1.0F, 1.0F);
         guiGraphics.flush();
         guiGraphics.pose().popPose();

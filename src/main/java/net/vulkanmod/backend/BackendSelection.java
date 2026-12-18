@@ -16,7 +16,7 @@ import java.util.Properties;
  * Cold backend switch.
  * <p>
  * The backend is resolved once per launch, before any mixin is applied, from (highest priority first):
- * the {@code -Dvulkanmod.backend=vulkan|opengl} JVM property, {@code config/vulkanmod_backend.properties},
+ * the {@code -Dvulkanmod.backend=vulkan|opengl} JVM property, {@code config/vulkanmod/backend.properties},
  * then the default {@link RenderBackend#OPENGL}. Changing the selection only writes the file; the running
  * session keeps its backend until the game is restarted.
  * <p>
@@ -29,9 +29,9 @@ import java.util.Properties;
  * before the game classes are transformed.
  */
 public final class BackendSelection {
-    public static final String FILE_NAME = "vulkanmod_backend.properties";
+    public static final String FILE_NAME = net.vulkanmod.config.ConfigPaths.BACKEND;
     public static final String SYSTEM_PROPERTY = "vulkanmod.backend";
-    public static final String VULKAN_INIT_MARKER = "vulkanmod_vulkan_init.marker";
+    public static final String VULKAN_INIT_MARKER = net.vulkanmod.config.ConfigPaths.VULKAN_INIT_MARKER;
     private static final String KEY = "backend";
     private static final RenderBackend DEFAULT = RenderBackend.OPENGL;
     private static final Logger LOGGER = LogManager.getLogger("VulkanMod");
@@ -210,11 +210,11 @@ public final class BackendSelection {
     }
 
     private static Path file() {
-        return configDir().resolve(FILE_NAME);
+        return net.vulkanmod.config.ConfigPaths.backend(configDir());
     }
 
     private static Path marker() {
-        return configDir().resolve(VULKAN_INIT_MARKER);
+        return net.vulkanmod.config.ConfigPaths.vulkanInitMarker(configDir());
     }
 
     private static Path configDir() {

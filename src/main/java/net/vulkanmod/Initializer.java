@@ -25,7 +25,7 @@ public final class Initializer {
 		}
 
 		if (CONFIG == null) {
-			CONFIG = loadConfig(configDir.resolve("vulkanmod_settings.json"));
+			CONFIG = loadConfig(net.vulkanmod.config.ConfigPaths.settings(configDir));
 		}
 	}
 
@@ -46,7 +46,7 @@ public final class Initializer {
 		VideoModeManager.init();
 
 		if (CONFIG == null) {
-			CONFIG = loadConfig(configDir.resolve("vulkanmod_settings.json"));
+			CONFIG = loadConfig(net.vulkanmod.config.ConfigPaths.settings(configDir));
 		}
 		CONFIG.refreshDefaultVideoModeIfNeeded();
 		LOGGER.info("VulkanMod configuration loaded");

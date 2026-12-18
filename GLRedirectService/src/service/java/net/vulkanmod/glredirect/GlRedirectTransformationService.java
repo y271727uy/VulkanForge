@@ -44,6 +44,13 @@ public final class GlRedirectTransformationService implements ITransformationSer
 
     @Override
     public void onLoad(IEnvironment env, Set<String> otherServices) {
+        // Runs right after Forge opens its early window and before that window paints, so a configured animation
+        // replaces the anvil from the first frame. Kept apart so a missing early-display class cannot fail the service.
+        try {
+            EarlyLoadingAnimation.start();
+        } catch (Throwable t) {
+            LOGGER.warn("Early loading animation unavailable", t);
+        }
     }
 
     @Override

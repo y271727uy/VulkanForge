@@ -34,7 +34,7 @@ final class DefaultExtensionContextFactory implements ExtensionContextFactory {
     public ExtensionContext create(ExtensionMetadata metadata, VulkanModEventsImpl events, Path configDirectory) {
         ExtensionLogger logger = new Log4jExtensionLogger(net.vulkanmod.Initializer.LOGGER);
         VulkanAccess vulkan = new VulkanAccessImpl();
-        Path addonConfigDirectory = configDirectory.resolve("vulkanmod-addons")
+        Path addonConfigDirectory = net.vulkanmod.config.ConfigPaths.addons(configDirectory)
                 .resolve(metadata.id()).toAbsolutePath().normalize();
         return new DefaultExtensionContext(
                 metadata,

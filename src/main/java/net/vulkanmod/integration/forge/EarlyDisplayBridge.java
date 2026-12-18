@@ -157,8 +157,114 @@ public final class EarlyDisplayBridge {
         }
     }
 
-    /** Pixels of the early window's scene framebuffer, top row first, plus the layout data needed to place it. */
-    public record SceneSnapshot(NativeImage image, int sceneWidth, int sceneHeight, int sceneScale, int backgroundArgb) {
+    /**
+     * Pixels of the early window's scene framebuffer, top row first, plus the layout data needed to place it. When a
+     * custom early loading animation is shown, it is left out of {@code image} and described by {@code animation},
+     * so the Vulkan window can keep it moving while the scene fades.
+     */
+    public record SceneSnapshot(NativeImage image, int sceneWidth, int sceneHeight, int sceneScale, int backgroundArgb,
+                                @org.jetbrains.annotations.Nullable EarlyAnimation animation) {
+    }
+
+    /**
+     * The custom early loading animation (see the GL redirect service's {@code EarlyLoadingAnimation}): its sprite
+     * sheet, grid, timing, and where it sits in the early framebuffer ({@code x0..y1}, framebuffer pixels).
+     */
+    public record EarlyAnimation(NativeImage sheet, int frameWidth, int frameHeight, int frames, int columns,
+                                 int frametimeMs, long startNanos, float x0, float y0, float x1, float y1) {
+        public int frameAt(long nanos) {
+            long elapsedMs = Math.max(0L, (nanos - startNanos) / 1_000_000L);
+            return (int)((elapsedMs / frametimeMs) % frames);
+        }
+    }
+
+    private static final String ANIMATION_CLASS = "net.vulkanmod.glredirect.EarlyLoadingAnimation";
+    private static Class<?> animationClass;
+    private static boolean animationClassLooked;
+
+    /**
+     * The service-layer animation class. The game is not compiled against the service, so it is found in
+     * ModLauncher's SERVICE layer; null when the GL redirect service is not installed.
+     */
+    private static Class<?> animationClass() {
+        if (!animationClassLooked) {
+            animationClassLooked = true;
+            try {
+                var layer = cpw.mods.modlauncher.Launcher.INSTANCE.findLayerManager()
+                        .flatMap(m -> m.getLayer(cpw.mods.modlauncher.api.IModuleLayerManager.Layer.SERVICE))
+                        .orElse(null);
+                if (layer != null) {
+                    for (Module module : layer.modules()) {
+                        if (module.getPackages().contains("net.vulkanmod.glredirect") && module.getClassLoader() != null) {
+                            animationClass = Class.forName(ANIMATION_CLASS, true, module.getClassLoader());
+                            break;
+                        }
+                    }
+                }
+            } catch (Throwable t) {
+                LOGGER.debug("Early loading animation support unavailable", t);
+            }
+        }
+        return animationClass;
+    }
+
+    private static Object callAnimation(String method, Class<?>[] types, Object... args) {
+        Class<?> owner = animationClass();
+        if (owner == null) {
+            return null;
+        }
+        try {
+            return owner.getMethod(method, types).invoke(null, args);
+        } catch (Throwable t) {
+            LOGGER.debug("Early loading animation call {} failed", method, t);
+            return null;
+        }
+    }
+
+    /**
+     * Installs the early loading animation from the enabled resource packs, when the config names a resource location
+     * (a file image is installed by the service before the early window's first frame). Until this runs the early
+     * window shows Forge's anvil.
+     */
+    public static void installResourcePackAnimation(DisplayWindow displayWindow, ResourceManager resources) {
+        Object image = callAnimation("resourcePackImage", new Class<?>[0]);
+        if (!(image instanceof String location)) {
+            return;
+        }
+        ResourceLocation id = ResourceLocation.tryParse(location);
+        if (id == null) {
+            LOGGER.warn("Early loading animation image {} is not a valid resource location", location);
+            return;
+        }
+        byte[] png;
+        try (InputStream in = resources.open(id)) {
+            png = in.readAllBytes();
+        } catch (Exception e) {
+            LOGGER.warn("Early loading animation {} is not in any enabled resource pack; keeping Forge's anvil", location);
+            return;
+        }
+        callAnimation("installResourcePackImage", new Class<?>[]{Object.class, byte[].class}, displayWindow, png);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static EarlyAnimation activeAnimation() {
+        if (!(callAnimation("activeInfo", new Class<?>[0]) instanceof java.util.Map<?, ?> info)) {
+            return null;
+        }
+        try {
+            float[] rect = (float[]) info.get("rect");
+            if (rect[2] <= rect[0] || rect[3] <= rect[1]) {
+                return null; // never drawn yet
+            }
+            // Not read(byte[]): that copies the whole file onto LWJGL's 64 KB MemoryStack; the stream path uses the heap.
+            NativeImage sheet = NativeImage.read(new java.io.ByteArrayInputStream((byte[]) info.get("png")));
+            return new EarlyAnimation(sheet, (Integer) info.get("frame_width"), (Integer) info.get("frame_height"),
+                    (Integer) info.get("frames"), (Integer) info.get("columns"), (Integer) info.get("frametime_ms"),
+                    (Long) info.get("start_nanos"), rect[0], rect[1], rect[2], rect[3]);
+        } catch (Exception | OutOfMemoryError e) {
+            LOGGER.warn("Unable to carry the early loading animation into the fade-out", e);
+            return null;
+        }
     }
 
     /**
@@ -181,13 +287,23 @@ public final class EarlyDisplayBridge {
             ByteBuffer pixels = MemoryUtil.memAlloc(width * height * 4);
             try {
                 renderScheduler(displayWindow).submit(() -> {
+                    boolean detached = false;
                     try {
                         GLFW.glfwMakeContextCurrent(window);
+                        // A custom animation keeps moving in the Vulkan window, drawn over the snapshot, so the
+                        // snapshot is repainted without it. The window itself still shows it until it is retired.
+                        detached = Boolean.TRUE.equals(callAnimation("detach", new Class<?>[]{Object.class}, displayWindow));
+                        if (detached) {
+                            displayWindow.render(255);
+                        }
                         GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, texture);
                         GL11C.glPixelStorei(GL11C.GL_PACK_ALIGNMENT, 4);
                         GL11C.glGetTexImage(GL11C.GL_TEXTURE_2D, 0, GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE, pixels);
                         GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, 0);
                     } finally {
+                        if (detached) {
+                            callAnimation("reattach", new Class<?>[]{Object.class}, displayWindow);
+                        }
                         GLFW.glfwMakeContextCurrent(0L);
                     }
                 }).get(SHUTDOWN_TIMEOUT_MS, TimeUnit.MILLISECONDS);
@@ -199,7 +315,7 @@ public final class EarlyDisplayBridge {
                         image.setPixelRGBA(x, y, pixels.getInt((y * width + x) * 4));
                     }
                 }
-                return new SceneSnapshot(image, sceneWidth, sceneHeight, sceneScale, backgroundArgb);
+                return new SceneSnapshot(image, sceneWidth, sceneHeight, sceneScale, backgroundArgb, activeAnimation());
             } finally {
                 MemoryUtil.memFree(pixels);
             }

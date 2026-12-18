@@ -42,7 +42,14 @@ dependencies {
             cachedJar('net.minecraftforge', 'forgespi', '7.0.1'),
             cachedJar('org.ow2.asm', 'asm', '9.8'),
             cachedJar('org.ow2.asm', 'asm-tree', '9.8'),
-            cachedJar('org.apache.logging.log4j', 'log4j-api', '2.19.0'))
+            cachedJar('org.apache.logging.log4j', 'log4j-api', '2.19.0'),
+            // Early loading animation (EarlyLoadingAnimation): Forge's early window and the LWJGL it runs on, both
+            // provided by the BOOT layer at runtime.
+            cachedJar('net.minecraftforge', 'fmlearlydisplay', '1.20.1-47.4.10'),
+            cachedJar('org.lwjgl', 'lwjgl', '3.3.1'),
+            cachedJar('org.lwjgl', 'lwjgl-glfw', '3.3.1'),
+            cachedJar('org.lwjgl', 'lwjgl-opengl', '3.3.1'),
+            cachedJar('org.lwjgl', 'lwjgl-stb', '3.3.1'))
 }
 
 tasks.named('jar', Jar).configure {
