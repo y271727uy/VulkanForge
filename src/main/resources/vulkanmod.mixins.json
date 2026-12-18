@@ -13,6 +13,7 @@
     "compatibility.ChlorideForgeEventsMixin",
     "compatibility.ChlorideIrisShadersMixin",
     "compatibility.ChlorideOptionLifecycleMixin",
+    "compatibility.SodiumExtraEventsMixin",
     "compatibility.ImmediatelyFastForgeMixin",
     "compatibility.acceleratedrendering.AcceleratedRenderingAvailabilityMixin",
     "compatibility.acceleratedrendering.AcceleratedRenderingLoginNoticeMixin",

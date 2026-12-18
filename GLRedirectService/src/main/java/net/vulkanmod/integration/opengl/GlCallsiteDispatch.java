@@ -379,29 +379,42 @@ public final class GlCallsiteDispatch {
             java.util.Map.entry("glTextureSubImage2D", new Counters()),
             java.util.Map.entry("glTranslated", new Counters()),
             java.util.Map.entry("glTranslatef", new Counters()),
+            java.util.Map.entry("glUniform1dv", new Counters()),
             java.util.Map.entry("glUniform1fv", new Counters()),
             java.util.Map.entry("glUniform1iv", new Counters()),
             java.util.Map.entry("glUniform1ui", new Counters()),
             java.util.Map.entry("glUniform1uiv", new Counters()),
+            java.util.Map.entry("glUniform2dv", new Counters()),
             java.util.Map.entry("glUniform2fv", new Counters()),
             java.util.Map.entry("glUniform2iv", new Counters()),
             java.util.Map.entry("glUniform2ui", new Counters()),
             java.util.Map.entry("glUniform2uiv", new Counters()),
+            java.util.Map.entry("glUniform3dv", new Counters()),
             java.util.Map.entry("glUniform3fv", new Counters()),
             java.util.Map.entry("glUniform3iv", new Counters()),
             java.util.Map.entry("glUniform3ui", new Counters()),
             java.util.Map.entry("glUniform3uiv", new Counters()),
+            java.util.Map.entry("glUniform4dv", new Counters()),
             java.util.Map.entry("glUniform4fv", new Counters()),
             java.util.Map.entry("glUniform4iv", new Counters()),
             java.util.Map.entry("glUniform4ui", new Counters()),
             java.util.Map.entry("glUniform4uiv", new Counters()),
             java.util.Map.entry("glUniformBlockBinding", new Counters()),
+            java.util.Map.entry("glUniformMatrix2dv", new Counters()),
+            java.util.Map.entry("glUniformMatrix2x3dv", new Counters()),
             java.util.Map.entry("glUniformMatrix2x3fv", new Counters()),
+            java.util.Map.entry("glUniformMatrix2x4dv", new Counters()),
             java.util.Map.entry("glUniformMatrix2x4fv", new Counters()),
+            java.util.Map.entry("glUniformMatrix3dv", new Counters()),
             java.util.Map.entry("glUniformMatrix3fv", new Counters()),
+            java.util.Map.entry("glUniformMatrix3x2dv", new Counters()),
             java.util.Map.entry("glUniformMatrix3x2fv", new Counters()),
+            java.util.Map.entry("glUniformMatrix3x4dv", new Counters()),
             java.util.Map.entry("glUniformMatrix3x4fv", new Counters()),
+            java.util.Map.entry("glUniformMatrix4dv", new Counters()),
+            java.util.Map.entry("glUniformMatrix4x2dv", new Counters()),
             java.util.Map.entry("glUniformMatrix4x2fv", new Counters()),
+            java.util.Map.entry("glUniformMatrix4x3dv", new Counters()),
             java.util.Map.entry("glUniformMatrix4x3fv", new Counters()),
             java.util.Map.entry("glUnmapBuffer", new Counters()),
             java.util.Map.entry("glUnmapNamedBuffer", new Counters()),
@@ -628,26 +641,39 @@ public final class GlCallsiteDispatch {
             java.util.Map.entry("nglTexSubImage1D", new Counters()),
             java.util.Map.entry("nglTexSubImage2D", new Counters()),
             java.util.Map.entry("nglTexSubImage3D", new Counters()),
+            java.util.Map.entry("nglUniform1dv", new Counters()),
             java.util.Map.entry("nglUniform1fv", new Counters()),
             java.util.Map.entry("nglUniform1iv", new Counters()),
             java.util.Map.entry("nglUniform1uiv", new Counters()),
+            java.util.Map.entry("nglUniform2dv", new Counters()),
             java.util.Map.entry("nglUniform2fv", new Counters()),
             java.util.Map.entry("nglUniform2iv", new Counters()),
             java.util.Map.entry("nglUniform2uiv", new Counters()),
+            java.util.Map.entry("nglUniform3dv", new Counters()),
             java.util.Map.entry("nglUniform3fv", new Counters()),
             java.util.Map.entry("nglUniform3iv", new Counters()),
             java.util.Map.entry("nglUniform3uiv", new Counters()),
+            java.util.Map.entry("nglUniform4dv", new Counters()),
             java.util.Map.entry("nglUniform4fv", new Counters()),
             java.util.Map.entry("nglUniform4iv", new Counters()),
             java.util.Map.entry("nglUniform4uiv", new Counters()),
+            java.util.Map.entry("nglUniformMatrix2dv", new Counters()),
             java.util.Map.entry("nglUniformMatrix2fv", new Counters()),
+            java.util.Map.entry("nglUniformMatrix2x3dv", new Counters()),
             java.util.Map.entry("nglUniformMatrix2x3fv", new Counters()),
+            java.util.Map.entry("nglUniformMatrix2x4dv", new Counters()),
             java.util.Map.entry("nglUniformMatrix2x4fv", new Counters()),
+            java.util.Map.entry("nglUniformMatrix3dv", new Counters()),
             java.util.Map.entry("nglUniformMatrix3fv", new Counters()),
+            java.util.Map.entry("nglUniformMatrix3x2dv", new Counters()),
             java.util.Map.entry("nglUniformMatrix3x2fv", new Counters()),
+            java.util.Map.entry("nglUniformMatrix3x4dv", new Counters()),
             java.util.Map.entry("nglUniformMatrix3x4fv", new Counters()),
+            java.util.Map.entry("nglUniformMatrix4dv", new Counters()),
             java.util.Map.entry("nglUniformMatrix4fv", new Counters()),
+            java.util.Map.entry("nglUniformMatrix4x2dv", new Counters()),
             java.util.Map.entry("nglUniformMatrix4x2fv", new Counters()),
+            java.util.Map.entry("nglUniformMatrix4x3dv", new Counters()),
             java.util.Map.entry("nglUniformMatrix4x3fv", new Counters()),
             java.util.Map.entry("nglVertexArrayVertexBuffers", new Counters()),
             java.util.Map.entry("nglVertexAttrib1dv", new Counters()),
@@ -1056,6 +1082,162 @@ public final class GlCallsiteDispatch {
 
     public static void glUniformMatrix2fv(int p0, boolean p1, float[] p2) {
         runService("glUniformMatrix2fv", () -> GlCoreFunctions.glUniformMatrix2fv(p0, p1, p2));
+    }
+
+    public static void nglUniform1dv(int p0, int p1, long p2) {
+        runService("nglUniform1dv", () -> GlCoreFunctions.nglUniform1dv(p0, p1, p2));
+    }
+
+    public static void glUniform1dv(int p0, java.nio.DoubleBuffer p1) {
+        runService("glUniform1dv", () -> GlCoreFunctions.glUniform1dv(p0, p1));
+    }
+
+    public static void glUniform1dv(int p0, double[] p1) {
+        runService("glUniform1dv", () -> GlCoreFunctions.glUniform1dv(p0, p1));
+    }
+
+    public static void nglUniform2dv(int p0, int p1, long p2) {
+        runService("nglUniform2dv", () -> GlCoreFunctions.nglUniform2dv(p0, p1, p2));
+    }
+
+    public static void glUniform2dv(int p0, java.nio.DoubleBuffer p1) {
+        runService("glUniform2dv", () -> GlCoreFunctions.glUniform2dv(p0, p1));
+    }
+
+    public static void glUniform2dv(int p0, double[] p1) {
+        runService("glUniform2dv", () -> GlCoreFunctions.glUniform2dv(p0, p1));
+    }
+
+    public static void nglUniform3dv(int p0, int p1, long p2) {
+        runService("nglUniform3dv", () -> GlCoreFunctions.nglUniform3dv(p0, p1, p2));
+    }
+
+    public static void glUniform3dv(int p0, java.nio.DoubleBuffer p1) {
+        runService("glUniform3dv", () -> GlCoreFunctions.glUniform3dv(p0, p1));
+    }
+
+    public static void glUniform3dv(int p0, double[] p1) {
+        runService("glUniform3dv", () -> GlCoreFunctions.glUniform3dv(p0, p1));
+    }
+
+    public static void nglUniform4dv(int p0, int p1, long p2) {
+        runService("nglUniform4dv", () -> GlCoreFunctions.nglUniform4dv(p0, p1, p2));
+    }
+
+    public static void glUniform4dv(int p0, java.nio.DoubleBuffer p1) {
+        runService("glUniform4dv", () -> GlCoreFunctions.glUniform4dv(p0, p1));
+    }
+
+    public static void glUniform4dv(int p0, double[] p1) {
+        runService("glUniform4dv", () -> GlCoreFunctions.glUniform4dv(p0, p1));
+    }
+
+    public static void nglUniformMatrix2dv(int p0, int p1, boolean p2, long p3) {
+        runService("nglUniformMatrix2dv", () -> GlCoreFunctions.nglUniformMatrix2dv(p0, p1, p2, p3));
+    }
+
+    public static void glUniformMatrix2dv(int p0, boolean p1, java.nio.DoubleBuffer p2) {
+        runService("glUniformMatrix2dv", () -> GlCoreFunctions.glUniformMatrix2dv(p0, p1, p2));
+    }
+
+    public static void glUniformMatrix2dv(int p0, boolean p1, double[] p2) {
+        runService("glUniformMatrix2dv", () -> GlCoreFunctions.glUniformMatrix2dv(p0, p1, p2));
+    }
+
+    public static void nglUniformMatrix3dv(int p0, int p1, boolean p2, long p3) {
+        runService("nglUniformMatrix3dv", () -> GlCoreFunctions.nglUniformMatrix3dv(p0, p1, p2, p3));
+    }
+
+    public static void glUniformMatrix3dv(int p0, boolean p1, java.nio.DoubleBuffer p2) {
+        runService("glUniformMatrix3dv", () -> GlCoreFunctions.glUniformMatrix3dv(p0, p1, p2));
+    }
+
+    public static void glUniformMatrix3dv(int p0, boolean p1, double[] p2) {
+        runService("glUniformMatrix3dv", () -> GlCoreFunctions.glUniformMatrix3dv(p0, p1, p2));
+    }
+
+    public static void nglUniformMatrix4dv(int p0, int p1, boolean p2, long p3) {
+        runService("nglUniformMatrix4dv", () -> GlCoreFunctions.nglUniformMatrix4dv(p0, p1, p2, p3));
+    }
+
+    public static void glUniformMatrix4dv(int p0, boolean p1, java.nio.DoubleBuffer p2) {
+        runService("glUniformMatrix4dv", () -> GlCoreFunctions.glUniformMatrix4dv(p0, p1, p2));
+    }
+
+    public static void glUniformMatrix4dv(int p0, boolean p1, double[] p2) {
+        runService("glUniformMatrix4dv", () -> GlCoreFunctions.glUniformMatrix4dv(p0, p1, p2));
+    }
+
+    public static void nglUniformMatrix2x3dv(int p0, int p1, boolean p2, long p3) {
+        runService("nglUniformMatrix2x3dv", () -> GlCoreFunctions.nglUniformMatrix2x3dv(p0, p1, p2, p3));
+    }
+
+    public static void glUniformMatrix2x3dv(int p0, boolean p1, java.nio.DoubleBuffer p2) {
+        runService("glUniformMatrix2x3dv", () -> GlCoreFunctions.glUniformMatrix2x3dv(p0, p1, p2));
+    }
+
+    public static void glUniformMatrix2x3dv(int p0, boolean p1, double[] p2) {
+        runService("glUniformMatrix2x3dv", () -> GlCoreFunctions.glUniformMatrix2x3dv(p0, p1, p2));
+    }
+
+    public static void nglUniformMatrix3x2dv(int p0, int p1, boolean p2, long p3) {
+        runService("nglUniformMatrix3x2dv", () -> GlCoreFunctions.nglUniformMatrix3x2dv(p0, p1, p2, p3));
+    }
+
+    public static void glUniformMatrix3x2dv(int p0, boolean p1, java.nio.DoubleBuffer p2) {
+        runService("glUniformMatrix3x2dv", () -> GlCoreFunctions.glUniformMatrix3x2dv(p0, p1, p2));
+    }
+
+    public static void glUniformMatrix3x2dv(int p0, boolean p1, double[] p2) {
+        runService("glUniformMatrix3x2dv", () -> GlCoreFunctions.glUniformMatrix3x2dv(p0, p1, p2));
+    }
+
+    public static void nglUniformMatrix2x4dv(int p0, int p1, boolean p2, long p3) {
+        runService("nglUniformMatrix2x4dv", () -> GlCoreFunctions.nglUniformMatrix2x4dv(p0, p1, p2, p3));
+    }
+
+    public static void glUniformMatrix2x4dv(int p0, boolean p1, java.nio.DoubleBuffer p2) {
+        runService("glUniformMatrix2x4dv", () -> GlCoreFunctions.glUniformMatrix2x4dv(p0, p1, p2));
+    }
+
+    public static void glUniformMatrix2x4dv(int p0, boolean p1, double[] p2) {
+        runService("glUniformMatrix2x4dv", () -> GlCoreFunctions.glUniformMatrix2x4dv(p0, p1, p2));
+    }
+
+    public static void nglUniformMatrix4x2dv(int p0, int p1, boolean p2, long p3) {
+        runService("nglUniformMatrix4x2dv", () -> GlCoreFunctions.nglUniformMatrix4x2dv(p0, p1, p2, p3));
+    }
+
+    public static void glUniformMatrix4x2dv(int p0, boolean p1, java.nio.DoubleBuffer p2) {
+        runService("glUniformMatrix4x2dv", () -> GlCoreFunctions.glUniformMatrix4x2dv(p0, p1, p2));
+    }
+
+    public static void glUniformMatrix4x2dv(int p0, boolean p1, double[] p2) {
+        runService("glUniformMatrix4x2dv", () -> GlCoreFunctions.glUniformMatrix4x2dv(p0, p1, p2));
+    }
+
+    public static void nglUniformMatrix3x4dv(int p0, int p1, boolean p2, long p3) {
+        runService("nglUniformMatrix3x4dv", () -> GlCoreFunctions.nglUniformMatrix3x4dv(p0, p1, p2, p3));
+    }
+
+    public static void glUniformMatrix3x4dv(int p0, boolean p1, java.nio.DoubleBuffer p2) {
+        runService("glUniformMatrix3x4dv", () -> GlCoreFunctions.glUniformMatrix3x4dv(p0, p1, p2));
+    }
+
+    public static void glUniformMatrix3x4dv(int p0, boolean p1, double[] p2) {
+        runService("glUniformMatrix3x4dv", () -> GlCoreFunctions.glUniformMatrix3x4dv(p0, p1, p2));
+    }
+
+    public static void nglUniformMatrix4x3dv(int p0, int p1, boolean p2, long p3) {
+        runService("nglUniformMatrix4x3dv", () -> GlCoreFunctions.nglUniformMatrix4x3dv(p0, p1, p2, p3));
+    }
+
+    public static void glUniformMatrix4x3dv(int p0, boolean p1, java.nio.DoubleBuffer p2) {
+        runService("glUniformMatrix4x3dv", () -> GlCoreFunctions.glUniformMatrix4x3dv(p0, p1, p2));
+    }
+
+    public static void glUniformMatrix4x3dv(int p0, boolean p1, double[] p2) {
+        runService("glUniformMatrix4x3dv", () -> GlCoreFunctions.glUniformMatrix4x3dv(p0, p1, p2));
     }
 
     public static void glUniformMatrix3fv(int p0, boolean p1, float[] p2) {

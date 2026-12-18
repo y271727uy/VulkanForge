@@ -223,7 +223,8 @@ final class EmbeddiumOptionPages {
 
     /** Mods whose rendering mixins OpenGlOnlyMixinGate cancels under Vulkan, so their Embeddium options do nothing. */
     private static final java.util.Set<String> OPENGL_ONLY_ADDONS = java.util.Set.of(
-            "chloride", "flerovium", "acceleratedrendering");
+            "chloride", "flerovium", "acceleratedrendering",
+            "embeddium_extra", "rubidium_extra", "sodium-extra", "sodium_extra", "sodiumextra");
 
     static void disableAddonOptions(OptionPage page) {
         if (!BackendSelection.isVulkan()) return;
@@ -232,7 +233,8 @@ final class EmbeddiumOptionPages {
             String optionMod = option.getId() == null ? "" : option.getId().getModId();
             String storage = option.getStorage().getClass().getName();
             if (OPENGL_ONLY_ADDONS.contains(pageMod) || OPENGL_ONLY_ADDONS.contains(optionMod)
-                    || storage.startsWith("me.srrapero720.chloride.")) {
+                    || storage.startsWith("me.srrapero720.chloride.")
+                    || storage.startsWith("me.flashyreese.mods.sodiumextra.")) {
                 markUnavailable(option);
             }
         }

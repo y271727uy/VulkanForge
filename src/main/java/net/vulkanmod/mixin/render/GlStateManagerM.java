@@ -838,6 +838,9 @@ public class GlStateManagerM {
     @Overwrite(remap = false)
     public static void _glUniform1(int location, IntBuffer values) {
         RenderSystem.assertOnRenderThread();
+        if (net.vulkanmod.integration.opengl.GlUniformUploadCapture.isActive()) {
+            net.vulkanmod.integration.opengl.GlUniformUploadCapture.writeInts(values);
+        }
     }
 
     /**
@@ -847,6 +850,9 @@ public class GlStateManagerM {
     @Overwrite(remap = false)
     public static void _glUniform1i(int location, int value) {
         RenderSystem.assertOnRenderThread();
+        if (net.vulkanmod.integration.opengl.GlUniformUploadCapture.isActive()) {
+            net.vulkanmod.integration.opengl.GlUniformUploadCapture.writeInts(new int[]{value});
+        }
     }
 
     /**
@@ -856,6 +862,9 @@ public class GlStateManagerM {
     @Overwrite(remap = false)
     public static void _glUniform1(int location, FloatBuffer values) {
         RenderSystem.assertOnRenderThread();
+        if (net.vulkanmod.integration.opengl.GlUniformUploadCapture.isActive()) {
+            net.vulkanmod.integration.opengl.GlUniformUploadCapture.writeFloats(values);
+        }
     }
 
     /**
@@ -865,6 +874,9 @@ public class GlStateManagerM {
     @Overwrite(remap = false)
     public static void _glUniform2(int location, IntBuffer values) {
         RenderSystem.assertOnRenderThread();
+        if (net.vulkanmod.integration.opengl.GlUniformUploadCapture.isActive()) {
+            net.vulkanmod.integration.opengl.GlUniformUploadCapture.writeInts(values);
+        }
     }
 
     /**
@@ -874,6 +886,9 @@ public class GlStateManagerM {
     @Overwrite(remap = false)
     public static void _glUniform2(int location, FloatBuffer values) {
         RenderSystem.assertOnRenderThread();
+        if (net.vulkanmod.integration.opengl.GlUniformUploadCapture.isActive()) {
+            net.vulkanmod.integration.opengl.GlUniformUploadCapture.writeFloats(values);
+        }
     }
 
     /**
@@ -883,6 +898,9 @@ public class GlStateManagerM {
     @Overwrite(remap = false)
     public static void _glUniform3(int location, IntBuffer values) {
         RenderSystem.assertOnRenderThread();
+        if (net.vulkanmod.integration.opengl.GlUniformUploadCapture.isActive()) {
+            net.vulkanmod.integration.opengl.GlUniformUploadCapture.writeInts(values);
+        }
     }
 
     /**
@@ -892,6 +910,9 @@ public class GlStateManagerM {
     @Overwrite(remap = false)
     public static void _glUniform3(int location, FloatBuffer values) {
         RenderSystem.assertOnRenderThread();
+        if (net.vulkanmod.integration.opengl.GlUniformUploadCapture.isActive()) {
+            net.vulkanmod.integration.opengl.GlUniformUploadCapture.writeFloats(values);
+        }
     }
 
     /**
@@ -901,6 +922,9 @@ public class GlStateManagerM {
     @Overwrite(remap = false)
     public static void _glUniform4(int location, IntBuffer values) {
         RenderSystem.assertOnRenderThread();
+        if (net.vulkanmod.integration.opengl.GlUniformUploadCapture.isActive()) {
+            net.vulkanmod.integration.opengl.GlUniformUploadCapture.writeInts(values);
+        }
     }
 
     /**
@@ -910,6 +934,9 @@ public class GlStateManagerM {
     @Overwrite(remap = false)
     public static void _glUniform4(int location, FloatBuffer values) {
         RenderSystem.assertOnRenderThread();
+        if (net.vulkanmod.integration.opengl.GlUniformUploadCapture.isActive()) {
+            net.vulkanmod.integration.opengl.GlUniformUploadCapture.writeFloats(values);
+        }
     }
 
     /**
@@ -919,6 +946,9 @@ public class GlStateManagerM {
     @Overwrite(remap = false)
     public static void _glUniformMatrix2(int location, boolean transpose, FloatBuffer values) {
         RenderSystem.assertOnRenderThread();
+        if (net.vulkanmod.integration.opengl.GlUniformUploadCapture.isActive()) {
+            net.vulkanmod.integration.opengl.GlUniformUploadCapture.writeMatrix(2, 2, transpose, values);
+        }
     }
 
     /**
@@ -928,6 +958,9 @@ public class GlStateManagerM {
     @Overwrite(remap = false)
     public static void _glUniformMatrix3(int location, boolean transpose, FloatBuffer values) {
         RenderSystem.assertOnRenderThread();
+        if (net.vulkanmod.integration.opengl.GlUniformUploadCapture.isActive()) {
+            net.vulkanmod.integration.opengl.GlUniformUploadCapture.writeMatrix(3, 3, transpose, values);
+        }
     }
 
     /**
@@ -937,6 +970,9 @@ public class GlStateManagerM {
     @Overwrite(remap = false)
     public static void _glUniformMatrix4(int location, boolean transpose, FloatBuffer values) {
         RenderSystem.assertOnRenderThread();
+        if (net.vulkanmod.integration.opengl.GlUniformUploadCapture.isActive()) {
+            net.vulkanmod.integration.opengl.GlUniformUploadCapture.writeMatrix(4, 4, transpose, values);
+        }
     }
 
     /**

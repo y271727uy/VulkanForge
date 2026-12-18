@@ -9,6 +9,7 @@ import org.lwjgl.system.MemoryUtil;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
+import java.nio.DoubleBuffer;
 import java.nio.FloatBuffer;
 import org.lwjgl.PointerBuffer;
 import net.vulkanmod.integration.opengl.shader.GlProgramQueries;
@@ -231,18 +232,21 @@ public final class GlProgramRuntime {
     private static int locationValue(java.util.function.IntSupplier query) {
         try{return query.getAsInt();}catch(GlShaderProgramStore.ApiException failure){VRenderSystem.getCompatState().errors().record(failure.errorCode());return -1;}
     }
-    public static void uniformFloat(int l,int c,float[] v){programMutation(()->GlUniformFunctions.scalarFloat(store(),l,c,v));}
-    public static void uniformInt(int l,int c,int[] v){programMutation(()->GlUniformFunctions.scalarInteger(store(),l,c,v,false));}
-    public static void uniformUInt(int l,int c,int[] v){programMutation(()->GlUniformFunctions.scalarInteger(store(),l,c,v,true));}
-    public static void uniformFloats(int l,int c,FloatBuffer v){programMutation(()->GlUniformFunctions.floats(store(),l,c,v));}
-    public static void uniformFloats(int l,int c,float[] v){programMutation(()->GlUniformFunctions.floats(store(),l,c,v));}
-    public static void uniformFloats(int l,int c,int count,long v){programMutation(()->GlUniformFunctions.floats(store(),l,c,count,v));}
-    public static void uniformInts(int l,int c,IntBuffer v){programMutation(()->GlUniformFunctions.integers(store(),l,c,v,false));}
-    public static void uniformInts(int l,int c,int[] v){programMutation(()->GlUniformFunctions.integers(store(),l,c,v,false));}
-    public static void uniformInts(int l,int c,int count,long v){programMutation(()->GlUniformFunctions.integers(store(),l,c,count,v,false));}
-    public static void uniformUInts(int l,int c,IntBuffer v){programMutation(()->GlUniformFunctions.integers(store(),l,c,v,true));}
-    public static void uniformUInts(int l,int c,int[] v){programMutation(()->GlUniformFunctions.integers(store(),l,c,v,true));}
-    public static void uniformUInts(int l,int c,int count,long v){programMutation(()->GlUniformFunctions.integers(store(),l,c,count,v,true));}
+    public static void uniformFloat(int l,int c,float[] v){if(GlUniformUploadCapture.isActive()){GlUniformUploadCapture.writeFloats(v);return;}programMutation(()->GlUniformFunctions.scalarFloat(store(),l,c,v));}
+    public static void uniformInt(int l,int c,int[] v){if(GlUniformUploadCapture.isActive()){GlUniformUploadCapture.writeInts(v);return;}programMutation(()->GlUniformFunctions.scalarInteger(store(),l,c,v,false));}
+    public static void uniformUInt(int l,int c,int[] v){if(GlUniformUploadCapture.isActive()){GlUniformUploadCapture.writeInts(v);return;}programMutation(()->GlUniformFunctions.scalarInteger(store(),l,c,v,true));}
+    public static void uniformFloats(int l,int c,FloatBuffer v){if(GlUniformUploadCapture.isActive()){GlUniformUploadCapture.writeFloats(v);return;}programMutation(()->GlUniformFunctions.floats(store(),l,c,v));}
+    public static void uniformFloats(int l,int c,float[] v){if(GlUniformUploadCapture.isActive()){GlUniformUploadCapture.writeFloats(v);return;}programMutation(()->GlUniformFunctions.floats(store(),l,c,v));}
+    public static void uniformFloats(int l,int c,int count,long v){if(GlUniformUploadCapture.isActive()){GlUniformUploadCapture.writeFloats(c,count,v);return;}programMutation(()->GlUniformFunctions.floats(store(),l,c,count,v));}
+    public static void uniformInts(int l,int c,IntBuffer v){if(GlUniformUploadCapture.isActive()){GlUniformUploadCapture.writeInts(v);return;}programMutation(()->GlUniformFunctions.integers(store(),l,c,v,false));}
+    public static void uniformInts(int l,int c,int[] v){if(GlUniformUploadCapture.isActive()){GlUniformUploadCapture.writeInts(v);return;}programMutation(()->GlUniformFunctions.integers(store(),l,c,v,false));}
+    public static void uniformInts(int l,int c,int count,long v){if(GlUniformUploadCapture.isActive()){GlUniformUploadCapture.writeInts(c,count,v);return;}programMutation(()->GlUniformFunctions.integers(store(),l,c,count,v,false));}
+    public static void uniformUInts(int l,int c,IntBuffer v){if(GlUniformUploadCapture.isActive()){GlUniformUploadCapture.writeInts(v);return;}programMutation(()->GlUniformFunctions.integers(store(),l,c,v,true));}
+    public static void uniformUInts(int l,int c,int[] v){if(GlUniformUploadCapture.isActive()){GlUniformUploadCapture.writeInts(v);return;}programMutation(()->GlUniformFunctions.integers(store(),l,c,v,true));}
+    public static void uniformUInts(int l,int c,int count,long v){if(GlUniformUploadCapture.isActive()){GlUniformUploadCapture.writeInts(c,count,v);return;}programMutation(()->GlUniformFunctions.integers(store(),l,c,count,v,true));}
+    public static void uniformDoubles(int l,int c,DoubleBuffer v){if(GlUniformUploadCapture.isActive()){GlUniformUploadCapture.writeDoubles(v);return;}if(v==null){uniformFloats(l,c,(float[])null);return;}float[] f=new float[v.remaining()];int p=v.position();for(int i=0;i<f.length;i++)f[i]=(float)v.get(p+i);uniformFloats(l,c,f);}
+    public static void uniformDoubles(int l,int c,double[] v){if(GlUniformUploadCapture.isActive()){GlUniformUploadCapture.writeDoubles(v);return;}if(v==null){uniformFloats(l,c,(float[])null);return;}float[] f=new float[v.length];for(int i=0;i<v.length;i++)f[i]=(float)v[i];uniformFloats(l,c,f);}
+    public static void uniformDoubles(int l,int c,int count,long v){if(GlUniformUploadCapture.isActive()){GlUniformUploadCapture.writeDoubles(c,count,v);return;}if(v==0L||count<=0||c<=0){uniformFloats(l,c,count,0L);return;}float[] f=new float[count*c];for(int i=0;i<f.length;i++)f[i]=(float)MemoryUtil.memGetDouble(v+8L*i);uniformFloats(l,c,f);}
     public static void glUniform1f(int l,float v0){uniformFloat(l,1,new float[]{v0});}
     public static void glUniform1i(int l,int v0){uniformInt(l,1,new int[]{v0});}
     public static void glUniform1ui(int l,int v0){uniformUInt(l,1,new int[]{v0});}
@@ -291,9 +295,12 @@ public final class GlProgramRuntime {
     public static void glUniform4uiv(int l,IntBuffer v){uniformUInts(l,4,v);}
     public static void glUniform4uiv(int l,int[] v){uniformUInts(l,4,v);}
     public static void nglUniform4uiv(int l,int count,long v){uniformUInts(l,4,count,v);}
-    public static void uniformMatrix(int l,int cols,int rows,boolean transpose,FloatBuffer v){programMutation(()->GlUniformFunctions.matrix(store(),l,cols,rows,transpose,v));}
-    public static void uniformMatrix(int l,int cols,int rows,boolean transpose,float[] v){programMutation(()->GlUniformFunctions.matrix(store(),l,cols,rows,transpose,v));}
-    public static void uniformMatrix(int l,int cols,int rows,int count,boolean transpose,long v){programMutation(()->GlUniformFunctions.matrix(store(),l,cols,rows,count,transpose,v));}
+    public static void uniformMatrix(int l,int cols,int rows,boolean transpose,FloatBuffer v){if(GlUniformUploadCapture.isActive()){GlUniformUploadCapture.writeMatrix(cols,rows,transpose,v);return;}programMutation(()->GlUniformFunctions.matrix(store(),l,cols,rows,transpose,v));}
+    public static void uniformMatrix(int l,int cols,int rows,boolean transpose,float[] v){if(GlUniformUploadCapture.isActive()){GlUniformUploadCapture.writeMatrix(cols,rows,transpose,v);return;}programMutation(()->GlUniformFunctions.matrix(store(),l,cols,rows,transpose,v));}
+    public static void uniformMatrix(int l,int cols,int rows,int count,boolean transpose,long v){if(GlUniformUploadCapture.isActive()){GlUniformUploadCapture.writeMatrix(cols,rows,count,transpose,v);return;}programMutation(()->GlUniformFunctions.matrix(store(),l,cols,rows,count,transpose,v));}
+    public static void uniformDoubleMatrix(int l,int cols,int rows,boolean transpose,DoubleBuffer v){if(GlUniformUploadCapture.isActive()){GlUniformUploadCapture.writeDoubleMatrix(cols,rows,transpose,v);return;}if(v==null){uniformMatrix(l,cols,rows,transpose,(float[])null);return;}float[] f=new float[v.remaining()];int p=v.position();for(int i=0;i<f.length;i++)f[i]=(float)v.get(p+i);uniformMatrix(l,cols,rows,transpose,f);}
+    public static void uniformDoubleMatrix(int l,int cols,int rows,boolean transpose,double[] v){if(GlUniformUploadCapture.isActive()){GlUniformUploadCapture.writeDoubleMatrix(cols,rows,transpose,v);return;}if(v==null){uniformMatrix(l,cols,rows,transpose,(float[])null);return;}float[] f=new float[v.length];for(int i=0;i<v.length;i++)f[i]=(float)v[i];uniformMatrix(l,cols,rows,transpose,f);}
+    public static void uniformDoubleMatrix(int l,int cols,int rows,int count,boolean transpose,long v){if(GlUniformUploadCapture.isActive()){GlUniformUploadCapture.writeDoubleMatrix(cols,rows,count,transpose,v);return;}if(v==0L||count<=0||cols<=0||rows<=0){uniformMatrix(l,cols,rows,count,transpose,0L);return;}float[] f=new float[count*cols*rows];for(int i=0;i<f.length;i++)f[i]=(float)MemoryUtil.memGetDouble(v+8L*i);uniformMatrix(l,cols,rows,transpose,f);}
     public static void glUniformMatrix2fv(int l,boolean transpose,FloatBuffer v){uniformMatrix(l,2,2,transpose,v);}
     public static void glUniformMatrix2fv(int l,boolean transpose,float[] v){uniformMatrix(l,2,2,transpose,v);}
     public static void nglUniformMatrix2fv(int l,int count,boolean transpose,long v){uniformMatrix(l,2,2,count,transpose,v);}

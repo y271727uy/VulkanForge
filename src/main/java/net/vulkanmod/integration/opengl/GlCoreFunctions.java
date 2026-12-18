@@ -83,6 +83,45 @@ public final class GlCoreFunctions {
     public static void glUniformMatrix2fv(int p0, boolean p1, float[] p2) { GlProgramRuntime.uniformMatrix(p0, 2, 2, p1, p2); }
     public static void glUniformMatrix3fv(int p0, boolean p1, float[] p2) { GlProgramRuntime.uniformMatrix(p0, 3, 3, p1, p2); }
     public static void glUniformMatrix4fv(int p0, boolean p1, float[] p2) { GlProgramRuntime.uniformMatrix(p0, 4, 4, p1, p2); }
+    public static void nglUniform1dv(int p0, int p1, long p2) { GlProgramRuntime.uniformDoubles(p0, 1, p1, p2); }
+    public static void glUniform1dv(int p0, DoubleBuffer p1) { GlProgramRuntime.uniformDoubles(p0, 1, p1); }
+    public static void glUniform1dv(int p0, double[] p1) { GlProgramRuntime.uniformDoubles(p0, 1, p1); }
+    public static void nglUniform2dv(int p0, int p1, long p2) { GlProgramRuntime.uniformDoubles(p0, 2, p1, p2); }
+    public static void glUniform2dv(int p0, DoubleBuffer p1) { GlProgramRuntime.uniformDoubles(p0, 2, p1); }
+    public static void glUniform2dv(int p0, double[] p1) { GlProgramRuntime.uniformDoubles(p0, 2, p1); }
+    public static void nglUniform3dv(int p0, int p1, long p2) { GlProgramRuntime.uniformDoubles(p0, 3, p1, p2); }
+    public static void glUniform3dv(int p0, DoubleBuffer p1) { GlProgramRuntime.uniformDoubles(p0, 3, p1); }
+    public static void glUniform3dv(int p0, double[] p1) { GlProgramRuntime.uniformDoubles(p0, 3, p1); }
+    public static void nglUniform4dv(int p0, int p1, long p2) { GlProgramRuntime.uniformDoubles(p0, 4, p1, p2); }
+    public static void glUniform4dv(int p0, DoubleBuffer p1) { GlProgramRuntime.uniformDoubles(p0, 4, p1); }
+    public static void glUniform4dv(int p0, double[] p1) { GlProgramRuntime.uniformDoubles(p0, 4, p1); }
+    public static void nglUniformMatrix2dv(int p0, int p1, boolean p2, long p3) { GlProgramRuntime.uniformDoubleMatrix(p0, 2, 2, p1, p2, p3); }
+    public static void glUniformMatrix2dv(int p0, boolean p1, DoubleBuffer p2) { GlProgramRuntime.uniformDoubleMatrix(p0, 2, 2, p1, p2); }
+    public static void glUniformMatrix2dv(int p0, boolean p1, double[] p2) { GlProgramRuntime.uniformDoubleMatrix(p0, 2, 2, p1, p2); }
+    public static void nglUniformMatrix3dv(int p0, int p1, boolean p2, long p3) { GlProgramRuntime.uniformDoubleMatrix(p0, 3, 3, p1, p2, p3); }
+    public static void glUniformMatrix3dv(int p0, boolean p1, DoubleBuffer p2) { GlProgramRuntime.uniformDoubleMatrix(p0, 3, 3, p1, p2); }
+    public static void glUniformMatrix3dv(int p0, boolean p1, double[] p2) { GlProgramRuntime.uniformDoubleMatrix(p0, 3, 3, p1, p2); }
+    public static void nglUniformMatrix4dv(int p0, int p1, boolean p2, long p3) { GlProgramRuntime.uniformDoubleMatrix(p0, 4, 4, p1, p2, p3); }
+    public static void glUniformMatrix4dv(int p0, boolean p1, DoubleBuffer p2) { GlProgramRuntime.uniformDoubleMatrix(p0, 4, 4, p1, p2); }
+    public static void glUniformMatrix4dv(int p0, boolean p1, double[] p2) { GlProgramRuntime.uniformDoubleMatrix(p0, 4, 4, p1, p2); }
+    public static void nglUniformMatrix2x3dv(int p0, int p1, boolean p2, long p3) { GlProgramRuntime.uniformDoubleMatrix(p0, 2, 3, p1, p2, p3); }
+    public static void glUniformMatrix2x3dv(int p0, boolean p1, DoubleBuffer p2) { GlProgramRuntime.uniformDoubleMatrix(p0, 2, 3, p1, p2); }
+    public static void glUniformMatrix2x3dv(int p0, boolean p1, double[] p2) { GlProgramRuntime.uniformDoubleMatrix(p0, 2, 3, p1, p2); }
+    public static void nglUniformMatrix3x2dv(int p0, int p1, boolean p2, long p3) { GlProgramRuntime.uniformDoubleMatrix(p0, 3, 2, p1, p2, p3); }
+    public static void glUniformMatrix3x2dv(int p0, boolean p1, DoubleBuffer p2) { GlProgramRuntime.uniformDoubleMatrix(p0, 3, 2, p1, p2); }
+    public static void glUniformMatrix3x2dv(int p0, boolean p1, double[] p2) { GlProgramRuntime.uniformDoubleMatrix(p0, 3, 2, p1, p2); }
+    public static void nglUniformMatrix2x4dv(int p0, int p1, boolean p2, long p3) { GlProgramRuntime.uniformDoubleMatrix(p0, 2, 4, p1, p2, p3); }
+    public static void glUniformMatrix2x4dv(int p0, boolean p1, DoubleBuffer p2) { GlProgramRuntime.uniformDoubleMatrix(p0, 2, 4, p1, p2); }
+    public static void glUniformMatrix2x4dv(int p0, boolean p1, double[] p2) { GlProgramRuntime.uniformDoubleMatrix(p0, 2, 4, p1, p2); }
+    public static void nglUniformMatrix4x2dv(int p0, int p1, boolean p2, long p3) { GlProgramRuntime.uniformDoubleMatrix(p0, 4, 2, p1, p2, p3); }
+    public static void glUniformMatrix4x2dv(int p0, boolean p1, DoubleBuffer p2) { GlProgramRuntime.uniformDoubleMatrix(p0, 4, 2, p1, p2); }
+    public static void glUniformMatrix4x2dv(int p0, boolean p1, double[] p2) { GlProgramRuntime.uniformDoubleMatrix(p0, 4, 2, p1, p2); }
+    public static void nglUniformMatrix3x4dv(int p0, int p1, boolean p2, long p3) { GlProgramRuntime.uniformDoubleMatrix(p0, 3, 4, p1, p2, p3); }
+    public static void glUniformMatrix3x4dv(int p0, boolean p1, DoubleBuffer p2) { GlProgramRuntime.uniformDoubleMatrix(p0, 3, 4, p1, p2); }
+    public static void glUniformMatrix3x4dv(int p0, boolean p1, double[] p2) { GlProgramRuntime.uniformDoubleMatrix(p0, 3, 4, p1, p2); }
+    public static void nglUniformMatrix4x3dv(int p0, int p1, boolean p2, long p3) { GlProgramRuntime.uniformDoubleMatrix(p0, 4, 3, p1, p2, p3); }
+    public static void glUniformMatrix4x3dv(int p0, boolean p1, DoubleBuffer p2) { GlProgramRuntime.uniformDoubleMatrix(p0, 4, 3, p1, p2); }
+    public static void glUniformMatrix4x3dv(int p0, boolean p1, double[] p2) { GlProgramRuntime.uniformDoubleMatrix(p0, 4, 3, p1, p2); }
     public static void glGetUniformfv(int p0, int p1, float[] p2) { GlProgramRuntime.glGetUniformfv(p0, p1, p2); }
     public static void glGetUniformiv(int p0, int p1, int[] p2) { GlProgramRuntime.glGetUniformiv(p0, p1, p2); }
     public static void nglUniformMatrix2x3fv(int p0, int p1, boolean p2, long p3) { GlProgramRuntime.uniformMatrix(p0, 2, 3, p1, p2, p3); }

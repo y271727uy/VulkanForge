@@ -25,6 +25,7 @@ public final class OpenGlOnlyMixinGate {
                         || mixin.startsWith("top.leonx.irisflw.mixin.")
                         || mixin.startsWith("top.leonx.irisflw.forge.mixin.")
                         || cancelChlorideMixin(mixin)
+                        || cancelSodiumExtraMixin(mixin)
                         || mixin.startsWith("com.moepus.flerovium.mixins.")
                         // Third-party mixins that target the mixins cancelled above (MixinSquared) would fail to
                         // find their handler with defaultRequire 1, so they go with them.
@@ -57,6 +58,17 @@ public final class OpenGlOnlyMixinGate {
                     "OptionGroupBuilderMixin", "OptionPageBuilderMixin", "StatefulOptionMixin",
                     "OptionAccessor", "OptionBuilderAccessor", "OptionGroupBuilderAccessor",
                     "PageBuilderAccessor" -> false;
+            default -> true;
+        };
+    }
+
+    private static boolean cancelSodiumExtraMixin(String mixin) {
+        if (!mixin.startsWith("me.flashyreese.mods.sodiumextra.mixin.")) return false;
+        // Keep Embeddium option page registration so the pages stay visible (greyed out as
+        // unavailable under Vulkan) and keep the harmless FPS accessor in case anything reads it.
+        return switch (mixin) {
+            case "me.flashyreese.mods.sodiumextra.mixin.compat.MixinSodiumOptionsGUI",
+                    "me.flashyreese.mods.sodiumextra.mixin.gui.MinecraftClientAccessor" -> false;
             default -> true;
         };
     }

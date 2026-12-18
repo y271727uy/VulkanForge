@@ -102,9 +102,18 @@ public class MixinPlugin implements IMixinConfigPlugin {
         }
         if ("net.vulkanmod.mixin.compatibility.ChlorideEventsMixin".equals(mixinClassName)
                 || "net.vulkanmod.mixin.compatibility.ChlorideForgeEventsMixin".equals(mixinClassName)
-                || "net.vulkanmod.mixin.compatibility.ChlorideIrisShadersMixin".equals(mixinClassName)
-                || "net.vulkanmod.mixin.compatibility.ChlorideOptionLifecycleMixin".equals(mixinClassName)) {
+                || "net.vulkanmod.mixin.compatibility.ChlorideIrisShadersMixin".equals(mixinClassName)) {
             return isModLoaded("chloride");
+        }
+        if ("net.vulkanmod.mixin.compatibility.ChlorideOptionLifecycleMixin".equals(mixinClassName)) {
+            return isModLoaded("chloride")
+                    && classExists("me/srrapero720/chloride/forge/sodium/client/config/ConfigManager");
+        }
+        if ("net.vulkanmod.mixin.compatibility.SodiumExtraEventsMixin".equals(mixinClassName)) {
+            return isModLoaded("embeddium_extra")
+                    || isModLoaded("rubidium_extra")
+                    || isModLoaded("sodium_extra")
+                    || isModLoaded("sodiumextra");
         }
         if ("net.vulkanmod.mixin.compatibility.EmbeddiumVideoOptionsMixin".equals(mixinClassName)
                 || "net.vulkanmod.mixin.compatibility.EmbeddiumAddonOptionsMixin".equals(mixinClassName)) {
@@ -163,6 +172,19 @@ public class MixinPlugin implements IMixinConfigPlugin {
             }
 
             return loadingModList.getMods().stream().anyMatch(modInfo -> modId.equals(modInfo.getModId()));
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static boolean classExists(String internalClassName) {
+        String resourceName = internalClassName + ".class";
+        ClassLoader classLoader = MixinPlugin.class.getClassLoader();
+        if (classLoader != null && classLoader.getResource(resourceName) != null) {
+            return true;
+        }
+        try (InputStream inputStream = org.spongepowered.asm.service.MixinService.getService().getResourceAsStream(resourceName)) {
+            return inputStream != null;
         } catch (Throwable ignored) {
             return false;
         }

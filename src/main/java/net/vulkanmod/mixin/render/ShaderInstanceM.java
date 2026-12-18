@@ -302,17 +302,44 @@ public abstract class ShaderInstanceM implements ShaderMixed {
             return null;
         }
 
-        ByteBuffer byteBuffer;
-        if (vanillaUniform.getType() <= 3) {
-            byteBuffer = MemoryUtil.memByteBuffer(vanillaUniform.getIntBuffer());
-        } else if (vanillaUniform.getType() <= 10) {
-            byteBuffer = MemoryUtil.memByteBuffer(vanillaUniform.getFloatBuffer());
-        } else {
-            return null;
+        return vulkanmod$bindUniformBuffer(vanillaUniform, info);
+    }
+
+    @Unique
+    private static Supplier<MappedBuffer> vulkanmod$bindUniformBuffer(Uniform vanillaUniform, Info info) {
+        ByteBuffer byteBuffer = null;
+        try {
+            if (vanillaUniform.getType() <= 3) {
+                var intBuffer = vanillaUniform.getIntBuffer();
+                if (intBuffer != null) {
+                    byteBuffer = MemoryUtil.memByteBuffer(intBuffer);
+                }
+            } else if (vanillaUniform.getType() <= 10) {
+                var floatBuffer = vanillaUniform.getFloatBuffer();
+                if (floatBuffer != null) {
+                    byteBuffer = MemoryUtil.memByteBuffer(floatBuffer);
+                }
+            }
+        } catch (UnsupportedOperationException ignored) {
+            byteBuffer = null;
         }
 
-        MappedBuffer mappedBuffer = MappedBuffer.createFromBuffer(byteBuffer);
-        return () -> mappedBuffer;
+        if (byteBuffer != null) {
+            MappedBuffer mappedBuffer = MappedBuffer.createFromBuffer(byteBuffer);
+            return () -> mappedBuffer;
+        }
+
+        // General fallback for Uniform subclasses that do not expose backing NIO buffers and instead
+        // upload their state via Uniform.upload() -> GL / GlStateManager uniform calls.
+        int byteSize = Math.max(info.size, 1) * Float.BYTES;
+        MappedBuffer capturedBuffer = MappedBuffer.createFromBuffer(org.lwjgl.BufferUtils.createByteBuffer(byteSize));
+        return () -> {
+            if (vanillaUniform.getLocation() < 0) {
+                vanillaUniform.setLocation(0);
+            }
+            net.vulkanmod.integration.opengl.GlUniformUploadCapture.capture(capturedBuffer.buffer, vanillaUniform::upload);
+            return capturedBuffer;
+        };
     }
 
 
@@ -334,20 +361,7 @@ public abstract class ShaderInstanceM implements ShaderMixed {
                 continue;
             }
 
-            Supplier<MappedBuffer> supplier;
-            ByteBuffer byteBuffer;
-
-            if (vanillaUniform.getType() <= 3) {
-                byteBuffer = MemoryUtil.memByteBuffer(vanillaUniform.getIntBuffer());
-            } else if (vanillaUniform.getType() <= 10) {
-                byteBuffer = MemoryUtil.memByteBuffer(vanillaUniform.getFloatBuffer());
-            } else {
-                throw new IllegalStateException("Unsupported uniform type for " + uniform.getName());
-            }
-
-            MappedBuffer mappedBuffer = MappedBuffer.createFromBuffer(byteBuffer);
-            supplier = () -> mappedBuffer;
-            uniform.setSupplier(supplier);
+            uniform.setSupplier(vulkanmod$bindUniformBuffer(vanillaUniform, uniform.getInfo()));
         }
     }
 

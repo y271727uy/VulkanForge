@@ -26,6 +26,12 @@
       "prefixes": ["me.srrapero720.chloride."]
     },
     {
+      "id": "sodium-extra",
+      "reason": "Renderer/option tweaks already guarded by VulkanMod mixins",
+      "mods": ["embeddium_extra", "rubidium_extra", "sodium_extra", "sodiumextra"],
+      "prefixes": ["me.flashyreese.mods.sodiumextra."]
+    },
+    {
       "id": "immediatelyfast",
       "reason": "Replaces vanilla immediate-mode batching; must not be rewritten under VulkanMod",
       "mods": ["immediatelyfast"],
