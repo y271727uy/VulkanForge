@@ -8,7 +8,7 @@
 
 # Minecraft development runtime and generated diagnostics
 /run/
-/logs/
+logs/
 /crash-reports/
 hs_err_pid*.log
 /screenshots/

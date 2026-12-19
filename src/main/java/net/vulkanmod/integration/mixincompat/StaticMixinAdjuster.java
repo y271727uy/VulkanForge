@@ -44,6 +44,7 @@ final class StaticMixinAdjuster implements MixinAnnotationAdjuster {
     private final Supplier<List<MixinExclusions.Source>> sources;
     private final DynamicPatches dynamic;
     private final boolean live;
+    private final ImpactIndex impact;
 
     private record Selector(String method, String invoke) {}
     private record Patch(String id, String bridge, String replacement, String descriptor, InvocationShape shape) {}
@@ -54,11 +55,13 @@ final class StaticMixinAdjuster implements MixinAnnotationAdjuster {
 
     StaticMixinAdjuster(JsonObject config, MixinExclusions exclusions, Supplier<List<MixinExclusions.Source>> sources,
                         DynamicPatches dynamic) {
-        this(config, exclusions, sources, dynamic, false);
+        // Standalone offline analysis is bounded by its explicitly supplied snapshot pair.
+        this(config, exclusions, sources, dynamic, false, null);
     }
 
     StaticMixinAdjuster(JsonObject config, MixinExclusions exclusions, Supplier<List<MixinExclusions.Source>> sources,
-                        DynamicPatches dynamic, boolean live) {
+                        DynamicPatches dynamic, boolean live, ImpactIndex impact) {
+        this.impact = impact;
         this.live = live;
         this.dynamic = dynamic;
         this.exclusions = exclusions;
@@ -111,8 +114,25 @@ final class StaticMixinAdjuster implements MixinAnnotationAdjuster {
                 annotation instanceof AdjustableRedirectNode || annotation instanceof AdjustableWrapOperationNode)) return annotation;
         String owner = classes.get(0).replace('/', '.');
         var index = targets.get(owner);
-        boolean analyze = (dynamic != null || live) && LiveSnapshots.inScope(owner);
+        boolean analyze = (dynamic != null || live) && (impact == null ? dynamic.hasPair(owner) : impact.owner(owner));
         if ((index == null && !analyze) || exclusions.excludes(mixin.replace('/', '.'), sources)) return annotation;
+
+        if (analyze && impact != null) {
+            boolean matches = ImpactScope.accepts(impact, owner, annotation, java.util.function.UnaryOperator.identity());
+            if (!matches && annotation instanceof MethodListAnnotationNode list && list.getRemapper() != null &&
+                    annotation.<Boolean>get("remap").orElse(true)) {
+                var clone = new AnnotationNode(annotation.desc);
+                annotation.accept(clone);
+                var mapped = AdjustableAnnotationNode.fromNode(clone);
+                if (mapped instanceof MethodListAnnotationNode methods) {
+                    methods.setRemapper(list.getRemapper());
+                    methods.applyRefmap();
+                    matches = ImpactScope.accepts(impact, owner, mapped, java.util.function.UnaryOperator.identity());
+                }
+            }
+            if (!matches) analyze = false;
+            if (!analyze && index == null) return annotation;
+        }
 
         if (factory) {
             var raw = annotation.<AnnotationNode>get("original").orElse(null);

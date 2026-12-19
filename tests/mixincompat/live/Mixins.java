@@ -42,6 +42,25 @@ class AnonymousProbe {
 
 @Mixin(RenderProbe.class)
 abstract class Callbacks {
+    @org.spongepowered.asm.mixin.Shadow public static int oldStaticShadow(int n) { throw new AssertionError(); }
+    public int testStaticShadow() { return oldStaticShadow(2); }
+    @Inject(method = "autoHook(IIJ)I", at = @At("HEAD"), cancellable = true, require = 0)
+    private void autoHookHandler(int first, int second, long right, CallbackInfoReturnable<Integer> cir) {
+        if (first > 0) cir.setReturnValue(first * 10 + second + (int) right);
+    }
+    @org.spongepowered.asm.mixin.Shadow public abstract int originalCall(int x, long y);
+    public int checkShadowMethod() {
+        java.util.function.ToIntBiFunction<Integer, Long> fn = this::originalCall;
+        return originalCall(3, 4L) + fn.applyAsInt(3, 4L);
+    }
+    @Inject(method = "originalHook(IJD)I", at = @At("HEAD"), cancellable = true)
+    private void softHook(int amount, long time, double removed, CallbackInfoReturnable<Integer> cir) {
+        if (amount > 0) cir.setReturnValue(amount + (int) time);
+    }
+    @Inject(method = "beforeExplicit(IIJ)I", at = @At("HEAD"), cancellable = true)
+    private void explicitHook(int x, int y, long extra, CallbackInfoReturnable<Integer> cir) {
+        cir.setReturnValue(x * 10 + y + (int) extra);
+    }
     @org.spongepowered.asm.mixin.gen.Accessor("legacyInherited") public abstract int getInherited();
     @org.spongepowered.asm.mixin.gen.Invoker("legacyDefault") public abstract int callInherited();
 

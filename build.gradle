@@ -512,6 +512,33 @@ tasks.named('compileJava').configure {
     outputs.files(mixinMembers, mixinRefmap)
 }
 
+// Run after annotation processing, before resource packaging. The scanner itself stays outside the mod.
+def impactTool = tasks.register('compileMixinImpactTool', JavaCompile) {
+    source = fileTree('tools/mixinimpact') { include '*.java' }
+    classpath = sourceSets.main.compileClasspath + files(tasks.named('compileJava').flatMap { it.destinationDirectory })
+    options.compilerArgs += ['-proc:none']
+    destinationDirectory = layout.buildDirectory.dir('mixin-impact/tool')
+}
+def impactResource = layout.buildDirectory.file('generated/mixin-impact/vulkanmod_mixin_impact.json')
+def generateImpact = tasks.register('generateMixinImpact', JavaExec) {
+    def compiled = tasks.named('compileJava').flatMap { it.destinationDirectory }
+    dependsOn impactTool, tasks.named('compileJava')
+    classpath = files(impactTool.flatMap { it.destinationDirectory }, compiled) + sourceSets.main.compileClasspath
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
+    mainClass = 'net.vulkanmod.integration.mixincompat.ImpactScanner'
+    inputs.files(mixinRefmap, mixinMembers, 'src/main/resources/vulkanmod.mixins.json',
+            'src/main/resources/vulkanmod.common.mixins.json')
+    outputs.file(impactResource)
+    doFirst {
+        args compiled.get().asFile, file('src/main/resources'), mixinRefmap.get().asFile,
+                mixinMembers.get().asFile, impactResource.get().asFile
+    }
+}
+tasks.named('processResources').configure {
+    dependsOn generateImpact
+    from impactResource
+}
+
 tasks.matching { it.name == 'reobfJarJar' }.configureEach {
     dependsOn(tasks.named('compileJava'))
     extraMappings.from(mixinMembers)
@@ -610,6 +637,10 @@ def releaseJar = tasks.register('releaseJar', Jar) {
 }
 
 def verifyMixinMembers = { java.util.zip.ZipFile mod ->
+    def impact = mod.getEntry('vulkanmod_mixin_impact.json')
+    if (!impact || !Arrays.equals(mod.getInputStream(impact).withCloseable { it.bytes }, impactResource.get().asFile.bytes))
+        throw new GradleException('Missing or stale Mixin impact index')
+    logger.lifecycle("Verified embedded Mixin impact index")
     def ref = mod.getEntry('vulkanmod.refmap.json')
     if (!ref) throw new GradleException('Embedded VulkanMod is missing vulkanmod.refmap.json')
     def mappings = mod.getInputStream(ref).withCloseable { new groovy.json.JsonSlurper().parse(it).mappings }

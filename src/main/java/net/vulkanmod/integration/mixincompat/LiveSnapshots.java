@@ -82,16 +82,11 @@ public final class LiveSnapshots implements IExtension {
         LOG.info("VULKANMOD_MIXIN_SNAPSHOT mode=automatic export={}", directory);
     }
 
-    static boolean inScope(String name) {
-        String owner = name.replace('/', '.');
-        return owner.startsWith("net.minecraft.client.renderer.") || owner.startsWith("com.mojang.blaze3d.");
-    }
-
     @Override public boolean checkActive(MixinEnvironment environment) { return true; }
 
     @Override public void preApply(ITargetClassContext context) {
         var target = context.getClassNode();
-        if (!inScope(target.name)) return;
+        if (!members.impact.owner(target.name)) return;
         try {
             ACTIVE.put(target, new Snapshot(manual == null ? bytes(target) : null, dump, manual, redirects));
         } catch (RuntimeException e) {

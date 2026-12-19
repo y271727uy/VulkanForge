@@ -33,6 +33,10 @@ public final class MixinCompat {
     }
 
     static void register(Supplier<List<MixinExclusions.Source>> sources, JsonObject rules) {
+        register(sources, rules, read(ImpactIndex.RESOURCE));
+    }
+
+    static void register(Supplier<List<MixinExclusions.Source>> sources, JsonObject rules, JsonObject data) {
         var exclusions = new MixinExclusions(read("glredirect/vulkanmod_gl_redirect_exclusions.json"));
         String clean = System.getProperty("vulkanmod.mixinCompat.clean");
         String dirty = System.getProperty("vulkanmod.mixinCompat.dirty");
@@ -43,10 +47,11 @@ public final class MixinCompat {
             dynamic = new DynamicPatches(Path.of(clean), Path.of(dirty));
         }
         boolean live = dynamic == null && Boolean.parseBoolean(System.getProperty("vulkanmod.mixinCompat.auto", "true"));
-        generated = live ? new GeneratedMixins(rules, exclusions, sources) : null;
+        var impact = ImpactIndex.read(data, rules);
+        generated = live ? new GeneratedMixins(rules, exclusions, sources, impact) : null;
         if (live || dynamic != null) LiveSnapshots.install(dynamic, new RedirectMappings(rules),
-                new MemberMappings(rules, exclusions, sources));
-        MixinAnnotationAdjusterRegistrar.register(new StaticMixinAdjuster(rules, exclusions, sources, dynamic, live));
+                new MemberMappings(rules, exclusions, sources, impact));
+        MixinAnnotationAdjusterRegistrar.register(new StaticMixinAdjuster(rules, exclusions, sources, dynamic, live, impact));
     }
 
     // Resolve lazily: onLoad can precede publication of the Forge loading list.

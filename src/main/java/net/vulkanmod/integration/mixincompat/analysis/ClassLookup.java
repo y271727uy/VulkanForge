@@ -16,12 +16,12 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.zip.ZipFile;
 
 /** Snapshot-backed lookup only. Loading the target class via the game loader here would recurse into Mixin. */
-final class ClassLookup {
+public final class ClassLookup {
     private final Path root;
     private final Map<String, Optional<ClassNode>> cache = new ConcurrentHashMap<>();
 
     // Resolve only hierarchy metadata for live snapshots. Never define or transform the class.
-    ClassLookup() {
+    public ClassLookup() {
         this.root = null;
     }
 
@@ -69,7 +69,7 @@ final class ClassLookup {
         return Optional.of(node).filter(c -> owner.equals(c.name));
     }
 
-    boolean inherits(String child, String parent) {
+    public boolean inherits(String child, String parent) {
         var queue = new ArrayDeque<String>();
         var seen = new HashSet<String>();
         queue.add(child);

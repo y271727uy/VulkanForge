@@ -23,6 +23,7 @@ public final class StaticMixinAdjusterTest {
     public static void main(String[] args) throws Exception {
         var config = MixinCompat.read("vulkanmod_mixin_compat.json");
         var exclusions = new MixinExclusions(MixinCompat.read("glredirect/vulkanmod_gl_redirect_exclusions.json"));
+        verifyImpact(config, new MixinExclusions(MixinCompat.read("glredirect/vulkanmod_gl_redirect_exclusions.json")));
         var count = new AtomicInteger();
         var engine = new StaticMixinAdjuster(config, exclusions, () -> {
             count.incrementAndGet();
@@ -112,6 +113,35 @@ public final class StaticMixinAdjusterTest {
         AdapterTest.run();
         if (args.length > 0) RainFlowTest.run(java.nio.file.Path.of(args[0]));
         System.out.println("VERIFIED static Mixin patches and shared exclusions");
+    }
+
+    private static void verifyImpact(com.google.gson.JsonObject config, MixinExclusions exclusions) {
+        var index = ImpactIndex.read(MixinCompat.read(ImpactIndex.RESOURCE), new com.google.gson.JsonObject());
+        String direction = "net.minecraft.core.Direction";
+        String cache = "net/minecraft/client/multiplayer/ClientChunkCache";
+        String call = "Lnet/minecraft/client/multiplayer/ClientLevel;onChunkLoaded(Lnet/minecraft/world/level/ChunkPos;)V";
+        check(index.indexedKeys() > 0 && index.owner(direction) && index.owner("net.minecraft.client.Minecraft"),
+                "non-render packages indexed");
+        check(!index.owner("net.minecraft.client.renderer.Unrelated") && !index.owner("com.mojang.blaze3d.Unrelated"),
+                "old package prefixes no longer select classes");
+        check(index.owner("com.mojang.blaze3d.vertex.VertexMultiConsumer$Double"), "nested target");
+        check(index.method(direction, "getOpposite") && index.method(direction, "m_122424_()Lnet/minecraft/core/Direction;")
+                && !index.method(direction, "getOpposite(I)V"), "overwrite names and overloads");
+        check(index.point(direction, "getOpposite", "INVOKE", call), "whole method overwrite");
+        check(index.point(cache, "replaceWithPacketData", "INVOKE", call)
+                && index.point(cache, "m_194116_", "INVOKE", call.replace("onChunkLoaded", "m_171649_"))
+                && !index.point(cache, "drop", "INVOKE", call)
+                && !index.method(cache, "unrelated"), "method and anchor isolation");
+        var engine = new StaticMixinAdjuster(config, exclusions, List::of, null, true, index);
+        var handler = new MethodNode(0, "handler", HANDLER, null, null);
+        var unrelated = fixture("replaceWithPacketData", false);
+        check(engine.adjust(List.of(cache), SOURCE, handler, unrelated) == unrelated, "unrelated invocation skipped");
+        var mapped = fixture("legacy", false);
+        mapped.setRemapper(node -> node.applyRefmap(s -> s.equals("legacy") ? "replaceWithPacketData"
+                : s.contains("glfwSwapInterval") ? call : s));
+        check(engine.adjust(List.of(cache), SOURCE, handler, mapped) != mapped &&
+                mapped.getMethod().get(0).equals("legacy"), "third-party refmap applied on copy");
+        System.out.println("VERIFIED impact scope, whole methods, overloads, nested targets and SRG anchors");
     }
 
     private static AdjustableInjectNode fixture(String method, boolean after) {

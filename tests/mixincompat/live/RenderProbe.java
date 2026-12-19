@@ -9,6 +9,15 @@ public class RenderProbe extends LiveTest.Mid {
         public int mapped() { return Math.max(2, 3); }
     }
     public int mapped() { return Math.max(2, 3); }
+    public int autoHook(long right, String extra, int second, int first) { return -2; }
+    public static int oldStaticShadow(int n) { return n; }
+    public static int newStaticShadow(int n) { return n + 40; }
+    public int originalCall(int x, long y) { return -1; }
+    public Integer updatedCall(long y, Integer x, int extra, int copy) { return (int)y + x + extra + copy; }
+    public int originalHook(int amount, long time, double removed) { return -1; }
+    public int updatedHook(long time, String tag, Integer amount) { return -2; }
+    public int beforeExplicit(int x, int y, long extra) { return -1; }
+    public int afterExplicit(int y, int x) { return -2; }
     public int number() { return 7; }
     public static Object anonymous() { return new Object() { public int captured; }; }
     public int typeCheck(Object o) {

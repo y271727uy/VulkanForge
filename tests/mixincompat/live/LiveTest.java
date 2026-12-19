@@ -393,6 +393,16 @@ public final class LiveTest extends ClassLoader {
                   {"mixin":"probe.mixins.Parts","target_class":"com.mojang.blaze3d.probe.RenderProbe$Other","remove_methods":["onlyMain()I"]}
                 ]
                 """));
+        fixture.add("parameter_mappings", com.google.gson.JsonParser.parseString("""
+                [
+                  {"kind":"shadow","target_class":"com.mojang.blaze3d.probe.RenderProbe","from":"originalCall(IJ)I",
+                   "to":"updatedCall(JLjava/lang/Integer;II)Ljava/lang/Integer;","arguments":[1,0,{"constant":5},0]},
+                  {"kind":"inject","target_class":"com.mojang.blaze3d.probe.RenderProbe","from":"originalHook(IJD)I",
+                   "to":"updatedHook(JLjava/lang/String;Ljava/lang/Integer;)I"},
+                  {"kind":"inject","target_class":"com.mojang.blaze3d.probe.RenderProbe","from":"beforeExplicit(IIJ)I",
+                   "to":"afterExplicit(II)I","arguments":[1,0,{"constant":7}]}
+                ]
+                """));
         fixture.add("member_mappings", com.google.gson.JsonParser.parseString("""
                 [
                   {"target_class":"net.vulkanmod.integration.mixincompat.LiveTest","from":"previous:I","to":"current:Ljava/lang/Integer;"},
@@ -402,13 +412,18 @@ public final class LiveTest extends ClassLoader {
                   {"target_class":"com.mojang.blaze3d.probe.RenderProbe","from":"legacyInherited:I","to":"inheritedField:I"},
                   {"target_class":"com.mojang.blaze3d.probe.RenderProbe","from":"legacyDefault()I","to":"inheritedDefault()I"},
                   {"target_class":"com.mojang.blaze3d.probe.RenderProbe","from":"oldCount:I","to":"count:Ljava/lang/Integer;"},
+                  {"target_class":"com.mojang.blaze3d.probe.RenderProbe","from":"oldStaticShadow(I)I","to":"newStaticShadow(I)I"},
                   {"target_class":"com.mojang.blaze3d.probe.RenderProbe","from":"oldAdd(I)I","to":"add(Ljava/lang/Integer;)Ljava/lang/Integer;"}
                 ]
                 """));
-        for (String invalid : List.of("duplicate", "arity", "missingAdapter")) {
+        for (String invalid : List.of("duplicate", "arity", "missingAdapter", "badIndex", "badConversion", "badArity")) {
             var bad = fixture.deepCopy();
             var members = bad.getAsJsonArray("member_mappings");
+            var arguments = bad.getAsJsonArray("parameter_mappings").get(0).getAsJsonObject().getAsJsonArray("arguments");
             switch (invalid) {
+                case "badIndex" -> arguments.set(0, new com.google.gson.JsonPrimitive(2));
+                case "badConversion" -> arguments.set(1, new com.google.gson.JsonPrimitive(1));
+                case "badArity" -> arguments.remove(0);
                 case "duplicate" -> members.add(members.get(0).deepCopy());
                 case "arity" -> members.get(2).getAsJsonObject().addProperty("to", "currentQuery(I)I");
                 case "missingAdapter" -> bad.remove("type_adapters");
@@ -424,6 +439,20 @@ public final class LiveTest extends ClassLoader {
     }
 
     private static void verifyStructure() throws Exception {
+        var ints = org.objectweb.asm.Type.getArgumentTypes("(II)V");
+        var diff = net.vulkanmod.integration.mixincompat.analysis.EnhancedParamsDiff.match(
+                ints, List.of("", ""), ints, List.of("", ""), org.objectweb.asm.Type::equals);
+        if (!java.util.Arrays.equals(diff, new int[]{-1, -1})) throw new AssertionError("ambiguous integer arguments");
+        var configEmpty = new com.google.gson.JsonObject();
+        var plan = new ParameterTransform(new TypeAdapters(configEmpty));
+        try {
+            var input = new MethodNode(1, "changed", "(II)V", null, null);
+            plan.plan(ints, input, ints, null, null, i -> false);
+            throw new AssertionError("silently discarded live parameters");
+        } catch (IllegalArgumentException expected) {
+            // No source names or unique types.
+        }
+        System.out.println("VERIFIED ambiguous parameter rejection");
         var config = com.google.gson.JsonParser.parseString("""
                 {"structure_mappings":[{"mixin":"Parts","target_class":"Target","remove_methods":["onlyOther()I"]}]}
                 """).getAsJsonObject();
@@ -486,6 +515,9 @@ public final class LiveTest extends ClassLoader {
         com.llamalad7.mixinextras.MixinExtrasBootstrap.init();
         MixinSquaredBootstrap.init();
         Path classes = Path.of(LiveTest.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        var impact = MixinCompat.read(ImpactIndex.RESOURCE);
+        impact.getAsJsonArray("sites").add(new com.google.gson.Gson().toJsonTree(new ImpactIndex.Site(
+                "probe/mixins/AnonymousProbe", NAME + "$1", "", "Mixin", "", "", -1, "NONE", 0, "")));
         MixinCompat.register(() -> mode.equals("excluded")
                 ? List.of(new MixinExclusions.Source(List.of("oculus"), classes))
                 : List.of(), withWindowRule(com.google.gson.JsonParser.parseString("""
@@ -518,7 +550,7 @@ public final class LiveTest extends ClassLoader {
                     }
                   ]
                 }
-                """).getAsJsonObject()));
+                """).getAsJsonObject()), impact);
         // A cached but unselected config has no PluginHandle. It must not block the active host.
         org.spongepowered.asm.mixin.transformer.Config.create("live-dormant.mixins.json",
                 MixinEnvironment.getDefaultEnvironment());
@@ -531,6 +563,7 @@ public final class LiveTest extends ClassLoader {
             if (mode.equals("auto") || replay) {
                 var node = new ClassNode();
                 new ClassReader(originalBytes).accept(node, 0);
+                node.methods.removeIf(m -> m.name.equals("oldStaticShadow") || m.name.equals("originalCall"));
                 node.fields.stream().filter(f -> f.name.equals("payload")).forEach(f -> f.desc = f.desc.replace("$Legacy;", "$Modern;"));
                 node.methods.stream().filter(m -> m.name.equals("echo")).forEach(m -> {
                     m.desc = m.desc.replace("$Legacy;", "$Modern;");
@@ -595,6 +628,17 @@ public final class LiveTest extends ClassLoader {
             cls.getMethod("store").invoke(instance);
             var rain = cls.getMethod("rain", boolean.class, boolean.class);
             boolean repaired = mode.equals("auto") || replay;
+            var autoResult = cls.getMethod("autoHook", long.class, String.class, int.class, int.class).invoke(instance, 7L, "x", 5, 3);
+            if (!autoResult.equals(repaired ? 42 : -2)) throw new AssertionError("automatic parameter diff " + autoResult);
+            if (!cls.getMethod("testStaticShadow").invoke(instance).equals(repaired ? 42 : 2))
+                throw new AssertionError("static shadow");
+            var shadowResult = cls.getMethod("checkShadowMethod").invoke(instance);
+            var softResult = cls.getMethod("updatedHook", long.class, String.class, Integer.class).invoke(instance, 30L, "x", 12);
+            var explicitResult = cls.getMethod("afterExplicit", int.class, int.class).invoke(instance, 5, 3);
+            if (!shadowResult.equals(repaired ? 30 : -2) || !softResult.equals(repaired ? 42 : -2)
+                    || !explicitResult.equals(repaired ? 42 : -2))
+                throw new AssertionError("method migration " + shadowResult + "/" + softResult + "/" + explicitResult);
+            System.out.println("VERIFIED shadow methods, handles, soft and explicit parameters " + mode);
             Object upgrade = cls.getMethod("upgraded", int.class, long.class).invoke(instance, 4, 9L);
             Object wrapped = cls.getMethod("wrappedResult").invoke(instance);
             if (!upgrade.equals(repaired ? 13 : 4) || !wrapped.equals((original() + (repaired ? 7 : 0)) * 10))

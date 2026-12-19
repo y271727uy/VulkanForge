@@ -9,6 +9,7 @@ import net.vulkanmod.integration.mixincompat.analysis.Hierarchy;
 import org.objectweb.asm.*;
 import org.objectweb.asm.commons.GeneratorAdapter;
 import org.objectweb.asm.tree.*;
+import org.spongepowered.asm.mixin.transformer.ClassInfo;
 import org.spongepowered.asm.mixin.transformer.ext.ITargetClassContext;
 import org.spongepowered.asm.service.MixinService;
 import org.spongepowered.asm.util.Annotations;
@@ -27,16 +28,25 @@ final class MemberMappings {
     private final Map<Key, Member> redirects = new HashMap<>();
     private final Map<String, String> types = new HashMap<>();
     private final Map<String, Optional<ClassNode>> headers = new java.util.concurrent.ConcurrentHashMap<>();
+    final ImpactIndex impact;
     private final StructureMappings structures;
     private final TypeAdapters adapters;
+    private final SoftMethodParamsPatch parameters;
     private final MixinExclusions exclusions;
     private final Supplier<List<MixinExclusions.Source>> sources;
 
     MemberMappings(JsonObject config, MixinExclusions exclusions, Supplier<List<MixinExclusions.Source>> sources) {
+        this(config, exclusions, sources, new ImpactIndex(List.of(), config));
+    }
+
+    MemberMappings(JsonObject config, MixinExclusions exclusions, Supplier<List<MixinExclusions.Source>> sources,
+                   ImpactIndex impact) {
+        this.impact = impact;
         this.exclusions = exclusions;
         this.sources = sources;
         structures = new StructureMappings(config);
         adapters = new TypeAdapters(config);
+        parameters = new SoftMethodParamsPatch(config, adapters);
         if (config.has("global_types")) config.getAsJsonObject("global_types").entrySet().forEach(e -> {
             var from = fieldType(e.getKey());
             var to = fieldType(e.getValue().getAsString());
@@ -90,15 +100,28 @@ final class MemberMappings {
             MixinInfoExtension.tryAs(info, view -> {
                 var mixin = info.getClassNode(0);
                 var bridges = new ArrayList<MethodNode>();
+                var descriptors = new HashMap<ClassInfo.Method, String>();
                 boolean changed = split;
                 if (split && !structures.apply(info.getClassName(), target.name, mixin)) return;
-                if (!redirects.isEmpty() || !types.isEmpty() || anonymous(target)) {
-                    var result = transform(target, mixin, owners, bridges);
+                if (!redirects.isEmpty() || !types.isEmpty() || parameters.hasShadows() || anonymous(target)) {
+                    var result = transform(target, mixin, owners, bridges, view::remapClassName);
                     if (result == Migration.REJECTED) return;
                     changed |= result == Migration.CHANGED;
                 }
                 for (var method : mixin.methods) if (method.visibleAnnotations != null)
                     for (var annotation : method.visibleAnnotations) {
+                        if (!ImpactScope.accepts(impact, target.name, annotation, view::remapClassName)) continue;
+                        String previous = method.desc;
+                        if (parameters.apply(target, mixin, method, annotation, view::remapClassName)) {
+                            changed = true;
+                            if (!previous.equals(method.desc)) {
+                                var cache = ClassInfo.fromCache(mixin.name);
+                                if (cache == null || cache.findMethod(method, ClassInfo.INCLUDE_ALL) != null) return;
+                                var entry = cache.findMethod(method.name, previous, ClassInfo.INCLUDE_ALL);
+                                if (entry == null) return;
+                                descriptors.put(entry, method.desc);
+                            }
+                        }
                         changed |= InstanceofRepair.prepare(method, annotation);
                         changed |= ExtraInjectors.prepare(target, method, annotation, view::remapClassName, (name, desc) -> {
                             var entry = redirects.get(new Key(target.name, name, desc));
@@ -106,9 +129,14 @@ final class MemberMappings {
                         });
                     }
                 if (!changed) return;
-                var original = split ? info.getClassNode(0) : null;
+                var original = split || !descriptors.isEmpty() ? info.getClassNode(0) : null;
                 StateExtension.tryAs(view.getState(), state -> {
-                    if (split) restore.add(() -> state.setClassNode(original));
+                    descriptors.forEach((entry, desc) -> {
+                        String previous = entry.getDesc();
+                        restore.add(() -> entry.remapTo(previous));
+                        entry.remapTo(desc);
+                    });
+                    if (original != null) restore.add(() -> state.setClassNode(original));
                     state.setClassNode(mixin);
                     target.methods.addAll(bridges);
                 });
@@ -163,7 +191,7 @@ final class MemberMappings {
     private enum Migration { UNCHANGED, CHANGED, REJECTED }
 
     private Migration transform(ClassNode target, ClassNode mixin, Map<String, Optional<ClassNode>> owners,
-                              List<MethodNode> bridges) {
+                              List<MethodNode> bridges, java.util.function.UnaryOperator<String> mapper) {
         var shadows = new HashMap<Member, Member>();
         for (var f : mixin.fields) {
             var shadow = Annotations.getVisible(f, org.spongepowered.asm.mixin.Shadow.class);
@@ -182,6 +210,23 @@ final class MemberMappings {
             shadows.put(new Member(f.name, f.desc), next);
         }
         boolean changed = !shadows.isEmpty();
+        for (var method : List.copyOf(mixin.methods)) {
+            var shadow = Annotations.getVisible(method, org.spongepowered.asm.mixin.Shadow.class);
+            if (shadow == null) continue;
+            String prefix = Annotations.getValue(shadow, "prefix", "shadow$");
+            String name = method.name.startsWith(prefix) ? method.name.substring(prefix.length()) : method.name;
+            if (Annotations.getValue(shadow, "remap", Boolean.TRUE)) {
+                var mapped = MethodQualifier.parse("L" + target.name + ";" + mapper.apply(name + method.desc));
+                if (mapped != null && mapped.descriptor().equals(method.desc)) name = mapped.name();
+            }
+            boolean stat = (method.access & ACC_STATIC) != 0;
+            var rule = parameters.shadow(target.name, name + method.desc);
+            var next = rule == null ? resolve(target, name, method.desc, stat, false, false)
+                    : new Member(rule.to().name(), rule.to().descriptor());
+            if (next == null) continue;
+            if (!redirectShadow(target, mixin, method, next, rule, bridges)) return Migration.REJECTED;
+            changed = true;
+        }
         for (var m : mixin.methods) {
             if (m.visibleAnnotations != null) for (var annotation : m.visibleAnnotations)
                 if (ACCESSOR.equals(annotation.desc) || INVOKER.equals(annotation.desc))
@@ -231,6 +276,69 @@ final class MemberMappings {
         }
         mixin.fields.removeIf(f -> shadows.containsKey(new Member(f.name, f.desc)));
         return changed ? Migration.CHANGED : Migration.UNCHANGED;
+    }
+
+    private boolean redirectShadow(ClassNode target, ClassNode mixin, MethodNode shadow, Member next,
+                                   SoftMethodParamsPatch.Rule rule, List<MethodNode> bridges) {
+        boolean stat = (shadow.access & ACC_STATIC) != 0;
+        var declaration = hierarchy().resolve(target, next.name, next.desc);
+        if (declaration == null || (target.access & ACC_INTERFACE) != 0 ||
+                ((declaration.access() & ACC_STATIC) != 0) != stat ||
+                !target.name.equals(declaration.owner()) && (declaration.access() & (ACC_PUBLIC | ACC_PROTECTED)) == 0)
+            return false;
+        String name = "vulkanmod$shadow$" + (target.methods.size() + bridges.size());
+        if (target.methods.stream().anyMatch(m -> m.name.equals(name))) return false;
+        var bridge = new MethodNode(ACC_PRIVATE | ACC_SYNTHETIC | (stat ? ACC_STATIC : 0), name, shadow.desc, null, null);
+        var gen = new GeneratorAdapter(bridge, bridge.access, name, bridge.desc);
+        if (!stat) gen.loadThis();
+        var before = Type.getArgumentTypes(shadow.desc);
+        var after = Type.getArgumentTypes(next.desc);
+        try {
+            if (rule == null) {
+                for (int i = 0; i < after.length; i++) {
+                    gen.loadArg(i);
+                    adapters.resolve(before[i], after[i]).emit(gen);
+                }
+            } else {
+                var dest = target.methods.stream().filter(m -> m.name.equals(next.name) && m.desc.equals(next.desc))
+                        .findFirst().orElse(null);
+                var plan = new ParameterTransform(adapters);
+                plan.plan(before, shadow, after, dest, rule.mapping(), i -> false);
+                plan.emit(gen);
+            }
+            int opcode = stat ? INVOKESTATIC : (declaration.access() & ACC_PRIVATE) != 0 ? INVOKESPECIAL : INVOKEVIRTUAL;
+            bridge.visitMethodInsn(opcode, target.name, next.name, next.desc, false);
+            adapters.resolve(Type.getReturnType(next.desc), Type.getReturnType(shadow.desc)).emit(gen);
+        } catch (IllegalArgumentException invalid) {
+            return false;
+        }
+        gen.returnValue();
+        bridge.maxLocals = Type.getArgumentsAndReturnSizes(shadow.desc) >> 2;
+        bridge.maxStack = 4 + (Type.getArgumentsAndReturnSizes(next.desc) >> 2);
+        var remapper = new org.objectweb.asm.commons.Remapper() {
+            @Override public Object mapValue(Object value) {
+                if (value instanceof Handle h && h.getOwner().equals(mixin.name) && h.getName().equals(shadow.name)
+                        && h.getDesc().equals(shadow.desc))
+                    return new Handle(stat ? H_INVOKESTATIC : H_INVOKEVIRTUAL, target.name, name, shadow.desc, false);
+                return super.mapValue(value);
+            }
+        };
+        mixin.methods.remove(shadow);
+        for (var method : mixin.methods) for (var insn : method.instructions) {
+            if (insn instanceof MethodInsnNode m && m.owner.equals(mixin.name) && m.name.equals(shadow.name)
+                    && m.desc.equals(shadow.desc)) {
+                m.owner = target.name;
+                m.name = name;
+                m.itf = false;
+                m.setOpcode(stat ? INVOKESTATIC : INVOKESPECIAL);
+            } else if (insn instanceof InvokeDynamicInsnNode indy) {
+                indy.bsm = (Handle) remapper.mapValue(indy.bsm);
+                indy.bsmArgs = indy.bsmArgs.clone();
+                for (int i = 0; i < indy.bsmArgs.length; i++) indy.bsmArgs[i] = remapper.mapValue(indy.bsmArgs[i]);
+            } else if (insn instanceof LdcInsnNode ldc) ldc.cst = remapper.mapValue(ldc.cst);
+        }
+        bridges.add(bridge);
+        return true;
     }
 
     private static boolean usesShadow(Object arg, String owner, Map<Member, Member> shadows) {
