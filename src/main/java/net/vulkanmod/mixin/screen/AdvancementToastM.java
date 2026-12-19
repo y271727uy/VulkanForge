@@ -1,5 +1,7 @@
 package net.vulkanmod.mixin.screen;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import net.minecraft.advancements.Advancement;
 import net.minecraft.advancements.DisplayInfo;
 import net.minecraft.advancements.FrameType;
@@ -18,7 +20,6 @@ import net.vulkanmod.vulkan.VRenderSystem;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
 
 import java.util.List;
@@ -29,11 +30,11 @@ public abstract class AdvancementToastM {
     @Shadow private boolean playedSound;
 
     /**
-     * @author
-     * @reason Keep the vanilla advancement toast contents, but submit the icon before the text so Vulkan item rendering cannot obscure the pending font layer.
+     * Keep the vanilla advancement toast contents, but submit the icon before the text so Vulkan item rendering cannot obscure the pending font layer.
      */
-    @Overwrite
-    public Toast.Visibility render(GuiGraphics guiGraphics, ToastComponent toastComponent, long time) {
+    @WrapMethod(method = "render")
+    private Toast.Visibility vulkanmod$wrapRender(GuiGraphics guiGraphics, ToastComponent toastComponent, long time,
+                                                  Operation<Toast.Visibility> original) {
         RenderStateSnapshot previousGuiState = RenderStateSnapshot.capture(RenderStateSnapshot.Profile.GUI_ROOT);
         VRenderSystem.setGuiRenderPass(true);
         try {

@@ -1,5 +1,7 @@
 package net.vulkanmod.mixin.fix;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.minecraftforge.common.ForgeConfigSpec;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -8,7 +10,6 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
 
 import java.util.List;
 import java.util.Set;
@@ -30,9 +31,9 @@ public abstract class ForgeConfigEarlyReadM {
 
     @Shadow @Final private List<String> path;
 
-    @Redirect(method = "get", remap = false, at = @At(value = "INVOKE", remap = false,
+    @WrapOperation(method = "get", remap = false, at = @At(value = "INVOKE", remap = false,
             target = "Lcom/google/common/base/Preconditions;checkState(ZLjava/lang/Object;)V"))
-    private void vulkanmod$readDefaultLikeProduction(boolean loaded, Object message) {
+    private void vulkanmod$readDefaultLikeProduction(boolean loaded, Object message, Operation<Void> original) {
         if (!loaded && VULKANMOD$REPORTED.add(String.join(".", this.path))) {
             VULKANMOD$LOGGER.warn("Config value '{}' read before its config file loaded (thread {}); returning the default "
                     + "as production Forge does", String.join(".", this.path), Thread.currentThread().getName());

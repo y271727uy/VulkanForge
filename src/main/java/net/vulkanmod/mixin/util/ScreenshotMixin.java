@@ -1,21 +1,21 @@
 package net.vulkanmod.mixin.util;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.platform.NativeImage;
 import net.minecraft.client.Screenshot;
 import net.vulkanmod.vulkan.util.ScreenshotUtil;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Overwrite;
 
 @Mixin(Screenshot.class)
 public class ScreenshotMixin {
 
     /**
-     * @author
-     * @reason Route screenshot capture through the Vulkan-backed framebuffer readback path.
+     * Route screenshot capture through the Vulkan-backed framebuffer readback path.
      */
-    @Overwrite
-    public static NativeImage takeScreenshot(RenderTarget renderTarget) {
+    @WrapMethod(method = "takeScreenshot")
+    private static NativeImage vulkanmod$takeScreenshot(RenderTarget renderTarget, Operation<NativeImage> original) {
         return ScreenshotUtil.takeScreenshot(renderTarget);
     }
 

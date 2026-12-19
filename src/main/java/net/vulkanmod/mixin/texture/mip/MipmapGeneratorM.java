@@ -1,11 +1,12 @@
 package net.vulkanmod.mixin.texture.mip;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.mojang.blaze3d.platform.NativeImage;
 import net.minecraft.client.renderer.texture.MipmapGenerator;
 import net.vulkanmod.mixin.texture.image.NativeImageAccessor;
 import org.lwjgl.system.MemoryUtil;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
 
 @Mixin(MipmapGenerator.class)
@@ -18,13 +19,12 @@ public abstract class MipmapGeneratorM {
     }
 
     /**
-     * @author
-     * @reason Add an average background color to texture that have transparent backgrounds
-     * to fix mipmaps artifacts
+     * Add an average background color to textures that have transparent backgrounds
+     * to fix mipmap artifacts.
      */
     @SuppressWarnings({"UnreachableCode", "resource"})
-    @Overwrite
-    public static NativeImage[] generateMipLevels(NativeImage[] nativeImages, int i) {
+    @WrapMethod(method = "generateMipLevels")
+    private static NativeImage[] vulkanmod$generateMipLevels(NativeImage[] nativeImages, int i, Operation<NativeImage[]> original) {
         if (i + 1 <= nativeImages.length) {
             return nativeImages;
         } else {

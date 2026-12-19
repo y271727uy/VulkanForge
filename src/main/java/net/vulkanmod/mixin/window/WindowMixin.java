@@ -1,5 +1,8 @@
 package net.vulkanmod.mixin.window;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.blaze3d.platform.DisplayData;
 import com.mojang.blaze3d.platform.ScreenManager;
 import com.mojang.blaze3d.platform.Window;
@@ -23,11 +26,9 @@ import org.lwjgl.opengl.GLCapabilities;
 import org.slf4j.Logger;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Mutable;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
 
 import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
@@ -64,11 +65,17 @@ public abstract class WindowMixin {
 
     @Shadow private void onEnter(long window, boolean entered) { }
 
-    @Redirect(method = "<init>", at = @At(value = "INVOKE", target = "Lorg/lwjgl/glfw/GLFW;glfwWindowHint(II)V", remap = false))
-    private void skipVanillaWindowHints(int hint, int value) { }
+    @Shadow public abstract void updateVsync(boolean vsync);
 
-    @Redirect(method = "<init>", at = @At(value = "INVOKE", target = "Lnet/minecraftforge/fml/loading/ImmediateWindowHandler;setupMinecraftWindow(Ljava/util/function/IntSupplier;Ljava/util/function/IntSupplier;Ljava/util/function/Supplier;Ljava/util/function/LongSupplier;)J", remap = false))
-    private long vulkanmod$setupNoApiMinecraftWindow(IntSupplier width, IntSupplier height, Supplier<String> title, LongSupplier monitor) {
+    @Shadow private void updateFullscreen(boolean vsync) { }
+
+    @Shadow private void setMode() { }
+
+    @WrapOperation(method = "<init>", at = @At(value = "INVOKE", target = "Lorg/lwjgl/glfw/GLFW;glfwWindowHint(II)V", remap = false))
+    private void skipVanillaWindowHints(int hint, int value, Operation<Void> original) { }
+
+    @WrapOperation(method = "<init>", at = @At(value = "INVOKE", target = "Lnet/minecraftforge/fml/loading/ImmediateWindowHandler;setupMinecraftWindow(Ljava/util/function/IntSupplier;Ljava/util/function/IntSupplier;Ljava/util/function/Supplier;Ljava/util/function/LongSupplier;)J", remap = false))
+    private long vulkanmod$setupNoApiMinecraftWindow(IntSupplier width, IntSupplier height, Supplier<String> title, LongSupplier monitor, Operation<Long> original) {
         // From here until RenderSystem.initRenderer completes, a failed or crashed start makes the next launch
         // use OpenGL (BackendSelection).
         BackendSelection.markVulkanInitStarted();
@@ -99,11 +106,11 @@ public abstract class WindowMixin {
         return window;
     }
 
-    @Redirect(method = "<init>", at = @At(value = "INVOKE", target = "Lorg/lwjgl/glfw/GLFW;glfwMakeContextCurrent(J)V", remap = false))
-    private void skipOpenGLContext(long window) { }
+    @WrapOperation(method = "<init>", at = @At(value = "INVOKE", target = "Lorg/lwjgl/glfw/GLFW;glfwMakeContextCurrent(J)V", remap = false))
+    private void skipOpenGLContext(long window, Operation<Void> original) { }
 
-    @Redirect(method = "<init>", at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/GL;createCapabilities()Lorg/lwjgl/opengl/GLCapabilities;", remap = false))
-    private GLCapabilities skipCreateCapabilities() {
+    @WrapOperation(method = "<init>", at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/GL;createCapabilities()Lorg/lwjgl/opengl/GLCapabilities;", remap = false))
+    private GLCapabilities skipCreateCapabilities(Operation<GLCapabilities> original) {
         return null;
     }
 
@@ -113,31 +120,28 @@ public abstract class WindowMixin {
     }
 
     /**
-     * @author
-     * @reason Forward vsync changes to the Vulkan swapchain instead of an OpenGL context.
+     * Forward vsync changes to the Vulkan swapchain instead of an OpenGL context.
      */
-    @Overwrite
-    public void updateVsync(boolean vsync) {
+    @WrapMethod(method = "updateVsync")
+    private void vulkanmod$updateVsync(boolean vsync, Operation<Void> original) {
         this.vsync = vsync;
         Vulkan.setVsync(vsync);
     }
 
     /**
-     * @author
-     * @reason Track fullscreen toggles locally and defer the actual mode switch to the Vulkan window flow.
+     * Track fullscreen toggles locally and defer the actual mode switch to the Vulkan window flow.
      */
-    @Overwrite
-    public void toggleFullScreen() {
+    @WrapMethod(method = "toggleFullScreen")
+    private void vulkanmod$toggleFullScreen(Operation<Void> original) {
         this.fullscreen = !this.fullscreen;
         Options.fullscreenDirty = true;
     }
 
     /**
-     * @author
-     * @reason Present frames without relying on an OpenGL back buffer and handle deferred fullscreen updates.
+     * Present frames without relying on an OpenGL back buffer and handle deferred fullscreen updates.
      */
-    @Overwrite
-    public void updateDisplay() {
+    @WrapMethod(method = "updateDisplay")
+    private void vulkanmod$updateDisplay(Operation<Void> original) {
         RenderSystem.flipFrame(this.window);
 
         if (Options.fullscreenDirty) {
@@ -147,11 +151,10 @@ public abstract class WindowMixin {
     }
 
     /**
-     * @author
-     * @reason Defer display resizing until the Vulkan swapchain has been recreated.
+     * Defer display resizing until the Vulkan swapchain has been recreated.
      */
-    @Overwrite
-    private void updateFullscreen(boolean vsync) {
+    @WrapMethod(method = "updateFullscreen")
+    private void vulkanmod$updateFullscreen(boolean vsync, Operation<Void> original) {
         RenderSystem.assertOnRenderThread();
 
         try {
@@ -197,11 +200,10 @@ public abstract class WindowMixin {
     }
 
     /**
-     * @author
-     * @reason Replace vanilla OpenGL window-mode switching with Vulkan-compatible fullscreen and borderless handling.
+     * Replace vanilla OpenGL window-mode switching with Vulkan-compatible fullscreen and borderless handling.
      */
-    @Overwrite
-    private void setMode() {
+    @WrapMethod(method = "setMode")
+    private void vulkanmod$setMode(Operation<Void> original) {
         Config config = Initializer.CONFIG;
         if (config == null) {
             if (this.fullscreen) {
@@ -276,12 +278,8 @@ public abstract class WindowMixin {
         }
     }
 
-    /**
-     * @author
-     * @reason
-     */
-    @Overwrite
-    private void onFramebufferResize(long window, int width, int height) {
+    @WrapMethod(method = "onFramebufferResize")
+    private void vulkanmod$onFramebufferResize(long window, int width, int height, Operation<Void> original) {
         if (window == this.window) {
             if(width > 0 && height > 0) {
                 this.framebufferWidth = width;
@@ -292,12 +290,8 @@ public abstract class WindowMixin {
         }
     }
 
-    /**
-     * @author
-     * @reason
-     */
-    @Overwrite
-    private void onResize(long window, int width, int height) {
+    @WrapMethod(method = "onResize")
+    private void vulkanmod$onResize(long window, int width, int height, Operation<Void> original) {
         if (window != this.window) {
             return;
         }

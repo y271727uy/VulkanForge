@@ -1,5 +1,7 @@
 package net.vulkanmod.mixin.render.entity;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -13,18 +15,13 @@ import net.vulkanmod.render.chunk.WorldRenderer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
 
 @Mixin(LevelRenderer.class)
 public abstract class LevelRendererM {
     @Shadow private int renderedEntities;
     @Shadow private int culledEntities;
 
-    @Shadow
-    private void renderEntity(Entity entity, double camX, double camY, double camZ, float partialTick, PoseStack poseStack, MultiBufferSource bufferSource) {
-    }
-
-    @Redirect(
+    @WrapOperation(
             method = "renderLevel",
             at = @At(
                     value = "INVOKE",
@@ -32,9 +29,10 @@ public abstract class LevelRendererM {
             )
     )
     private void vulkanmod$renderVisibleEntity(LevelRenderer instance, Entity entity, double camX, double camY, double camZ,
-                                               float partialTick, PoseStack poseStack, MultiBufferSource bufferSource) {
+                                               float partialTick, PoseStack poseStack, MultiBufferSource bufferSource,
+                                               Operation<Void> original) {
         if (!net.vulkanmod.config.SharedRenderSettings.entityCulling() || this.vulkanmod$isEntityVisible(entity)) {
-            this.renderEntity(entity, camX, camY, camZ, partialTick, poseStack, bufferSource);
+            original.call(instance, entity, camX, camY, camZ, partialTick, poseStack, bufferSource);
             return;
         }
 

@@ -1,12 +1,13 @@
 package net.vulkanmod.mixin.render.target;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.mojang.blaze3d.pipeline.MainTarget;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import net.minecraft.client.Minecraft;
 import net.vulkanmod.interfaces.PrimaryMainTarget;
 import org.lwjgl.opengl.GL11;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Overwrite;
 
 @Mixin(MainTarget.class)
 public abstract class MainTargetMixin extends RenderTarget {
@@ -15,13 +16,12 @@ public abstract class MainTargetMixin extends RenderTarget {
     }
 
     /**
-     * @author
-     * @reason Backport MainTarget setup to 1.20.1's FBO-style RenderTarget while sourcing attachments from Vulkan swapchain images.
+     * Backport MainTarget setup to 1.20.1's FBO-style RenderTarget while sourcing attachments from Vulkan swapchain images.
      * Only the MainTarget Minecraft constructs for itself is the swapchain target; one a mod constructs later is a
      * private canvas and gets ordinary offscreen storage.
      */
-    @Overwrite
-    private void createFrameBuffer(int width, int height) {
+    @WrapMethod(method = "createFrameBuffer")
+    private void vulkanmod$createFrameBuffer(int width, int height, Operation<Void> original) {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft == null || minecraft.getMainRenderTarget() == null || minecraft.getMainRenderTarget() == (Object) this) {
             ((PrimaryMainTarget) this).vulkanmod$markPrimaryMain();

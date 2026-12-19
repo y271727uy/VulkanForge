@@ -1,5 +1,8 @@
 package net.vulkanmod.mixin.chunk;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.blaze3d.vertex.PoseStack;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import net.minecraft.client.Camera;
@@ -20,13 +23,11 @@ import net.vulkanmod.render.vertex.TerrainRenderType;
 import net.vulkanmod.vulkan.VRenderSystem;
 import org.joml.Matrix4f;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
-import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.util.SortedSet;
@@ -84,39 +85,40 @@ public abstract class LevelRendererMixin {
     }
 
     /**
-     * @author
-     * @reason Replace vanilla terrain culling/setup with VulkanMod's section graph.
+     * Replace vanilla terrain culling/setup with VulkanMod's section graph.
      */
-    @Overwrite
-    private void setupRender(Camera camera, Frustum frustum, boolean isCapturedFrustum, boolean spectator) {
+    @WrapMethod(method = "setupRender")
+    private void vulkanmod$setupRender(Camera camera, Frustum frustum, boolean isCapturedFrustum, boolean spectator,
+                                       Operation<Void> original) {
         this.worldRenderer.setupRenderer(camera, frustum, isCapturedFrustum, spectator);
     }
 
-    @org.spongepowered.asm.mixin.injection.Redirect(method = "renderLevel",
+    @WrapOperation(method = "renderLevel",
             at = @At(value = "INVOKE",
                     target = "Lnet/minecraft/client/renderer/LevelRenderer;compileChunks(Lnet/minecraft/client/Camera;)V"))
-    private void uploadSections(LevelRenderer instance, Camera camera) {
+    private void uploadSections(LevelRenderer instance, Camera camera, Operation<Void> original) {
         // Chunk uploads are processed before setupRender() in Renderer.preInitFrame().
         // Running them here can publish new draw parameters after the visible section
         // queues were already rebuilt, producing a one-frame stale terrain queue.
     }
 
-    @org.spongepowered.asm.mixin.injection.Redirect(method = "renderLevel",
+    @WrapOperation(method = "renderLevel",
             at = @At(value = "INVOKE",
                     target = "Lnet/minecraft/client/renderer/LevelRenderer;renderChunkLayer(Lnet/minecraft/client/renderer/RenderType;Lcom/mojang/blaze3d/vertex/PoseStack;DDDLorg/joml/Matrix4f;)V"))
     private void renderSectionLayer(LevelRenderer instance, RenderType renderType, PoseStack poseStack, double camX,
-                                    double camY, double camZ, Matrix4f projection) {
+                                    double camY, double camZ, Matrix4f projection, Operation<Void> original) {
         TerrainRenderType terrainRenderType = TerrainRenderType.get(renderType);
         if (terrainRenderType != null) {
             this.worldRenderer.renderSectionLayer(terrainRenderType, camX, camY, camZ, poseStack.last().pose(), projection);
         }
     }
 
-    @Redirect(method = "renderLevel",
+    @WrapOperation(method = "renderLevel",
             at = @At(value = "INVOKE",
                     target = "Lnet/minecraft/client/renderer/blockentity/BlockEntityRenderDispatcher;render(Lnet/minecraft/world/level/block/entity/BlockEntity;FLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;)V"))
     private void vulkanmod$skipVanillaBlockEntityLoops(BlockEntityRenderDispatcher dispatcher, BlockEntity blockEntity,
-                                                       float partialTick, PoseStack poseStack, MultiBufferSource bufferSource) {
+                                                       float partialTick, PoseStack poseStack, MultiBufferSource bufferSource,
+                                                       Operation<Void> original) {
         // Vanilla's visible block-entity lists are no longer authoritative once setupRender()
         // is replaced with VulkanMod's section graph, so submit block entities through the
         // same renderer that owns terrain visibility.
@@ -134,29 +136,26 @@ public abstract class LevelRendererMixin {
     }
 
     /**
-     * @author
-     * @reason Route section dirtiness through VulkanMod's section grid. Chloride widens the target access to public.
+     * Route section dirtiness through VulkanMod's section grid.
      */
-    @Overwrite
-    public void setSectionDirty(int x, int y, int z, boolean flag) {
+    @WrapMethod(method = "setSectionDirty(IIIZ)V")
+    private void vulkanmod$setSectionDirty(int x, int y, int z, boolean flag, Operation<Void> original) {
         this.worldRenderer.setSectionDirty(x, y, z, flag);
     }
 
     /**
-     * @author
-     * @reason Route 1.20.1's public dirty-section helper through VulkanMod's section grid.
+     * Route 1.20.1's public dirty-section helper through VulkanMod's section grid.
      */
-    @Overwrite
-    public void setSectionDirty(int x, int y, int z) {
+    @WrapMethod(method = "setSectionDirty(III)V")
+    private void vulkanmod$setSectionDirty(int x, int y, int z, Operation<Void> original) {
         this.worldRenderer.setSectionDirty(x, y, z, false);
     }
 
     /**
-     * @author
-     * @reason Keep neighbor dirtiness updates on VulkanMod's section grid for border light/model changes.
+     * Keep neighbor dirtiness updates on VulkanMod's section grid for border light/model changes.
      */
-    @Overwrite
-    public void setSectionDirtyWithNeighbors(int x, int y, int z) {
+    @WrapMethod(method = "setSectionDirtyWithNeighbors")
+    private void vulkanmod$setSectionDirtyWithNeighbors(int x, int y, int z, Operation<Void> original) {
         for (int dx = x - 1; dx <= x + 1; ++dx) {
             for (int dy = y - 1; dy <= y + 1; ++dy) {
                 for (int dz = z - 1; dz <= z + 1; ++dz) {
@@ -167,38 +166,34 @@ public abstract class LevelRendererMixin {
     }
 
     /**
-     * @author
-     * @reason Keep block outline/entity checks in sync with VulkanMod's compiled section state.
+     * Keep block outline/entity checks in sync with VulkanMod's compiled section state.
      */
-    @Overwrite
-    public boolean isChunkCompiled(BlockPos blockPos) {
+    @WrapMethod(method = "isChunkCompiled")
+    private boolean vulkanmod$isChunkCompiled(BlockPos blockPos, Operation<Boolean> original) {
         return this.worldRenderer.isSectionCompiled(blockPos);
     }
 
     /**
-     * @author
-     * @reason Report VulkanMod section visibility/build state to 1.20.1's debug HUD.
+     * Report VulkanMod section visibility/build state to 1.20.1's debug HUD.
      */
-    @Overwrite
-    public String getChunkStatistics() {
+    @WrapMethod(method = "getChunkStatistics")
+    private String vulkanmod$getChunkStatistics(Operation<String> original) {
         return this.worldRenderer.getChunkStatistics();
     }
 
     /**
-     * @author
-     * @reason Report VulkanMod section visibility to 1.20.1's debug HUD.
+     * Report VulkanMod section visibility to 1.20.1's debug HUD.
      */
-    @Overwrite
-    public int countRenderedChunks() {
+    @WrapMethod(method = "countRenderedChunks")
+    private int vulkanmod$countRenderedChunks(Operation<Integer> original) {
         return this.worldRenderer.getVisibleSectionsCount();
     }
 
     /**
-     * @author
-     * @reason Treat rendering as complete only when VulkanMod's graph and build queue are idle.
+     * Treat rendering as complete only when VulkanMod's graph and build queue are idle.
      */
-    @Overwrite
-    public boolean hasRenderedAllChunks() {
+    @WrapMethod(method = "hasRenderedAllChunks")
+    private boolean vulkanmod$hasRenderedAllChunks(Operation<Boolean> original) {
         return !this.worldRenderer.graphNeedsUpdate() && this.worldRenderer.getTaskDispatcher().isIdle();
     }
 }

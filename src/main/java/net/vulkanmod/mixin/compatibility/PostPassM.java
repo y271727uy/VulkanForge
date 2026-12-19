@@ -1,5 +1,7 @@
 package net.vulkanmod.mixin.compatibility;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.mojang.blaze3d.pipeline.MainTarget;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -20,7 +22,6 @@ import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
 
 import java.util.List;
@@ -39,11 +40,10 @@ public abstract class PostPassM {
     @Shadow private Matrix4f shaderOrthoMatrix;
 
     /**
-     * @author
-     * @reason Restore the older Vulkan-safe post-pass flow instead of relying on vanilla GL framebuffer behavior.
+     * Restore the older Vulkan-safe post-pass flow instead of relying on vanilla GL framebuffer behavior.
      */
-    @Overwrite
-    public void process(float time) {
+    @WrapMethod(method = "process")
+    private void vulkanmod$process(float time, Operation<Void> original) {
         if (PostGpuRouting.process(this.effect, this.inTarget, this.outTarget, this.shaderOrthoMatrix,
                 time, this.auxAssets, this.auxNames, this.auxWidths, this.auxHeights)) {
             return;

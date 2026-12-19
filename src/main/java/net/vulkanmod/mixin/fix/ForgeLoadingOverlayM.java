@@ -19,7 +19,6 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.Redirect;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.blaze3d.vertex.BufferBuilder;
@@ -57,9 +56,9 @@ public abstract class ForgeLoadingOverlayM {
     @Unique private int vulkanmod$framesDrawn;
     @Unique private boolean vulkanmod$retired;
 
-    @Redirect(method = "<init>", at = @At(value = "INVOKE",
+    @WrapOperation(method = "<init>", at = @At(value = "INVOKE",
             target = "Lnet/minecraftforge/fml/earlydisplay/DisplayWindow;addMojangTexture(I)V", remap = false), remap = false)
-    private void vulkanmod$addMojangLogoToEarlyContext(DisplayWindow window, int minecraftTextureId) {
+    private void vulkanmod$addMojangLogoToEarlyContext(DisplayWindow window, int minecraftTextureId, Operation<Void> original) {
         // Minecraft's texture id means nothing in the early window's own GL context under Vulkan.
         EarlyDisplayBridge.addMojangLogo(window, Minecraft.getInstance().getResourceManager());
         // First moment the enabled resource packs can be read: a resource-pack early loading animation goes in now.

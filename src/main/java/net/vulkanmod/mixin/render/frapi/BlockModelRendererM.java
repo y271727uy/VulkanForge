@@ -1,5 +1,7 @@
 package net.vulkanmod.mixin.render.frapi;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.vulkanmod.integration.frapi.api.renderer.v1.render.FabricBlockModelRenderer;
@@ -22,7 +24,6 @@ import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.joml.Vector4f;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Overwrite;
 
 import javax.annotation.Nullable;
 import java.util.List;
@@ -32,12 +33,12 @@ import java.util.List;
 abstract class BlockModelRendererM {
 
     /**
-     * @author
-     * @reason Route block-state models through FRAPI while preserving vanilla fallback for plain baked models.
+     * Route block-state models through FRAPI while preserving vanilla fallback for plain baked models.
      */
-    @Overwrite
-    public void renderModel(PoseStack.Pose pose, VertexConsumer vertexConsumer, @Nullable net.minecraft.world.level.block.state.BlockState state,
-                            BakedModel model, float red, float green, float blue, int light, int overlay) {
+    @WrapMethod(method = "renderModel(Lcom/mojang/blaze3d/vertex/PoseStack$Pose;Lcom/mojang/blaze3d/vertex/VertexConsumer;Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/client/resources/model/BakedModel;FFFII)V")
+    private void vulkanmod$renderModel(PoseStack.Pose pose, VertexConsumer vertexConsumer, @Nullable net.minecraft.world.level.block.state.BlockState state,
+                                       BakedModel model, float red, float green, float blue, int light, int overlay,
+                                       Operation<Void> original) {
         if (net.vulkanmod.integration.fabricrenderer.FabricRendererCompat.handles(model)
                 && net.vulkanmod.integration.fabricrenderer.FabricRendererCompat.renderSimple(model, pose,
                 layer -> vertexConsumer, DummyBlockAndTintGetter.INSTANCE,

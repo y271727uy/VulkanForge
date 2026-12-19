@@ -1,5 +1,7 @@
 package net.vulkanmod.mixin.fix;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
@@ -30,7 +32,6 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import javax.annotation.Nullable;
@@ -126,19 +127,19 @@ public abstract class LevelRendererSkyM {
         ci.cancel();
     }
 
-    @Redirect(
+    @WrapOperation(
             method = "renderSky",
             at = @At(
                     value = "INVOKE",
                     target = "Lnet/minecraft/client/multiplayer/ClientLevel$ClientLevelData;getHorizonHeight(Lnet/minecraft/world/level/LevelHeightAccessor;)D"
             )
     )
-    private double vulkanmod$skipDarkHorizonCheck(ClientLevel.ClientLevelData clientLevelData, LevelHeightAccessor levelHeightAccessor) {
+    private double vulkanmod$skipDarkHorizonCheck(ClientLevel.ClientLevelData clientLevelData, LevelHeightAccessor levelHeightAccessor, Operation<Double> original) {
         if (this.level != null && this.level.effects().skyType() == DimensionSpecialEffects.SkyType.NORMAL) {
             return Double.NEGATIVE_INFINITY;
         }
 
-        return clientLevelData.getHorizonHeight(levelHeightAccessor);
+        return original.call(clientLevelData, levelHeightAccessor);
     }
 
     private void vulkanmod$drawSkyDisc(PoseStack poseStack, Matrix4f projectionMatrix, float red, float green, float blue) {

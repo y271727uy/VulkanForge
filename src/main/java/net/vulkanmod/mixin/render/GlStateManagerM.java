@@ -1,5 +1,7 @@
 package net.vulkanmod.mixin.render;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -13,7 +15,6 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
 
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
@@ -126,8 +127,8 @@ public class GlStateManagerM {
      * @author
      * @reason Redirect OpenGL entry points to Vulkan-compatible implementations.
      */
-    @Redirect(method = "_viewport", at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/GL11;glViewport(IIII)V"), remap = false)
-    private static void _viewport(int x, int y, int width, int height) {
+    @WrapOperation(method = "_viewport", at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/GL11;glViewport(IIII)V"), remap = false)
+    private static void _viewport(int x, int y, int width, int height, Operation<Void> original) {
         // Renderer.setInvertedViewport flips via a negative height. That internal call is not a GL viewport:
         // leave the GL state alone instead of raising a GL_INVALID_VALUE a mod's glGetError would blame on itself.
         if (height >= 0) VRenderSystem.getCompatState().setViewport(x, y, width, height);

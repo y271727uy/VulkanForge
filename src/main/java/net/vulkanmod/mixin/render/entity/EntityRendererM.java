@@ -1,5 +1,7 @@
 package net.vulkanmod.mixin.render.entity;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.renderer.culling.Frustum;
@@ -12,7 +14,6 @@ import net.vulkanmod.render.chunk.RenderSection;
 import net.vulkanmod.render.chunk.WorldRenderer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
 
 @Mixin(EntityRenderer.class)
 public class EntityRendererM<T extends Entity> {
@@ -41,11 +42,11 @@ public class EntityRendererM<T extends Entity> {
 //        }
 //    }
 
-    @Redirect(method = "shouldRender", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/culling/Frustum;isVisible(Lnet/minecraft/world/phys/AABB;)Z"))
-    private boolean isVisible(Frustum frustum, AABB aABB) {
+    @WrapOperation(method = "shouldRender", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/culling/Frustum;isVisible(Lnet/minecraft/world/phys/AABB;)Z"))
+    private boolean isVisible(Frustum frustum, AABB aABB, Operation<Boolean> original) {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.screen instanceof InventoryScreen || minecraft.screen != null) {
-            return frustum.isVisible(aABB);
+            return original.call(frustum, aABB);
         }
 
         if(net.vulkanmod.config.SharedRenderSettings.entityCulling()) {
@@ -56,11 +57,11 @@ public class EntityRendererM<T extends Entity> {
             RenderSection section = worldRenderer.getSectionGrid().getSectionAtBlockPos((int) pos.x(), (int) pos.y(), (int) pos.z());
 
             if(section == null)
-                return frustum.isVisible(aABB);
+                return original.call(frustum, aABB);
 
             return worldRenderer.getLastFrame() == section.getLastFrame();
         } else {
-            return frustum.isVisible(aABB);
+            return original.call(frustum, aABB);
         }
 
     }
