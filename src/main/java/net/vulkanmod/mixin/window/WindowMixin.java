@@ -125,6 +125,12 @@ public abstract class WindowMixin {
     @WrapMethod(method = "updateVsync")
     private void vulkanmod$updateVsync(boolean vsync, Operation<Void> original) {
         this.vsync = vsync;
+        this.vulkanmod$applySwapInterval(vsync);
+    }
+
+    // Stable injection target. HEAD/RETURN bracket the swapchain update after the field write.
+    @org.spongepowered.asm.mixin.Unique
+    private void vulkanmod$applySwapInterval(boolean vsync) {
         Vulkan.setVsync(vsync);
     }
 

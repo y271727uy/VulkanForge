@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "anchor_mappings": [
+    {
+      "id": "window-swap-interval",
+      "target_class": "com.mojang.blaze3d.platform.Window",
+      "methods": ["updateVsync", "m_85409_"],
+      "descriptor": "(Z)V",
+      "invoke": "Lorg/lwjgl/glfw/GLFW;glfwSwapInterval(I)V",
+      "bridge": "vulkanmod$applySwapInterval"
+    }
+  ]
+}

@@ -5,6 +5,7 @@ import net.vulkanmod.backend.BackendSelection;
 import net.vulkanmod.integration.CompatEnvironment;
 import net.vulkanmod.integration.CompatModDetection;
 import net.vulkanmod.integration.OpenGlOnlyMixinGate;
+import net.vulkanmod.integration.mixincompat.MixinCompat;
 import net.vulkanmod.integration.embeddium.EmbeddiumCompat;
 import net.vulkanmod.integration.flywheel.FlywheelCompatAdapter;
 import net.minecraftforge.api.distmarker.Dist;
@@ -44,6 +45,7 @@ public class MixinPlugin implements IMixinConfigPlugin {
         boolean client = FMLLoader.getDist() == Dist.CLIENT;
         if (!this.openGlBackend && client) {
             OpenGlOnlyMixinGate.register();
+            MixinCompat.register();
             if (fabricRendererBridge()) {
                 OpenGlOnlyMixinGate.registerFabricRendererBridge();
             }

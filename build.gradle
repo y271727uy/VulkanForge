@@ -206,6 +206,16 @@ mixin {
 repositories {
     mavenCentral()
     maven {
+        url = uri('https://server.cjsah.net:1002/maven/releases')
+        mavenContent { releasesOnly() }
+        content { includeModule('com.y271727uy', 'computatio') }
+    }
+    maven {
+        url = uri('https://server.cjsah.net:1002/maven/snapshots')
+        mavenContent { snapshotsOnly() }
+        content { includeModule('com.y271727uy', 'computatio') }
+    }
+    maven {
         url = 'https://maven.bawnorton.com/releases'
         content { includeGroup 'com.github.bawnorton.mixinsquared' }
     }
@@ -322,6 +332,15 @@ dependencies {
     // without it they target dev names and fail in production (SRG) with 'could not find any targets'.
     annotationProcessor 'io.github.llamalad7:mixinextras-common:0.4.1'
 
+    // A plain library on the dev game classpath and a nested dependency of the shipped mod.
+    // Minecraft already supplies fastutil.
+    def computatio = 'com.y271727uy:computatio:0.1.5'
+    implementation(jarJar(computatio)) {
+        transitive = false
+        jarJar.ranged(it, '[0.1.5,)')
+    }
+    minecraftLibrary(computatio) { transitive = false }
+
     compileOnly 'com.github.bawnorton.mixinsquared:mixinsquared-common:0.3.7'
     implementation(jarJar('com.github.bawnorton.mixinsquared:mixinsquared-forge:0.3.7')) {
         jarJar.ranged(it, '[0.3.7,)')
@@ -363,10 +382,9 @@ dependencies {
     // (not deobfuscated by fg.deobf) and MixinExtras 0.5.0; ldlib 1.0.52.a above and MixinExtras 0.5.3 serve it.
     developmentMods fg.deobf('blank:photon-forge-1.20.1:1.1.17:nojij')
     // Farmer's Tales (Photon-enabled 2026-11-17 build): curated crop auras are code-built Photon FX objects.
-    // Needs Kotlin for Forge (run/mods). Its JarJar Registrate (MC-named) and computatio (plain library) are split out.
+    // Needs Kotlin for Forge (run/mods). Registrate is split out and Computatio is provided above.
     developmentMods fg.deobf('blank:farmerstales:1.0.0:nojij')
     developmentMods fg.deobf('blank:Registrate:MC1.20-1.3.11')
-    minecraftLibrary 'blank:computatio:0.1.0'
     developmentMods fg.deobf('blank:sdm-core-forge:2001.3.0')
     developmentMods fg.deobf('blank:guideme:20.1.15')
     // Disabled under Vulkan by compatibility mixins (GL compute / transform-feedback paths).
@@ -454,6 +472,10 @@ dependencies {
 }
 
 tasks.named('processResources', ProcessResources).configure {
+    // A single source, accessible independently in SERVICE and GAME.
+    from('GLRedirectService/src/service/resources') {
+        include 'glredirect/vulkanmod_gl_redirect_exclusions.json'
+    }
     var replaceProperties = [
             minecraft_version: project.minecraft_version,
             forge_version    : project.forge_version,
@@ -639,6 +661,26 @@ tasks.register('verifyReleaseJar') {
                 zip.getInputStream(embedded).withCloseable { input -> inner.withOutputStream { it << input } }
                 new java.util.zip.ZipFile(inner).withCloseable { mod ->
                     verifyMixinMembers(mod)
+                    def metadata = mod.getInputStream(mod.getEntry('META-INF/jarjar/metadata.json')).withCloseable {
+                        new groovy.json.JsonSlurper().parse(it)
+                    }
+                    def computatio = metadata.jars.findAll {
+                        it.identifier.group == 'com.y271727uy' && it.identifier.artifact == 'computatio'
+                    }
+                    def nested = mod.entries().findAll { it.name.startsWith('META-INF/jarjar/computatio-') }*.name
+                    if (computatio.size() != 1 || nested != [computatio[0].path] ||
+                            mod.entries().any { it.name.startsWith('META-INF/jarjar/fastutil-') })
+                        throw new GradleException('Expected one Computatio JarJar dependency without bundled fastutil')
+                    logger.lifecycle("Verified nested Computatio ${computatio[0].version.artifactVersion}")
+                    def exclusions = 'glredirect/vulkanmod_gl_redirect_exclusions.json'
+                    if (!zip.getEntry(exclusions) || !mod.getEntry(exclusions) ||
+                            !Arrays.equals(zip.getInputStream(zip.getEntry(exclusions)).bytes,
+                                    mod.getInputStream(mod.getEntry(exclusions)).bytes))
+                        throw new GradleException('SERVICE and GAME must contain identical GL/Mixin exclusions')
+                    ['vulkanmod_mixin_compat.json', 'META-INF/licenses/Sinytra-Adapter-MIT.txt',
+                     'net/vulkanmod/integration/mixincompat/StaticMixinAdjuster.class'].each { path ->
+                        if (!mod.getEntry(path)) throw new GradleException("Missing Mixin compatibility entry: ${path}")
+                    }
                     if (mod.getEntry('META-INF/mods.toml') == null) throw new GradleException('embedded jar has no mods.toml')
                     if (mod.getEntry('META-INF/services/cpw.mods.modlauncher.api.ITransformationService') != null)
                         throw new GradleException('embedded mod must not declare a transformation service (FML would skip it)')
@@ -802,6 +844,58 @@ tasks.register('pruneRuntimeJar', Delete) {
 }
 
 // Isolated fixtures are deliberately outside sourceSets: never package fake optional-mod classes.
+tasks.register('analyzeMixinCompat', JavaExec) {
+    group = 'verification'
+    description = 'Compare clean and transformed bytecode (-PcleanClasses, -PdirtyClasses, -PtargetClasses).'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.output + sourceSets.main.compileClasspath
+    mainClass = 'net.vulkanmod.integration.mixincompat.analysis.MixinConflictReport'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
+    doFirst {
+        ['cleanClasses', 'dirtyClasses', 'targetClasses'].each { key ->
+            if (!project.findProperty(key)) throw new GradleException("Missing -P${key}")
+        }
+        args project.file(project.property('cleanClasses')), project.file(project.property('dirtyClasses')),
+                project.layout.buildDirectory.file('reports/mixin-compat.json').get().asFile, project.property('targetClasses')
+    }
+}
+
+def mixinCompatTests = tasks.register('compileMixinCompatTests', JavaCompile) {
+    dependsOn tasks.named('classes')
+    source = fileTree('tests/mixincompat') { include '**/*.java' }
+    classpath = sourceSets.main.output + sourceSets.main.compileClasspath
+    destinationDirectory = layout.buildDirectory.dir('mixin-compat-tests/classes')
+    options.compilerArgs += ['-proc:none']
+}
+
+// A separate VM per mode: Mixin's extension and injection point registries are process-wide.
+def liveMixinChecks = ['auto', 'manual', 'replay', 'excluded', 'disabled'].collect { mode ->
+    tasks.register("verifyLiveMixin${mode.capitalize()}", JavaExec) {
+        group = 'verification'
+        dependsOn mixinCompatTests
+        classpath = files('tests/mixincompat/live/resources', mixinCompatTests.flatMap { it.destinationDirectory }) +
+                sourceSets.main.output + sourceSets.main.compileClasspath.filter {
+                    it.name ==~ /(?:asm(?:-\w+)?|mixin|mixinextras-common|mixinsquared-common|gson|guava|fastutil|computatio|log4j-api|log4j-core)-[0-9].*\.jar/
+                }
+        mainClass = 'net.vulkanmod.integration.mixincompat.LiveTest'
+        javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
+        jvmArgs '-Xverify:all'
+        args mode
+        if (mode == 'replay') dependsOn tasks.named('verifyLiveMixinAuto')
+    }
+}
+
+tasks.register('verifyMixinCompat', JavaExec) {
+    group = 'verification'
+    dependsOn liveMixinChecks
+    dependsOn mixinCompatTests
+    classpath = files(mixinCompatTests.flatMap { it.destinationDirectory }) + sourceSets.main.output + sourceSets.main.compileClasspath
+    mainClass = 'net.vulkanmod.integration.mixincompat.StaticMixinAdjusterTest'
+    args file('libs/farmerstales-1.0.0-nojij.jar')
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
+}
+tasks.named('check').configure { dependsOn tasks.named('verifyMixinCompat') }
+
 tasks.register('compileFlywheelCompatTests', JavaCompile) {
     source = files(
             'src/main/java/net/vulkanmod/integration/flywheel/FlywheelCompatAdapter.java',
