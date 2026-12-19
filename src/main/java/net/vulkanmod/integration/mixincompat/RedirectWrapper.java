@@ -2,6 +2,7 @@ package net.vulkanmod.integration.mixincompat;
 
 import com.bawnorton.mixinsquared.adjuster.tools.*;
 import org.objectweb.asm.Type;
+import org.spongepowered.asm.util.Annotations;
 import org.objectweb.asm.commons.GeneratorAdapter;
 import org.objectweb.asm.commons.Method;
 import org.objectweb.asm.tree.*;
@@ -42,18 +43,20 @@ final class RedirectWrapper {
         for (String key : List.of("method", "remap", "require", "expect", "allow"))
             node.get(key).ifPresent(value -> wrapper.set(key, value));
         wrapper.setAt(List.of(at));
+        String selectors = String.join(",", mapped.getMethod());
 
         var slice = new AnnotationNode("Lorg/spongepowered/asm/mixin/injection/Slice;");
         slice.visit("id", "vulkanmod_redirect");
         var head = slice.visitAnnotation("from", "Lorg/spongepowered/asm/mixin/injection/At;");
         head.visit("value", "VULKANMOD:VM_REDIRECT");
-        head.visit("args", new ArrayList<>(List.of("vmCall=" + target, "vmKind=" + at.getValue(), "vmOpcode=" + opcode)));
+        head.visit("args", new ArrayList<>(List.of("vmMethod=" + selectors, "vmCall=" + target, "vmKind=" + at.getValue(), "vmOpcode=" + opcode)));
         wrapper.set("slice", new ArrayList<>(List.of(slice)));
         return wrapper;
     }
 
     // Mixin's MethodMapper needs the original descriptor during conform.
-    static void rewrite(MethodNode handler, String kind, String target, int opcode) {
+    static void rewrite(ClassNode owner, MethodNode handler, AnnotationNode parent, RedirectMappings rules,
+                        String selectors, String kind, String target, int opcode) {
         var sites = RedirectSites.find(handler, kind, target, opcode);
         if (sites == null) throw new IllegalStateException("Redirect changed during merge " + target);
         var args = new ArrayList<>(List.of(Type.getArgumentTypes(handler.desc)));
@@ -61,7 +64,21 @@ final class RedirectWrapper {
         int operation = (Type.getArgumentsAndReturnSizes(handler.desc) >> 2) -
                 ((handler.access & ACC_STATIC) == 0 ? 0 : 1);
 
-        int scratch = handler.maxLocals + 1;
+        var plan = "INVOKE".equals(kind) ? rules.match(owner, selectors, target, sites) : null;
+        List<AnnotationNode> points = Annotations.getValue(parent, "at", true);
+        if (plan != null && (points.size() != 1 ||
+                Annotations.getValue(points.get(0), "ordinal", -1) > 0 ||
+                (owner.access & ACC_INTERFACE) != 0 ||
+                owner.methods.stream().anyMatch(m -> m.name.equals(handler.name + "$vulkanmod$redirect"))))
+            plan = null;
+        var extra = plan == null ? List.<Type>of() : plan.next().args();
+        int shift = 1 + extra.stream().mapToInt(Type::getSize).sum();
+        if (operation + shift > 255 || shift > 254) {
+            plan = null;
+            extra = List.of();
+            shift = 1;
+        }
+        int scratch = handler.maxLocals + shift;
         int[] slots = new int[args.size()];
         for (int i = 0; i < args.size(); i++) {
             slots[i] = scratch;
@@ -76,13 +93,14 @@ final class RedirectWrapper {
                     Object value = frame.local.get(entry++);
                     slot += LONG.equals(value) || DOUBLE.equals(value) ? 2 : 1;
                 }
-                frame.local.add(entry, OP.getInternalName());
+                frame.local.add(entry++, OP.getInternalName());
+                for (var type : extra) frame.local.add(entry++, frameType(type));
             }
-            if (n instanceof VarInsnNode v && v.var >= operation) v.var++;
-            if (n instanceof IincInsnNode inc && inc.var >= operation) inc.var++;
+            if (n instanceof VarInsnNode v && v.var >= operation) v.var += shift;
+            if (n instanceof IincInsnNode inc && inc.var >= operation) inc.var += shift;
         }
         if (handler.localVariables != null)
-            for (var v : handler.localVariables) if (v.index >= operation) v.index++;
+            for (var v : handler.localVariables) if (v.index >= operation) v.index += shift;
         if ("NEW".equals(kind)) {
             // Factory redirects must not return null even on a branch bypassing the original.
             for (var n : handler.instructions.toArray()) if (n.getOpcode() == ARETURN) {
@@ -96,35 +114,68 @@ final class RedirectWrapper {
         }
         for (var n : sites.allocations()) handler.instructions.remove(n);
         for (var call : sites.calls()) {
-            handler.instructions.insertBefore(call, invoke(args, result, operation, slots));
+            handler.instructions.insertBefore(call, invoke(args, result, operation, slots, plan));
             handler.instructions.remove(call);
         }
         args.add(OP);
+        args.addAll(extra);
         handler.desc = Type.getMethodDescriptor(result, args.toArray(Type[]::new));
         handler.signature = null;
         handler.parameters = null;
         handler.maxLocals = scratch;
-        handler.maxStack += 8;
+        handler.maxStack += 10;
+        if (plan != null) {
+            RedirectBridge.install(owner, handler, plan);
+            if (plan.bridge() != null) {
+                Annotations.setValue(parent, "method", new ArrayList<>(List.of(plan.bridge())));
+                Annotations.setValue(parent, "remap", false);
+            }
+            var at = points.get(0);
+            Annotations.setValue(at, "target", plan.next().call().toString());
+            Annotations.setValue(at, "remap", false);
+            if (opcode > 0) Annotations.setValue(at, "opcode", plan.next().opcode());
+        }
     }
 
-    private static InsnList invoke(List<Type> args, Type result, int operation, int[] slots) {
+    private static Object frameType(Type type) {
+        return switch (type.getSort()) {
+            case Type.OBJECT, Type.ARRAY -> type.getInternalName();
+            case Type.FLOAT -> FLOAT;
+            case Type.LONG -> LONG;
+            case Type.DOUBLE -> DOUBLE;
+            default -> INTEGER;
+        };
+    }
+
+    private static InsnList invoke(List<Type> args, Type result, int operation, int[] slots, RedirectMappings.Plan plan) {
         var code = new MethodNode();
         var gen = new GeneratorAdapter(code, ACC_STATIC, "spill", "()V");
         for (int i = args.size() - 1; i >= 0; i--)
             code.visitVarInsn(args.get(i).getOpcode(ISTORE), slots[i]);
         code.visitVarInsn(ALOAD, operation);
-        gen.push(args.size());
+        var actual = plan == null ? args : plan.next().args();
+        gen.push(actual.size());
         gen.newArray(OBJECT);
-        for (int i = 0; i < args.size(); i++) {
+        int saved = operation + 1;
+        for (int i = 0; i < actual.size(); i++) {
             gen.dup();
             gen.push(i);
-            code.visitVarInsn(args.get(i).getOpcode(ILOAD), slots[i]);
-            gen.valueOf(args.get(i));
+            int source = plan == null ? i : plan.outbound().get(i).index();
+            if (source < 0) code.visitVarInsn(actual.get(i).getOpcode(ILOAD), saved);
+            else {
+                code.visitVarInsn(args.get(source).getOpcode(ILOAD), slots[source]);
+                if (plan != null) plan.outbound().get(i).conversion().emit(gen);
+            }
+            saved += actual.get(i).getSize();
+            gen.valueOf(actual.get(i));
             gen.arrayStore(OBJECT);
         }
         gen.invokeInterface(OP, CALL);
         if (result == Type.VOID_TYPE) gen.pop();
-        else gen.unbox(result);
+        else {
+            gen.unbox(plan == null ? result : plan.next().result());
+            if (plan != null) plan.toOld().emit(gen);
+        }
         return code.instructions;
     }
 }

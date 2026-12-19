@@ -171,6 +171,10 @@ final class AdapterTest {
         var child = new ClassWriter(0);
         child.visit(V17, ACC_PUBLIC, "example/Child", null, "example/Base", null);
         write(root, "example/Child", child);
+        var base = new ClassWriter(0);
+        base.visit(V17, ACC_PUBLIC, "example/Base", null, "java/lang/Object", null);
+        method(base, "render()V", mv -> {});
+        write(root, "example/Base", base);
     }
 
     private static void call(MethodVisitor mv, int value, String name) {

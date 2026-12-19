@@ -1,0 +1,9 @@
+{
+  "required": true,
+  "refmap": "live-host.refmap.json",
+  "plugin": "probe.TestService$Plugin",
+  "package": "net.vulkanmod.mixin.testhost",
+  "compatibilityLevel": "JAVA_17",
+  "mixins": [],
+  "injectors": { "defaultRequire": 1 }
+}

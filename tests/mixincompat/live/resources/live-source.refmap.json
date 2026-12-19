@@ -1,0 +1,14 @@
+{
+  "mappings": {
+    "probe/mixins/Parts": {
+      "legacyValue()I": "mapped()I",
+      "Ljava/lang/Math;legacyMax(II)I": "Ljava/lang/Math;max(II)I",
+      "renamed()I": "wrong()I"
+    }
+  },
+  "data": {
+    "alternate": {
+      "probe/mixins/Parts": { "legacyValue()I": "alternate()I" }
+    }
+  }
+}

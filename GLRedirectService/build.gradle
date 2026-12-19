@@ -18,6 +18,16 @@ sourceSets {
     }
 }
 
+// SERVICE and GAME cannot share a runtime package. Compile the same ASM resolver into both.
+def serviceHierarchy = tasks.register('serviceHierarchy', Sync) {
+    from(rootProject.file('src/main/java/net/vulkanmod/integration/mixincompat/analysis/Hierarchy.java')) {
+        into 'net/vulkanmod/glredirect'
+        filter { line -> line.replace('package net.vulkanmod.integration.mixincompat.analysis;', 'package net.vulkanmod.glredirect;') }
+    }
+    into layout.buildDirectory.dir('generated/serviceHierarchy')
+}
+sourceSets.main.java.srcDir(serviceHierarchy)
+
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
     options.release = 17
@@ -42,6 +52,7 @@ dependencies {
             cachedJar('net.minecraftforge', 'forgespi', '7.0.1'),
             cachedJar('org.ow2.asm', 'asm', '9.8'),
             cachedJar('org.ow2.asm', 'asm-tree', '9.8'),
+            cachedJar('org.ow2.asm', 'asm-commons', '9.8'),
             cachedJar('org.apache.logging.log4j', 'log4j-api', '2.19.0'),
             // Early loading animation (EarlyLoadingAnimation): Forge's early window and the LWJGL it runs on, both
             // provided by the BOOT layer at runtime.
@@ -50,6 +61,10 @@ dependencies {
             cachedJar('org.lwjgl', 'lwjgl-glfw', '3.3.1'),
             cachedJar('org.lwjgl', 'lwjgl-opengl', '3.3.1'),
             cachedJar('org.lwjgl', 'lwjgl-stb', '3.3.1'))
+}
+
+tasks.named('processResources').configure {
+    from(rootProject.file('src/main/resources/vulkanmod_mixin_compat.json')) { into 'glredirect' }
 }
 
 tasks.named('jar', Jar).configure {
@@ -66,6 +81,14 @@ tasks.named('jar', Jar).configure {
 
 // Offline verification only. Neither the game nor the fixture is packaged into the service.
 sourceSets.test.compileClasspath += sourceSets.main.compileClasspath + rootProject.sourceSets.main.output.classesDirs + rootProject.sourceSets.main.compileClasspath
+tasks.register('verifyClassMigration', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.output + sourceSets.main.output + sourceSets.main.compileClasspath +
+            files(cachedJar('org.apache.logging.log4j', 'log4j-core', '2.19.0'))
+    mainClass = 'net.vulkanmod.glredirect.MigrationCheck'
+    jvmArgs '-Xverify:all'
+}
+tasks.named('check').configure { dependsOn tasks.named('verifyClassMigration') }
 tasks.register('verifyGl33', JavaExec) {
     dependsOn testClasses, rootProject.tasks.named('compileJava')
     classpath = sourceSets.test.output + sourceSets.test.compileClasspath

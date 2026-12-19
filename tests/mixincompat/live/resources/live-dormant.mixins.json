@@ -1,0 +1,5 @@
+{
+  "package": "probe.dormant",
+  "compatibilityLevel": "JAVA_17",
+  "mixins": []
+}

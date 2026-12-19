@@ -44,18 +44,26 @@ public final class LiveSnapshots implements IExtension {
     private final Path dump;
     private final DynamicPatches manual;
 
-    private LiveSnapshots(Path dump, DynamicPatches manual) {
+    private final RedirectMappings redirects;
+
+    private final MemberMappings members;
+
+    private LiveSnapshots(Path dump, DynamicPatches manual, RedirectMappings redirects, MemberMappings members) {
+        this.members = members;
+        this.redirects = redirects;
         this.manual = manual;
         this.dump = dump;
     }
 
-    static void install(DynamicPatches pair) {
+    static void install(DynamicPatches pair, RedirectMappings redirects, MemberMappings members) {
 
         InjectionPoint.register(CaptureHead.class, "VULKANMOD");
+        InjectionPoint.register(ExtraHead.class, "VULKANMOD");
+        InjectionPoint.register(TypeCheckHead.class, "VULKANMOD");
         InjectionPoint.register(UpgradeHead.class, "VULKANMOD");
         InjectionPoint.register(RedirectHead.class, "VULKANMOD");
         if (pair != null) {
-            ExtensionRegistrar.register(new LiveSnapshots(null, pair));
+            ExtensionRegistrar.register(new LiveSnapshots(null, pair, redirects, members));
             return;
         }
         String root = System.getProperty("vulkanmod.mixinCompat.dumpDir");
@@ -70,7 +78,7 @@ public final class LiveSnapshots implements IExtension {
         InjectionPoint.register(LocalHead.class, "VULKANMOD");
         InjectionPoint.register(Invoke.class, "VULKANMOD");
         InjectionPoint.register(Return.class, "VULKANMOD");
-        ExtensionRegistrar.register(new LiveSnapshots(directory, null));
+        ExtensionRegistrar.register(new LiveSnapshots(directory, null, redirects, members));
         LOG.info("VULKANMOD_MIXIN_SNAPSHOT mode=automatic export={}", directory);
     }
 
@@ -85,16 +93,19 @@ public final class LiveSnapshots implements IExtension {
         var target = context.getClassNode();
         if (!inScope(target.name)) return;
         try {
-            ACTIVE.put(target, new Snapshot(manual == null ? bytes(target) : null, dump, manual));
+            ACTIVE.put(target, new Snapshot(manual == null ? bytes(target) : null, dump, manual, redirects));
         } catch (RuntimeException e) {
             LOG.warn("VULKANMOD_MIXIN_SNAPSHOT skipped baseline {}", target.name, e);
+            return;
         }
+        if (manual == null || manual.hasPair(target.name)) members.apply(context, ACTIVE.get(target).restore);
     }
 
     @Override public void postApply(ITargetClassContext context) {
         var target = context.getClassNode();
         var snapshot = ACTIVE.remove(target);
         if (snapshot == null) return;
+        snapshot.restore.forEach(Runnable::run);
         if (snapshot.baseline != null) {
             LOG.debug("VULKANMOD_MIXIN_SNAPSHOT class={} analyzedMethods={}", target.name, snapshot.changes.size());
             snapshot.save("post", target);
@@ -110,6 +121,7 @@ public final class LiveSnapshots implements IExtension {
     }
 
     private static final class Snapshot {
+        private final List<Runnable> restore = new java.util.ArrayList<>();
         private final byte[] original;
         private final Path directory;
         private final Map<String, List<Change>> changes = new HashMap<>();
@@ -117,7 +129,9 @@ public final class LiveSnapshots implements IExtension {
 
         private final DynamicPatches manual;
 
-        Snapshot(byte[] original, Path directory, DynamicPatches manual) {
+        private final RedirectMappings redirects;
+        Snapshot(byte[] original, Path directory, DynamicPatches manual, RedirectMappings redirects) {
+            this.redirects = redirects;
             this.manual = manual;
             this.original = original;
             this.directory = directory;
@@ -168,12 +182,41 @@ public final class LiveSnapshots implements IExtension {
         }
     }
 
+    @InjectionPoint.AtCode(value = "VM_INSTANCEOF", namespace = "VULKANMOD")
+    public static final class TypeCheckHead extends MethodHead {
+        public TypeCheckHead(InjectionPointData data) {
+            super(data);
+            var target = activeTarget(data);
+            if (target == null) return;
+            var snapshot = ACTIVE.get(target);
+            if (snapshot != null) InstanceofRepair.resolve(data, target, snapshot.manual, () -> snapshot.baseline(target));
+        }
+    }
+
+    @InjectionPoint.AtCode(value = "VM_EXTRA", namespace = "VULKANMOD")
+    public static final class ExtraHead extends MethodHead {
+        public ExtraHead(InjectionPointData data) {
+            super(data);
+            var target = activeTarget(data);
+            if (target == null) return;
+            var snapshot = ACTIVE.get(target);
+            if (snapshot == null) return;
+            try {
+                ExtraInjectors.resolve(data, target, snapshot.manual, () -> snapshot.baseline(target));
+            } catch (RuntimeException e) {
+                LOG.warn("VULKANMOD_MIXIN_SNAPSHOT extra injector analysis failed class={}", target.name, e);
+            }
+        }
+    }
+
     @InjectionPoint.AtCode(value = "VM_REDIRECT", namespace = "VULKANMOD")
     public static final class RedirectHead extends MethodHead {
         public RedirectHead(InjectionPointData data) {
             super(data);
-            if (activeTarget(data) != null && "Lcom/llamalad7/mixinextras/injector/wrapoperation/WrapOperation;"
-                    .equals(data.getParent().desc)) RedirectWrapper.rewrite(data.getMethod(),
+            var owner = activeTarget(data);
+            if (owner != null && "Lcom/llamalad7/mixinextras/injector/wrapoperation/WrapOperation;"
+                    .equals(data.getParent().desc)) RedirectWrapper.rewrite(owner, data.getMethod(), data.getParent(),
+                            ACTIVE.get(owner).redirects, data.get("vmMethod", ""),
                             data.get("vmKind", ""), data.get("vmCall", ""), data.get("vmOpcode", -1));
         }
     }

@@ -7,6 +7,9 @@ import org.spongepowered.asm.mixin.injection.invoke.arg.Args;
 public final class InvocationAdapters {
     private InvocationAdapters() {}
 
+    public static int swapInterval(boolean enabled) { return enabled ? 1 : 0; }
+    public static boolean vsyncEnabled(int interval) { return interval != 0; }
+
     public static Operation<?> operation(Operation<?> next, Object[] defaults, int[] positions) {
         return supplied -> {
             if (supplied.length != positions.length) throw new IllegalArgumentException("Wrong operation arity");

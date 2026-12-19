@@ -15,6 +15,13 @@ import java.util.List;
 import java.util.function.Supplier;
 
 public final class MixinCompat {
+    private static volatile GeneratedMixins generated;
+
+    public static List<String> companions(org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin plugin) {
+        var registry = generated;
+        return registry == null ? List.of() : registry.register(plugin);
+    }
+
     private MixinCompat() {}
 
     public static void register() {
@@ -22,8 +29,11 @@ public final class MixinCompat {
     }
 
     static void register(Supplier<List<MixinExclusions.Source>> sources) {
+        register(sources, read("vulkanmod_mixin_compat.json"));
+    }
+
+    static void register(Supplier<List<MixinExclusions.Source>> sources, JsonObject rules) {
         var exclusions = new MixinExclusions(read("glredirect/vulkanmod_gl_redirect_exclusions.json"));
-        var rules = read("vulkanmod_mixin_compat.json");
         String clean = System.getProperty("vulkanmod.mixinCompat.clean");
         String dirty = System.getProperty("vulkanmod.mixinCompat.dirty");
         DynamicPatches dynamic = null;
@@ -33,7 +43,9 @@ public final class MixinCompat {
             dynamic = new DynamicPatches(Path.of(clean), Path.of(dirty));
         }
         boolean live = dynamic == null && Boolean.parseBoolean(System.getProperty("vulkanmod.mixinCompat.auto", "true"));
-        if (live || dynamic != null) LiveSnapshots.install(dynamic);
+        generated = live ? new GeneratedMixins(rules, exclusions, sources) : null;
+        if (live || dynamic != null) LiveSnapshots.install(dynamic, new RedirectMappings(rules),
+                new MemberMappings(rules, exclusions, sources));
         MixinAnnotationAdjusterRegistrar.register(new StaticMixinAdjuster(rules, exclusions, sources, dynamic, live));
     }
 

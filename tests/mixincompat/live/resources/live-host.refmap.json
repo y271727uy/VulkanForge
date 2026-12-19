@@ -1,0 +1,5 @@
+{
+  "mappings": {
+    "net/vulkanmod/mixin/testhost/Existing": { "legacyValue()I": "hostValue()I" }
+  }
+}

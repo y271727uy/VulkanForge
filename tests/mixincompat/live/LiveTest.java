@@ -42,7 +42,21 @@ public final class LiveTest extends ClassLoader {
     public static Object[] extraArray() { return new Object[]{EXTRA}; }
     public static Object originalObject() { return ORIGINAL; }
     public static Object extraObject() { return EXTRA; }
+    public static int previous;
+    public static Integer current = 1;
     public static void anchor() {}
+    public static boolean isText(Object value) { return value instanceof String; }
+    public interface RootApi { default int inheritedDefault() { return 32; } }
+    public interface SubApi extends RootApi {}
+    public static class Grandparent implements SubApi { protected int inheritedField = 31; }
+    public static class Mid extends Grandparent {}
+    private static int emitted;
+    public static void boundary() {}
+    public static int measure(int n) { return n; }
+    public static void emit(int n) { emitted += n; }
+    private static boolean vsync;
+    public static void oldInterval(int n) { vsync = n != 0; }
+    public static void newVsync(boolean enabled) { vsync = enabled; }
     public static class Box {
         public long value;
         public static long global;
@@ -59,6 +73,16 @@ public final class LiveTest extends ClassLoader {
         int combine(int n, long l);
         int combine(long l, double d, int n);
     }
+    public record Modern(int base) {
+        public Integer paint(long added, Integer n) { return base + (int) added + n; }
+    }
+    public record Legacy(Modern modern) {
+        public Legacy other() { return new Legacy(new Modern(100)); }
+        public int apply(int n) { throw new AssertionError("old target invoked"); }
+    }
+    public static Legacy legacy(Modern m) { return new Legacy(m); }
+    public static Modern modern(Legacy l) { return l.modern(); }
+
     public static final class Receiver implements Api {
         public int combine(int n, long l) { return n; }
         public int combine(long l, double d, int n) { return n; }
@@ -192,6 +216,7 @@ public final class LiveTest extends ClassLoader {
     }
 
     private static void checkCaptures(ClassNode clean, Path file, DynamicPatches pair) throws Exception {
+        checkExtraRejections(clean);
         String call = "Lnet/vulkanmod/integration/mixincompat/LiveTest;anchor()V";
         var dirty = read(file);
         var all = pair.captures(dirty, "repeated", call, -1);
@@ -280,6 +305,32 @@ public final class LiveTest extends ClassLoader {
         rejectedCalls++;
     }
 
+    private static void checkExtraRejections(ClassNode clean) {
+        var handler = new MethodNode(2, "adjust", "(I)I", null, null);
+        for (String reason : List.of("wrongIndex", "wrongShift", "multiple", "conflictingMethods")) {
+            var node = new AnnotationNode("Lorg/spongepowered/asm/mixin/injection/ModifyVariable;");
+            node.visit("method", reason.equals("conflictingMethods") ? List.of("assigned", "expr") : List.of("assigned"));
+            node.visit("index", reason.equals("wrongIndex") ? 2 : 1);
+            var at = node.visitAnnotation("at", "Lorg/spongepowered/asm/mixin/injection/At;");
+            at.visit("value", "INVOKE");
+            at.visit("target", "Lnet/vulkanmod/integration/mixincompat/LiveTest;measure(I)I");
+            at.visitEnum("shift", "Lorg/spongepowered/asm/mixin/injection/At$Shift;", "BY");
+            at.visit("by", reason.equals("wrongShift") ? 1 : 2);
+            var copy = new ClassNode();
+            clean.accept(copy);
+            if (reason.equals("multiple")) {
+                var method = copy.methods.stream().filter(m -> m.name.equals("assigned")).findFirst().orElseThrow();
+                var duplicate = new org.objectweb.asm.tree.InsnList();
+                duplicate.add(new org.objectweb.asm.tree.InsnNode(4));
+                duplicate.add(new MethodInsnNode(184, "net/vulkanmod/integration/mixincompat/LiveTest", "measure", "(I)I", false));
+                duplicate.add(new VarInsnNode(54, 1));
+                method.instructions.insert(duplicate);
+            }
+            if (ExtraInjectors.prepare(copy, handler, node, s -> s, (n, d) -> null) || !node.desc.endsWith("/ModifyVariable;"))
+                throw new AssertionError("unsafe conversion " + reason);
+        }
+    }
+
     private static void verifySignatures() {
         String ref = "Lcom/llamalad7/mixinextras/sugar/ref/LocalRef";
         var types = new org.objectweb.asm.Type[]{org.objectweb.asm.Type.getType(ref + ";")};
@@ -299,7 +350,115 @@ public final class LiveTest extends ClassLoader {
         }
     }
 
+    private static com.google.gson.JsonObject withWindowRule(com.google.gson.JsonObject fixture) {
+        var production = MixinCompat.read("vulkanmod_mixin_compat.json");
+        new RedirectMappings(production);
+        var window = production.getAsJsonArray("redirect_mappings").get(0).getAsJsonObject();
+        window.addProperty("target_class", NAME);
+        window.addProperty("invoke", "Lnet/vulkanmod/integration/mixincompat/LiveTest;oldInterval(I)V");
+        window.addProperty("replace_invoke", "Lnet/vulkanmod/integration/mixincompat/LiveTest;newVsync(Z)V");
+        fixture.getAsJsonArray("redirect_mappings").add(window);
+        for (String invalid : List.of("missing", "duplicate", "outOfRange")) {
+            var bad = fixture.deepCopy();
+            var mappings = bad.getAsJsonArray("redirect_mappings");
+            switch (invalid) {
+                case "missing" -> bad.remove("type_adapters");
+                case "duplicate" -> mappings.add(mappings.get(0).deepCopy());
+                case "outOfRange" -> mappings.get(0).getAsJsonObject().getAsJsonArray("old_from_new")
+                        .set(0, new com.google.gson.JsonPrimitive(10));
+            }
+            try {
+                new RedirectMappings(bad);
+                throw new AssertionError("accepted invalid redirect " + invalid);
+            } catch (IllegalArgumentException expected) {
+                // Reject malformed rules before the first transformation.
+            }
+        }
+        var global = new com.google.gson.JsonObject();
+        global.addProperty("Lnet/vulkanmod/integration/mixincompat/LiveTest$Legacy;",
+                "Lnet/vulkanmod/integration/mixincompat/LiveTest$Modern;");
+        fixture.add("global_types", global);
+        fixture.add("generated_mixins", com.google.gson.JsonParser.parseString("""
+                [{"mixin":"probe.mixins.Parts","target_class":"com.mojang.blaze3d.probe.RenderProbe$Fresh",
+                  "target_methods":{"number()I":"renamed()I"},
+                  "include_methods":["mappedArg(I)I","addBonus(Lorg/spongepowered/asm/mixin/injection/callback/CallbackInfoReturnable;)V"]},
+                 {"mixin":"probe.mixins.Parts","target_class":"com.mojang.blaze3d.probe.RenderProbe$Missing",
+                  "include_methods":["onlyMain()I"]},
+                 {"mixin":"probe.mixins.Parts","target_class":"com.mojang.blaze3d.probe.RenderProbe",
+                  "include_methods":["onlyMain()I"]}]
+                """));
+        fixture.add("structure_mappings", com.google.gson.JsonParser.parseString("""
+                [
+                  {"mixin":"probe.mixins.Parts","target_class":"com.mojang.blaze3d.probe.RenderProbe","remove_methods":["onlyOther()I"],"make_public":["sharedValue()I"]},
+                  {"mixin":"probe.mixins.Parts","target_class":"com.mojang.blaze3d.probe.RenderProbe$Other","remove_methods":["onlyMain()I"]}
+                ]
+                """));
+        fixture.add("member_mappings", com.google.gson.JsonParser.parseString("""
+                [
+                  {"target_class":"net.vulkanmod.integration.mixincompat.LiveTest","from":"previous:I","to":"current:Ljava/lang/Integer;"},
+                  {"target_class":"com.mojang.blaze3d.probe.RenderProbe","from":"previousLevel:I","to":"currentLevel:I"},
+                  {"target_class":"com.mojang.blaze3d.probe.RenderProbe","from":"previousQuery()I","to":"currentQuery()I"},
+                  {"target_class":"com.mojang.blaze3d.probe.RenderProbe","from":"wrapOld(I)I","to":"wrapNew(I)I"},
+                  {"target_class":"com.mojang.blaze3d.probe.RenderProbe","from":"legacyInherited:I","to":"inheritedField:I"},
+                  {"target_class":"com.mojang.blaze3d.probe.RenderProbe","from":"legacyDefault()I","to":"inheritedDefault()I"},
+                  {"target_class":"com.mojang.blaze3d.probe.RenderProbe","from":"oldCount:I","to":"count:Ljava/lang/Integer;"},
+                  {"target_class":"com.mojang.blaze3d.probe.RenderProbe","from":"oldAdd(I)I","to":"add(Ljava/lang/Integer;)Ljava/lang/Integer;"}
+                ]
+                """));
+        for (String invalid : List.of("duplicate", "arity", "missingAdapter")) {
+            var bad = fixture.deepCopy();
+            var members = bad.getAsJsonArray("member_mappings");
+            switch (invalid) {
+                case "duplicate" -> members.add(members.get(0).deepCopy());
+                case "arity" -> members.get(2).getAsJsonObject().addProperty("to", "currentQuery(I)I");
+                case "missingAdapter" -> bad.remove("type_adapters");
+            }
+            try {
+                new MemberMappings(bad, null, List::of);
+                throw new AssertionError("invalid member mapping " + invalid);
+            } catch (IllegalArgumentException expected) {
+                // Validation happens at configuration load.
+            }
+        }
+        return fixture;
+    }
+
+    private static void verifyStructure() throws Exception {
+        var config = com.google.gson.JsonParser.parseString("""
+                {"structure_mappings":[{"mixin":"Parts","target_class":"Target","remove_methods":["onlyOther()I"]}]}
+                """).getAsJsonObject();
+        try (var in = LiveTest.class.getResourceAsStream("/probe/mixins/Parts.class")) {
+            var node = new ClassNode();
+            new ClassReader(in).accept(node, 0);
+            var kept = node.methods.stream().filter(m -> m.name.equals("onlyMain")).findFirst().orElseThrow();
+            kept.instructions.add(new org.objectweb.asm.tree.LdcInsnNode(
+                    new org.objectweb.asm.Handle(org.objectweb.asm.Opcodes.H_INVOKEVIRTUAL, node.name, "onlyOther", "()I", false)));
+            if (new StructureMappings(config).apply("Parts", "Target", node))
+                throw new AssertionError("dangling method handle");
+        }
+        var graph = new java.util.HashMap<String, ClassNode>();
+        for (String name : List.of("Root", "Left", "Right", "Leaf")) {
+            var node = new ClassNode();
+            node.name = name;
+            graph.put(name, node);
+        }
+        graph.get("Leaf").interfaces.addAll(List.of("Left", "Right"));
+        var search = new net.vulkanmod.integration.mixincompat.analysis.Hierarchy(graph::get);
+        for (String name : List.of("Left", "Right")) {
+            graph.get(name).interfaces.add("Root");
+            graph.get(name).visitMethod(1, "value", "()I", null, null);
+        }
+        if (search.resolve(graph.get("Leaf"), "value", "()I") != null) throw new AssertionError("competing defaults");
+        graph.get("Right").methods.clear();
+        if (!search.resolve(graph.get("Leaf"), "value", "()I").owner().equals("Left"))
+            throw new AssertionError("unique default");
+        graph.get("Root").interfaces.add("Right");
+        if (search.resolve(graph.get("Leaf"), "value", "()I") != null) throw new AssertionError("cyclic interfaces");
+        System.out.println("VERIFIED structure dependencies, competing defaults and cyclic interfaces");
+    }
+
     public static void main(String[] args) throws Exception {
+        if (args[0].equals("auto")) verifyStructure();
         verifySignatures();
         String mode = args[0];
         Path root = Path.of("build/mixin-compat-tests/live");
@@ -329,13 +488,103 @@ public final class LiveTest extends ClassLoader {
         Path classes = Path.of(LiveTest.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         MixinCompat.register(() -> mode.equals("excluded")
                 ? List.of(new MixinExclusions.Source(List.of("oculus"), classes))
-                : List.of());
+                : List.of(), withWindowRule(com.google.gson.JsonParser.parseString("""
+                {
+                  "schema_version": 1,
+                  "anchor_mappings": [],
+                  "type_adapters": [
+                    "Lnet/vulkanmod/integration/mixincompat/LiveTest;legacy(Lnet/vulkanmod/integration/mixincompat/LiveTest$Modern;)Lnet/vulkanmod/integration/mixincompat/LiveTest$Legacy;",
+                    "Lnet/vulkanmod/integration/mixincompat/LiveTest;modern(Lnet/vulkanmod/integration/mixincompat/LiveTest$Legacy;)Lnet/vulkanmod/integration/mixincompat/LiveTest$Modern;"
+                  ],
+                  "redirect_mappings": [
+                    {
+                      "target_class": "com.mojang.blaze3d.probe.RenderProbe",
+                      "methods": [
+                        "cross(Lnet/vulkanmod/integration/mixincompat/LiveTest$Modern;I)I"
+                      ],
+                      "invoke": "Lnet/vulkanmod/integration/mixincompat/LiveTest$Legacy;apply(I)I",
+                      "invoke_opcode": "INVOKEVIRTUAL",
+                      "replace_invoke": "Lnet/vulkanmod/integration/mixincompat/LiveTest$Modern;paint(JLjava/lang/Integer;)Ljava/lang/Integer;",
+                      "replacement_opcode": "INVOKEVIRTUAL",
+                      "old_from_new": [
+                        0,
+                        2
+                      ],
+                      "new_from_old": [
+                        0,
+                        -1,
+                        1
+                      ]
+                    }
+                  ]
+                }
+                """).getAsJsonObject()));
+        // A cached but unselected config has no PluginHandle. It must not block the active host.
+        org.spongepowered.asm.mixin.transformer.Config.create("live-dormant.mixins.json",
+                MixinEnvironment.getDefaultEnvironment());
+        Mixins.addConfiguration("live-companion.mixins.json");
         Mixins.addConfiguration("live-test.mixins.json");
         String resource = NAME.replace('.', '/') + ".class";
         try (var input = service.getResourceAsStream(resource)) {
-            var bytes = transformer.transformClassBytes(NAME, NAME, input.readAllBytes());
+            var originalBytes = input.readAllBytes();
+            // Simulate the new API before Mixin sees the target. The old field and overload are absent.
+            if (mode.equals("auto") || replay) {
+                var node = new ClassNode();
+                new ClassReader(originalBytes).accept(node, 0);
+                node.fields.stream().filter(f -> f.name.equals("payload")).forEach(f -> f.desc = f.desc.replace("$Legacy;", "$Modern;"));
+                node.methods.stream().filter(m -> m.name.equals("echo")).forEach(m -> {
+                    m.desc = m.desc.replace("$Legacy;", "$Modern;");
+                    m.localVariables.forEach(v -> v.desc = v.desc.replace("$Legacy;", "$Modern;"));
+                });
+                var writer = new org.objectweb.asm.ClassWriter(0);
+                node.accept(writer);
+                originalBytes = writer.toByteArray();
+            }
+            String fresh = NAME + "$Fresh";
+            try (var stream = service.getResourceAsStream(fresh.replace('.', '/') + ".class")) {
+                var result = transformer.transformClassBytes(fresh, fresh, stream.readAllBytes());
+                var type = new LiveTest().defineClass(fresh, result, 0, result.length);
+                int value = (int) type.getMethod("renamed").invoke(type.getConstructor().newInstance());
+                int mapped = (int) type.getMethod("mapped").invoke(type.getConstructor().newInstance());
+                if (mapped != (mode.equals("auto") ? 42 : 3)) throw new AssertionError("generated refmap " + mapped);
+                System.out.println("VERIFIED companion method and @At refmap " + mode + " mapped=" + mapped);
+                if (value != (mode.equals("auto") ? 42 : 7)
+                        || java.util.Arrays.stream(type.getDeclaredMethods()).anyMatch(m -> m.getName().equals("onlyMain")))
+                    throw new AssertionError("generated target " + value);
+                System.out.println("VERIFIED generated mixin " + mode + " value=" + value);
+            }
+            var bytes = transformer.transformClassBytes(NAME, NAME, originalBytes);
             var cls = new LiveTest().defineClass(NAME, bytes, 0, bytes.length);
             var instance = cls.getConstructor().newInstance();
+            if (!cls.getMethod("mapped").invoke(instance).equals(42)) throw new AssertionError("source refmap");
+            if (!cls.getMethod("number").invoke(instance).equals(42))
+                throw new AssertionError("original handler was modified");
+            if (mode.equals("auto")) {
+                if (!cls.getMethod("onlyMain").invoke(instance).equals(11)
+                        || !cls.getMethod("sharedValue").invoke(instance).equals(33)
+                        || java.util.Arrays.stream(cls.getDeclaredMethods()).anyMatch(m -> m.getName().equals("onlyOther")))
+                    throw new AssertionError("main split");
+                for (String suffix : new String[]{"$Other", "$1"}) {
+                    String name = NAME + suffix;
+                    var node = new org.objectweb.asm.tree.ClassNode();
+                    try (var stream = service.getResourceAsStream(name.replace('.', '/') + ".class")) {
+                        new org.objectweb.asm.ClassReader(stream).accept(node, 0);
+                    }
+                    boolean anonymous = suffix.equals("$1");
+                    if (anonymous) node.fields.get(0).name = "renamed";
+                    var out = new org.objectweb.asm.ClassWriter(0);
+                    node.accept(out);
+                    var data = transformer.transformClassBytes(name, name, out.toByteArray());
+                    var part = new LiveTest().defineClass(name, data, 0, data.length);
+                    var ctor = part.getDeclaredConstructor();
+                    ctor.setAccessible(true);
+                    var read = part.getDeclaredMethod(anonymous ? "readCapture" : "onlyOther");
+                    read.setAccessible(true);
+                    if (!read.invoke(ctor.newInstance()).equals(anonymous ? 1 : 22)
+                            || java.util.Arrays.stream(part.getDeclaredMethods()).anyMatch(m -> m.getName().equals("onlyMain")))
+                        throw new AssertionError(name);
+                }
+            }
             cls.getMethod("draw", boolean.class).invoke(instance, true);
             cls.getMethod("finish", boolean.class).invoke(instance, false);
             cls.getMethod("finish", boolean.class).invoke(instance, true);
@@ -378,6 +627,55 @@ public final class LiveTest extends ClassLoader {
                     .map(java.lang.reflect.Method::getName).toList();
             if (conversions.size() != (repaired ? 6 : 0)) throw new AssertionError("conversions " + conversions);
             System.out.println("VERIFIED redirect branches, exception regions, fields and NEW " + mode);
+            var vsyncBridge = cls.getDeclaredMethod("vulkanmod$applySwapInterval", boolean.class);
+            vsyncBridge.setAccessible(true);
+            for (boolean enabled : List.of(false, true)) {
+                vsyncBridge.invoke(instance, enabled);
+                if (vsync != (enabled ^ repaired)) throw new AssertionError("vsync bridge " + mode);
+            }
+            var cross = cls.getMethod("cross", Modern.class, int.class);
+            Object value = cross.invoke(instance, new Modern(10), 4);
+            if (!value.equals(repaired ? 118 : 23) ||
+                    !cross.invoke(instance, new Modern(10), -1).equals(repaired ? 77 : 18))
+                throw new AssertionError("cross-target redirect " + mode + " " + value);
+            System.out.println("VERIFIED receiver replacement, type adapters and preserved operands " + mode);
+            var payload = new Legacy(new Modern(12));
+            if (!payload.equals(cls.getMethod("roundTrip", Legacy.class).invoke(instance, payload)) ||
+                    !payload.equals(cls.getMethod("getPayload").invoke(instance)) ||
+                    !payload.equals(cls.getMethod("callEcho", Legacy.class).invoke(instance, payload)) ||
+                    !cls.getMethod("externalReadWrite", int.class).invoke(instance, 6).equals(repaired ? 12 : 7))
+                throw new AssertionError("global member type migration " + mode);
+            if (!cls.getMethod("getPreviousLevel").invoke(instance).equals(repaired ? 8 : 5) ||
+                    !cls.getMethod("callPreviousQuery").invoke(instance).equals(repaired ? 17 : 13))
+                throw new AssertionError("same-type redirects " + mode);
+            var shadow = cls.getMethod("exerciseShadow").invoke(instance);
+            var getter = cls.getMethod("getOldCount").invoke(instance);
+            cls.getMethod("setCountCompat", int.class).invoke(instance, 20);
+            var invoker = cls.getMethod("invokeOldAdd", int.class).invoke(instance, 4);
+            if (!shadow.equals(repaired ? 11 : 3) || !getter.equals(shadow) || !invoker.equals(24))
+                throw new AssertionError("member migration " + mode + " " + shadow + " " + getter + " " + invoker);
+            System.out.println("VERIFIED shadow, accessor and invoker " + mode);
+            var direct = cls.getMethod("directReturn").invoke(instance);
+            if (!direct.equals(repaired ? 46 : 6)) throw new AssertionError("direct return " + mode + " " + direct);
+            cls.getMethod("conditional").invoke(instance);
+            var extras = List.of(cls.getMethod("expr").invoke(instance), emitted,
+                    cls.getMethod("returning", boolean.class).invoke(instance, true),
+                    cls.getMethod("returning", boolean.class).invoke(instance, false),
+                    cls.getMethod("wrapNew", int.class).invoke(instance, 7),
+                    cls.getMethod("wrapOld", int.class).invoke(instance, 7),
+                    cls.getMethod("assigned").invoke(instance));
+            if (!extras.equals(repaired ? List.of(12, 1, 8, 24, 19, 7, 35) : List.of(2, 2, 28, 4, 14, 11, 5)))
+                throw new AssertionError("extra injectors " + mode + " " + extras);
+            System.out.println("VERIFIED extra injectors and assignment conversion " + mode);
+            var check = cls.getMethod("typeCheck", Object.class);
+            long tests = java.util.Arrays.stream(cls.getDeclaredMethods()).filter(m -> m.getName().startsWith("vulkanmod$instanceof$")).count();
+            if (!check.invoke(instance, "x").equals(repaired ? 2 : 1) ||
+                    !check.invoke(instance, 1).equals(repaired ? 1 : 2) ||
+                    !cls.getMethod("equivalentCheck", Object.class).invoke(instance, "s").equals(1) ||
+                    tests != (repaired ? 2 : 0)) throw new AssertionError("instanceof " + mode + " " + tests);
+            if (!cls.getMethod("getInherited").invoke(instance).equals(repaired ? 31 : 11) ||
+                    !cls.getMethod("callInherited").invoke(instance).equals(repaired ? 32 : 12))
+                throw new AssertionError("inheritance " + mode);
             Receiver receiver = new Receiver();
             var many = cls.getMethod("many", int.class, long.class).invoke(instance, 4, 5L);
             var operation = cls.getMethod("operation", int.class, long.class).invoke(instance, 4, 5L);
@@ -483,7 +781,8 @@ public final class LiveTest extends ClassLoader {
                 checkLocals(pair, session.resolve("clean").resolve(resource), session.resolve("dirty").resolve(resource));
                 var moved = pair.inspect(NAME).stream().filter(c -> c.kind() == DynamicPatches.Kind.ORDINAL)
                         .map(DynamicPatches.Change::method).distinct().sorted().toList();
-                if (!moved.equals(List.of("draw(Z)V", "finish(Z)V", "modify()V", "modifyAlt()V", "scopeA()V", "scopeB()V", "wrap()V", "wrapAlt()V")))
+                if (!moved.equals(List.of("conditional()V", "draw(Z)V", "expr()I", "finish(Z)V", "modify()V",
+                        "modifyAlt()V", "returning(Z)I", "scopeA()V", "scopeB()V", "wrap()V", "wrapAlt()V")))
                     throw new AssertionError("unexpected ordinal changes " + moved);
                 if (Files.mismatch(session.resolve("dirty").resolve(resource), session.resolve("post").resolve(resource)) == -1)
                     throw new AssertionError("callback not injected");

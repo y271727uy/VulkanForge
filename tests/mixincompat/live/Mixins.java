@@ -19,8 +19,77 @@ import com.llamalad7.mixinextras.sugar.Share;
 import com.llamalad7.mixinextras.sugar.ref.LocalRef;
 import com.llamalad7.mixinextras.sugar.ref.LocalIntRef;
 
+@Mixin({RenderProbe.class, RenderProbe.Other.class})
+class Parts {
+    @ModifyArg(method = "legacyValue()I", at = @At(value = "INVOKE", target = "Ljava/lang/Math;legacyMax(II)I"),
+            index = 0, require = 0)
+    private int mappedArg(int value) { return value + 40; }
+    private int bonus() { return 35; }
+    @Inject(method = "number()I", at = @At("RETURN"), cancellable = true, remap = false, require = 0)
+    private void addBonus(CallbackInfoReturnable<Integer> cir) {
+        cir.setReturnValue(cir.getReturnValue() + bonus());
+    }
+    public int onlyMain() { return 11; }
+    public int onlyOther() { return 22; }
+    protected int sharedValue() { return 33; }
+}
+
+@Mixin(targets = "com.mojang.blaze3d.probe.RenderProbe$1")
+class AnonymousProbe {
+    @org.spongepowered.asm.mixin.Shadow public int captured;
+    public int readCapture() { return ++captured; }
+}
+
 @Mixin(RenderProbe.class)
-class Callbacks {
+abstract class Callbacks {
+    @org.spongepowered.asm.mixin.gen.Accessor("legacyInherited") public abstract int getInherited();
+    @org.spongepowered.asm.mixin.gen.Invoker("legacyDefault") public abstract int callInherited();
+
+    @com.llamalad7.mixinextras.injector.ModifyExpressionValue(method = "typeCheck", require = 0,
+            at = @At(value = "INVOKE", target = TEST + "isText(Ljava/lang/Object;)Z"))
+    private boolean invertCheck(boolean value) { return !value; }
+
+    @org.spongepowered.asm.mixin.injection.Redirect(method = "equivalentCheck", require = 0,
+            at = @At(value = "INVOKE", target = TEST + "isText(Ljava/lang/Object;)Z"))
+    private boolean equivalentPredicate(Object value) { return value instanceof String; }
+    @ModifyVariable(method = "directReturn", index = 1, at = @At(value = "RETURN", shift = At.Shift.BEFORE))
+    private int adjustDirectReturn(int n) { return n + 40; }
+    @com.llamalad7.mixinextras.injector.ModifyExpressionValue(method = "expr",
+            at = @At(value = "INVOKE", target = TEST + "measure(I)I", ordinal = 0))
+    private int adjustExpression(int value) { return value + 10; }
+
+    @com.llamalad7.mixinextras.injector.ModifyReturnValue(method = "returning",
+            at = @At(value = "RETURN", ordinal = 0))
+    private int adjustResult(int value) { return value + 20; }
+
+    @com.llamalad7.mixinextras.injector.v2.WrapWithCondition(method = "conditional",
+            at = @At(value = "INVOKE", target = TEST + "emit(I)V", ordinal = 0))
+    private boolean allowEmit(int value) { return false; }
+
+    @com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod(method = "wrapOld")
+    private int wrapWhole(int n, Operation<Integer> original) { return original.call(n + 1) + 3; }
+
+    @ModifyVariable(method = "assigned", index = 1, at = @At(value = "INVOKE",
+            target = TEST + "measure(I)I", shift = At.Shift.BY, by = 2))
+    private int adjustAssignment(int n) { return n + 30; }
+    @org.spongepowered.asm.mixin.Shadow private LiveTest.Legacy payload;
+    @org.spongepowered.asm.mixin.gen.Accessor("payload") public abstract LiveTest.Legacy getPayload();
+    @org.spongepowered.asm.mixin.gen.Invoker public abstract LiveTest.Legacy callEcho(LiveTest.Legacy value);
+    public LiveTest.Legacy roundTrip(LiveTest.Legacy value) {
+        payload = value;
+        return payload;
+    }
+    public int externalReadWrite(int n) {
+        LiveTest.previous = n;
+        return LiveTest.previous + LiveTest.current;
+    }
+    @org.spongepowered.asm.mixin.Shadow private int oldCount;
+    @org.spongepowered.asm.mixin.gen.Accessor public abstract int getPreviousLevel();
+    @org.spongepowered.asm.mixin.gen.Invoker public abstract int callPreviousQuery();
+    @org.spongepowered.asm.mixin.gen.Accessor public abstract int getOldCount();
+    @org.spongepowered.asm.mixin.gen.Accessor("oldCount") public abstract void setCountCompat(int n);
+    @org.spongepowered.asm.mixin.gen.Invoker("oldAdd") public abstract int invokeOldAdd(int n);
+    public int exerciseShadow() { return ++oldCount; }
     private static final String TEST = "Lnet/vulkanmod/integration/mixincompat/LiveTest;";
 
     @Inject(method = {"rejectA", "rejectB"}, require = 2,
@@ -165,6 +234,17 @@ class Callbacks {
             target = TEST + "recordValue(I)V"))
     private void redirectStatic(int n) { LiveTest.recordValue(n * 2); }
 
+    @org.spongepowered.asm.mixin.injection.Redirect(method = "updateVsync", require = 0,
+            at = @At(value = "INVOKE", target = TEST + "oldInterval(I)V"))
+    private void invertInterval(int interval) { LiveTest.oldInterval(interval == 0 ? -1 : 0); }
+
+    @org.spongepowered.asm.mixin.injection.Redirect(method = "cross", require = 0,
+            at = @At(value = "INVOKE", target = "Lnet/vulkanmod/integration/mixincompat/LiveTest$Legacy;apply(I)I"))
+    private int crossCallback(LiveTest.Legacy receiver, int n) {
+        if (n < 0) return 77;
+        return receiver.other().apply(n + 2) + 3;
+    }
+
     @org.spongepowered.asm.mixin.injection.ModifyArgs(method = "many", require = 0,
             at = @At(value = "INVOKE", target = TEST + "pack(IJ)I"))
     private void modifyMany(org.spongepowered.asm.mixin.injection.invoke.arg.Args args) {
@@ -285,7 +365,39 @@ class NewRenderer {
     @Overwrite public int interfaceUpgrade(LiveTest.Api r, int n, long l) { return r.combine(l, 3.0, n); }
     @Overwrite public int ambiguousArg(int n) { return LiveTest.combine(n, n); }
     @Overwrite public int singleArg(int n) { return LiveTest.combine(2, n); }
+    @Overwrite public int directReturn() {
+        int padding = LiveTest.extra();
+        return LiveTest.measure(6);
+    }
+    @Overwrite public int typeCheck(Object o) {
+        if (o instanceof String) return 1;
+        return 2;
+    }
+    @Overwrite public int equivalentCheck(Object o) {
+        if (o instanceof String) return 1;
+        return 2;
+    }
+    @Overwrite public int expr() {
+        LiveTest.measure(1);
+        LiveTest.boundary();
+        return LiveTest.measure(2);
+    }
+    @Overwrite public void conditional() {
+        LiveTest.emit(1);
+        LiveTest.boundary();
+        LiveTest.emit(2);
+    }
+    @Overwrite public int returning(boolean early) {
+        if (early) return 8;
+        return LiveTest.measure(4);
+    }
+    @Overwrite public int assigned() {
+        int padding = LiveTest.extra();
+        int value = LiveTest.measure(5);
+        return value;
+    }
     @Overwrite public int upgraded(int n, long l) { return LiveTest.combine(l, 3.0, n); }
+    @Overwrite public int cross(LiveTest.Modern r, int n) { return r.paint(9L, n); }
     @Overwrite public int many(int n, long l) { return LiveTest.pack(l, 3.0, n); }
     @Overwrite public int operation(int n, long l) { return LiveTest.pack(l, 3.0, n); }
     @Overwrite public int operationInstance(LiveTest.Receiver r, int n, long l) { return r.combine(l, 3.0, n); }

@@ -33,6 +33,13 @@ public final class DynamicPatches {
         return clean.find(name) != null && dirty.find(name) != null;
     }
 
+    public InstanceofPatch instanceOf(ClassNode target, String method, String call) {
+        var a = clean.find(target.name);
+        var saved = InstanceofPatch.find(a, dirty.find(target.name), method, call);
+        var live = InstanceofPatch.find(a, target, method, call);
+        return saved != null && saved.agrees(live) ? live : null;
+    }
+
     public LocalVariablePatch local(String owner, String method, String descriptor, boolean ordinal, int value) {
         String name = owner.replace('.', '/');
         return LocalVariablePatch.compare(clean.find(name), dirty.find(name), method, descriptor, ordinal, value);
@@ -214,7 +221,11 @@ public final class DynamicPatches {
         if (source.opcode() != Opcodes.INVOKEVIRTUAL && source.opcode() != Opcodes.INVOKEINTERFACE) return false;
         var a = MethodQualifier.parse(source.target());
         var b = MethodQualifier.parse(destination.target());
-        return a != null && b != null && a.name().equals(b.name()) && a.descriptor().equals(b.descriptor()) &&
-                !a.owner().equals(b.owner()) && hierarchy.inherits(b.owner(), a.owner());
+        if (a == null || b == null || !a.name().equals(b.name()) || !a.descriptor().equals(b.descriptor()) ||
+                a.owner().equals(b.owner())) return false;
+        var search = new Hierarchy(hierarchy::find);
+        var left = search.resolve(hierarchy.find(a.owner()), a.name(), a.descriptor());
+        var right = search.resolve(hierarchy.find(b.owner()), b.name(), b.descriptor());
+        return left != null && left.equals(right) && (left.access() & (Opcodes.ACC_STATIC | Opcodes.ACC_PRIVATE)) == 0;
     }
 }

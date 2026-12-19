@@ -30,17 +30,24 @@ public final class GlCandidateScanner {
     private static final String MIXIN_PSEUDO_TARGETS = "targets";
 
     /**
-     * @param candidates    dotted class names worth transforming (not excluded, not mixins)
+     * @param candidates    dotted GL targets (not excluded, not mixins)
+     * @param typeCandidates ordinary classes selected independently by type or member rules
      * @param mixinExcluded dotted target class name -> mixin class that references GL
      * @param excluded      dotted class names that reference GL but fall under an exclusion -> exclusion id
      */
-    public record Result(Set<String> candidates, Map<String, String> mixinExcluded, Map<String, String> excluded, int classes) {
+    public record Result(Set<String> candidates, Map<String, String> mixinExcluded, Map<String, String> excluded, int classes, Set<String> typeCandidates) {
     }
 
+    private final java.util.function.Predicate<String> typeFilter;
     private final GlRedirectRules rules;
     private final List<String> gsmSelectors;
 
     public GlCandidateScanner(GlRedirectRules rules) {
+        this(rules, text -> false);
+    }
+
+    GlCandidateScanner(GlRedirectRules rules, java.util.function.Predicate<String> typeFilter) {
+        this.typeFilter = typeFilter;
         this.rules = rules;
         this.gsmSelectors = List.copyOf(rules.glStateManagerNames());
     }
@@ -49,6 +56,7 @@ public final class GlCandidateScanner {
         Set<String> candidates = new LinkedHashSet<>();
         Map<String, String> mixinExcluded = new LinkedHashMap<>();
         Map<String, String> excluded = new LinkedHashMap<>();
+        Set<String> typeCandidates = new LinkedHashSet<>();
         int classes = 0;
         List<Path> files;
         try (Stream<Path> walk = Files.walk(root)) {
@@ -59,9 +67,9 @@ public final class GlCandidateScanner {
             // Multi-release overlays and module descriptors are not ordinary loadable classes for this purpose.
             if (relative.startsWith("META-INF/") || relative.endsWith("module-info.class")) continue;
             classes++;
-            scanClass(Files.readAllBytes(file), candidates, mixinExcluded, excluded);
+            scanClass(Files.readAllBytes(file), candidates, mixinExcluded, excluded, typeCandidates);
         }
-        return new Result(candidates, mixinExcluded, excluded, classes);
+        return new Result(candidates, mixinExcluded, excluded, classes, typeCandidates);
     }
 
     /**
@@ -77,6 +85,7 @@ public final class GlCandidateScanner {
         Set<String> candidates = new LinkedHashSet<>();
         Map<String, String> mixinExcluded = new LinkedHashMap<>();
         Map<String, String> excluded = new LinkedHashMap<>();
+        Set<String> typeCandidates = new LinkedHashSet<>();
         int classes = 0;
         try (ZipFile zip = new ZipFile(jarFile.toFile())) {
             List<? extends ZipEntry> entries = zip.stream().toList();
@@ -93,10 +102,10 @@ public final class GlCandidateScanner {
                 try (var in = zip.getInputStream(entry)) {
                     bytes = in.readAllBytes();
                 }
-                scanClass(bytes, candidates, mixinExcluded, excluded);
+                scanClass(bytes, candidates, mixinExcluded, excluded, typeCandidates);
             }
         }
-        return new Result(candidates, mixinExcluded, excluded, classes);
+        return new Result(candidates, mixinExcluded, excluded, classes, typeCandidates);
     }
 
     /** Mirrors UnionFileSystem.testFilter for a jar base path: entry without leading '/', directories with trailing '/'. */
@@ -131,13 +140,21 @@ public final class GlCandidateScanner {
 
     /** Classifies one class file; public for isolated tests. */
     public void scanClass(byte[] bytes, Set<String> candidates, Map<String, String> mixinExcluded, Map<String, String> excluded) {
-        if (!referencesGl(bytes)) return;
+        scanClass(bytes, candidates, mixinExcluded, excluded, new LinkedHashSet<>());
+    }
+
+    private void scanClass(byte[] bytes, Set<String> candidates, Map<String, String> mixinExcluded,
+                           Map<String, String> excluded, Set<String> typeCandidates) {
+        String text = new String(bytes, StandardCharsets.ISO_8859_1);
+        boolean gl = referencesGl(text);
+        boolean migrate = typeFilter.test(text);
+        if (!gl && !migrate) return;
         ClassNode node = new ClassNode();
         new ClassReader(bytes).accept(node, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
         String dotted = node.name.replace('/', '.');
         AnnotationNode mixin = mixinAnnotation(node);
         if (mixin != null) {
-            for (String target : mixinTargets(mixin)) mixinExcluded.putIfAbsent(target, dotted);
+            if (gl) for (String target : mixinTargets(mixin)) mixinExcluded.putIfAbsent(target, dotted);
             return;
         }
         GlRedirectRules.Exclusion exclusion = rules.exclusionFor(dotted);
@@ -145,13 +162,17 @@ public final class GlCandidateScanner {
             excluded.put(dotted, exclusion.id());
             return;
         }
-        candidates.add(dotted);
+        if (gl) candidates.add(dotted);
+        if (migrate) typeCandidates.add(dotted);
     }
 
     /** Constant-pool text prefilter: GL owners, or GlStateManager together with a mapped method name. */
     boolean referencesGl(byte[] bytes) {
         // Class/UTF8 constants for ASCII names are byte-identical in modified UTF-8, so ISO-8859-1 is lossless here.
-        String text = new String(bytes, StandardCharsets.ISO_8859_1);
+        return referencesGl(new String(bytes, StandardCharsets.ISO_8859_1));
+    }
+
+    private boolean referencesGl(String text) {
         if (text.contains(GlRedirectRules.GL_PREFIX)) return true;
         if (!text.contains(GlRedirectRules.GL_STATE_MANAGER)) return false;
         for (String name : gsmSelectors) {
@@ -160,7 +181,7 @@ public final class GlCandidateScanner {
         return false;
     }
 
-    private static AnnotationNode mixinAnnotation(ClassNode node) {
+    static AnnotationNode mixinAnnotation(ClassNode node) {
         for (List<AnnotationNode> annotations : List.of(
                 node.invisibleAnnotations == null ? List.<AnnotationNode>of() : node.invisibleAnnotations,
                 node.visibleAnnotations == null ? List.<AnnotationNode>of() : node.visibleAnnotations)) {

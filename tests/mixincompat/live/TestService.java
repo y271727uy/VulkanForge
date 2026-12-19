@@ -16,6 +16,36 @@ import java.util.*;
 /** Minimal service for a standalone JVM. Never put on the game classpath. */
 @SuppressWarnings({"unchecked", "deprecation"})
 public final class TestService extends MixinServiceAbstract implements IClassProvider, IClassBytecodeProvider, IGlobalPropertyService {
+    public static class Plugin implements org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin {
+        public void onLoad(String pkg) {}
+        public String getRefMapperConfig() { return null; }
+        public boolean shouldApplyMixin(String target, String mixin) { return true; }
+        public void acceptTargets(Set<String> mine, Set<String> others) {}
+        public List<String> getMixins() {
+            var generated = net.vulkanmod.integration.mixincompat.MixinCompat.companions(this);
+            if (generated.size() > 1) throw new AssertionError("missing or duplicate target registered");
+            return generated;
+        }
+        public void preApply(String target, ClassNode node, String name, org.spongepowered.asm.mixin.extensibility.IMixinInfo info) {
+            if (!name.startsWith("net.vulkanmod.mixin.testhost.generated.Split_") || !target.endsWith("$Fresh")
+                    || info.getTargetClasses().size() != 1 || !info.getConfig().getName().equals("live-companion.mixins.json"))
+                throw new AssertionError("Unexpected companion " + name + " -> " + target);
+            try {
+                var getter = info.getConfig().getClass().getDeclaredMethod("getReferenceMapper");
+                getter.setAccessible(true);
+                var mapper = (org.spongepowered.asm.mixin.refmap.IReferenceMapper) getter.invoke(info.getConfig());
+                if (!"alternate()I".equals(mapper.remapWithContext("alternate", name, "legacyValue()I"))
+                        || !"mapped()I".equals(mapper.remap(info.getClassRef(), "legacyValue()I"))
+                        || !"renamed()I".equals(mapper.remap(info.getClassRef(), "renamed()I"))
+                        || !"hostValue()I".equals(mapper.remap("net/vulkanmod/mixin/testhost/Existing", "legacyValue()I"))
+                        || !"unknown()V".equals(mapper.remap(name, "unknown()V")))
+                    throw new AssertionError("companion refmap isolation");
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError(e);
+            }
+        }
+        public void postApply(String target, ClassNode node, String name, org.spongepowered.asm.mixin.extensibility.IMixinInfo info) {}
+    }
     private record Key(String name) implements IPropertyKey {}
     private static final Map<IPropertyKey, Object> PROPERTIES = new HashMap<>();
 

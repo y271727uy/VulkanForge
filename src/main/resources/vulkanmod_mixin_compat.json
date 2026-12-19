@@ -1,5 +1,27 @@
 {
   "schema_version": 1,
+  "global_types": {},
+  "class_relocations": {},
+  "generated_mixins": [],
+  "structure_mappings": [],
+  "member_mappings": [],
+  "redirect_mappings": [
+    {
+      "type_adapters": [
+        "Lnet/vulkanmod/integration/mixincompat/InvocationAdapters;swapInterval(Z)I",
+        "Lnet/vulkanmod/integration/mixincompat/InvocationAdapters;vsyncEnabled(I)Z"
+      ],
+      "target_class": "com.mojang.blaze3d.platform.Window",
+      "methods": ["updateVsync(Z)V", "m_85409_(Z)V"],
+      "bridge_method": "vulkanmod$applySwapInterval(Z)V",
+      "invoke": "Lorg/lwjgl/glfw/GLFW;glfwSwapInterval(I)V",
+      "invoke_opcode": "INVOKESTATIC",
+      "replace_invoke": "Lnet/vulkanmod/vulkan/Vulkan;setVsync(Z)V",
+      "replacement_opcode": "INVOKESTATIC",
+      "old_from_new": [0],
+      "new_from_old": [0]
+    }
+  ],
   "anchor_mappings": [
     {
       "id": "window-swap-interval",

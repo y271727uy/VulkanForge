@@ -18,11 +18,21 @@ final class GlRedirectTransformer implements ITransformer<ClassNode> {
     private final GlRedirectRules rules;
     private final GlCallRewriter rewriter;
     private final Set<Target> targets;
+    private final Set<String> glClasses;
+    private final Set<String> typeClasses;
+    private final MigrationRules migration;
 
     GlRedirectTransformer(GlRedirectRules rules, Set<String> candidates) {
+        this(rules, candidates, null, Set.of());
+    }
+
+    GlRedirectTransformer(GlRedirectRules rules, Set<String> candidates, MigrationRules migration, Set<String> types) {
+        this.glClasses = Set.copyOf(candidates);
+        this.typeClasses = Set.copyOf(types);
+        this.migration = migration;
         this.rules = rules;
         this.rewriter = new GlCallRewriter(rules);
-        this.targets = candidates.stream().map(Target::targetClass).collect(Collectors.toUnmodifiableSet());
+        this.targets = java.util.stream.Stream.concat(candidates.stream(), types.stream()).map(Target::targetClass).collect(Collectors.toUnmodifiableSet());
     }
 
     @Override
@@ -34,6 +44,15 @@ final class GlRedirectTransformer implements ITransformer<ClassNode> {
             GlRedirectStats.skipped(reason);
             return input;
         }
+        String dotted = className.replace('/', '.');
+        if (migration != null && typeClasses.contains(dotted)) {
+            try {
+                input = ClassMigration.rewrite(migration, input);
+            } catch (RuntimeException e) {
+                LOGGER.warn("VULKANMOD_TYPE_MIGRATION skipped class={}", className, e);
+            }
+        }
+        if (!glClasses.contains(dotted)) return input;
         GlCallRewriter.Result result = rewriter.rewrite(input);
         switch (result.outcome()) {
             case NO_GL -> LOGGER.debug("VULKANMOD_GL_REDIRECT class={} reason=no-gl source=service", className);

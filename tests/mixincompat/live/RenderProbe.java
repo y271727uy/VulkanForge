@@ -2,7 +2,51 @@ package com.mojang.blaze3d.probe;
 
 import net.vulkanmod.integration.mixincompat.LiveTest;
 
-public class RenderProbe {
+public class RenderProbe extends LiveTest.Mid {
+    public static class Other {}
+    public static class Fresh {
+        public int renamed() { return 7; }
+        public int mapped() { return Math.max(2, 3); }
+    }
+    public int mapped() { return Math.max(2, 3); }
+    public int number() { return 7; }
+    public static Object anonymous() { return new Object() { public int captured; }; }
+    public int typeCheck(Object o) {
+        if (LiveTest.isText(o)) return 1;
+        return 2;
+    }
+    public int equivalentCheck(Object o) {
+        if (LiveTest.isText(o)) return 1;
+        return 2;
+    }
+    public int directReturn() {
+        int value = LiveTest.measure(6);
+        return value;
+    }
+    public int expr() { LiveTest.boundary(); return LiveTest.measure(2); }
+    public void conditional() { LiveTest.boundary(); LiveTest.emit(2); }
+    public int returning(boolean early) { return LiveTest.measure(4); }
+    public int wrapOld(int n) { return n; }
+    public int wrapNew(int n) { return n * 2; }
+    public int assigned() {
+        int value = LiveTest.measure(5);
+        return value;
+    }
+    private LiveTest.Legacy payload;
+    private LiveTest.Legacy echo(LiveTest.Legacy n) { return n; }
+    private int legacyInherited = 11;
+    private int legacyDefault() { return 12; }
+    private int oldCount = 2;
+    private int previousLevel = 5;
+    private int currentLevel = 8;
+    private int previousQuery() { return 13; }
+    private int currentQuery() { return 17; }
+    private Integer count = 10;
+    private int oldAdd(int n) { return oldCount + n; }
+    private Integer add(Integer n) { return count + n; }
+    public void updateVsync(boolean value) { LiveTest.oldInterval(value ? 1 : 0); }
+    private void vulkanmod$applySwapInterval(boolean value) { LiveTest.newVsync(value); }
+    public int cross(LiveTest.Modern r, int n) { return LiveTest.legacy(r).apply(n); }
     public int many(int n, long l) { return LiveTest.pack(n, l); }
     public int operation(int n, long l) { return LiveTest.pack(n, l); }
     public int operationInstance(LiveTest.Receiver r, int n, long l) { return r.combine(n, l); }

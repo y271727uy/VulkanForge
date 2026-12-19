@@ -146,7 +146,7 @@ public class MixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public List<String> getMixins() {
-        return null;
+        return openGlBackend ? List.of() : MixinCompat.companions(this);
     }
 
     @Override

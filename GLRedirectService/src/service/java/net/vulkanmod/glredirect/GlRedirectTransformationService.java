@@ -73,7 +73,18 @@ public final class GlRedirectTransformationService implements ITransformationSer
             LOGGER.error("VULKANMOD_GL_REDIRECT_SCAN no mod list available; nothing will be redirected");
             return List.of();
         }
-        GlCandidateScanner scanner = new GlCandidateScanner(rules);
+        MigrationRules migration = null;
+        if (Boolean.parseBoolean(System.getProperty("vulkanmod.mixinCompat.auto", "true"))) {
+            try {
+                migration = MigrationRules.bundled(modList.getModFiles().stream()
+                        .map(info -> info.getFile().getSecureJar().getRootPath()).toList());
+            } catch (Exception e) {
+                LOGGER.error("VULKANMOD_TYPE_MIGRATION configuration rejected", e);
+            }
+        }
+        GlCandidateScanner scanner = migration == null ? new GlCandidateScanner(rules)
+                : new GlCandidateScanner(rules, migration::candidate);
+        Set<String> typeCandidates = new LinkedHashSet<>();
         Set<String> candidates = new LinkedHashSet<>();
         Map<String, String> mixinExcluded = new LinkedHashMap<>();
         Map<String, Integer> excludedById = new LinkedHashMap<>();
@@ -103,7 +114,10 @@ public final class GlRedirectTransformationService implements ITransformationSer
             if (scanned.zipIndexed()) zipIndexed++;
             classes += result.classes();
             // Own classes are never targets, but own mixins still protect their GL injection points.
-            if (!ids.contains(OWN_MOD) && blacklisted == null) candidates.addAll(result.candidates());
+            if (!ids.contains(OWN_MOD) && blacklisted == null) {
+                candidates.addAll(result.candidates());
+                typeCandidates.addAll(result.typeCandidates());
+            }
             result.mixinExcluded().forEach(mixinExcluded::putIfAbsent);
             result.excluded().values().forEach(id -> excludedById.merge(id, 1, Integer::sum));
             if (!result.candidates().isEmpty() && !ids.contains(OWN_MOD) && blacklisted == null) {
@@ -119,8 +133,10 @@ public final class GlRedirectTransformationService implements ITransformationSer
                 files, zipIndexed, classes, candidates.size(), mixinExcluded.size(), excludedById, rules.mappingCount(),
                 (System.nanoTime() - start) / 1_000_000);
         GlRedirectStats.scanned(candidates.size());
-        if (candidates.isEmpty()) return List.of();
-        return List.of(new GlRedirectTransformer(rules, candidates));
+        typeCandidates.removeAll(mixinExcluded.keySet());
+        LOGGER.info("VULKANMOD_TYPE_MIGRATION candidates={}", typeCandidates.size());
+        if (candidates.isEmpty() && typeCandidates.isEmpty()) return List.of();
+        return List.of(new GlRedirectTransformer(rules, candidates, migration, typeCandidates));
     }
 
     private record Scanned(Set<String> ids, GlRedirectRules.Exclusion blacklisted, GlCandidateScanner.Result result,
