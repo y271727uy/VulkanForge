@@ -1,12 +1,18 @@
 package net.vulkanmod.gl;
 
 import it.unimi.dsi.fastutil.ints.Int2ReferenceOpenHashMap;
+import net.vulkanmod.integration.opengl.GlProgramRuntime;
 import net.vulkanmod.vulkan.VRenderSystem;
 import net.vulkanmod.vulkan.shader.Pipeline;
 import org.lwjgl.opengl.GL20;
 
+/**
+ * Programs created through GlStateManager. Raw GL calls (redirected to {@link GlProgramRuntime}) keep their own
+ * programs; both allocate names from {@link GlObjectNames}. A mod may create a program with GL20 and select it
+ * through GlStateManager (Flywheel binds through ProgramManager), so operations on a name this class does not know
+ * are forwarded to the raw GL store, and selecting one of ours releases a raw GL program that was current.
+ */
 public class VkGlProgram {
-    private static int ID_COUNTER = 1;
     private static final Int2ReferenceOpenHashMap<VkGlProgram> map = new Int2ReferenceOpenHashMap<>();
     private static int boundProgramId = 0;
     private static VkGlProgram boundProgram;
@@ -26,24 +32,34 @@ public class VkGlProgram {
     }
 
     public static void glUseProgram(int id) {
-        boundProgramId = id;
-        boundProgram = map.get(id);
-
-        if (id <= 0) {
-            VRenderSystem.getCompatState().useProgram(0);
+        VkGlProgram program = id > 0 ? map.get(id) : null;
+        if (id > 0 && program == null) {
+            boundProgramId = 0;
+            boundProgram = null;
+            if (GlProgramRuntime.ownsProgram(id)) {
+                GlProgramRuntime.glUseProgram(id);
+            } else {
+                VRenderSystem.getCompatState().errors().record(GL20.GL_INVALID_VALUE);
+            }
             return;
         }
 
-        if (boundProgram == null) {
-            throw new NullPointerException("bound texture is null");
+        // Leaving a raw GL program: let the raw store drop ownership of the draw state.
+        if (GlProgramRuntime.customProgramActive()) {
+            if (id <= 0) GlProgramRuntime.glUseProgram(0);
+            else GlProgramRuntime.minecraftShaderSelected();
         }
 
-        VRenderSystem.getCompatState().useProgram(id);
-
+        boundProgramId = Math.max(id, 0);
+        boundProgram = program;
+        VRenderSystem.getCompatState().useProgram(boundProgramId);
     }
 
     public static void glDeleteProgram(int id) {
-        map.remove(id);
+        if (map.remove(id) == null && GlProgramRuntime.ownsProgram(id)) {
+            GlProgramRuntime.glDeleteProgram(id);
+            return;
+        }
         if (boundProgramId == id) {
             boundProgramId = 0;
             boundProgram = null;
@@ -51,6 +67,10 @@ public class VkGlProgram {
     }
 
     public static void glAttachShader(int programId, int shaderId) {
+        if (!map.containsKey(programId) && GlProgramRuntime.ownsProgram(programId)) {
+            GlProgramRuntime.glAttachShader(programId, shaderId); // The raw store adopts a GlStateManager shader.
+            return;
+        }
         VkGlProgram program = map.get(programId);
         VkGlShader shader = VkGlShader.getShader(shaderId);
 
@@ -67,9 +87,11 @@ public class VkGlProgram {
     }
 
     public static void glLinkProgram(int id) {
+        if (!map.containsKey(id) && GlProgramRuntime.ownsProgram(id)) GlProgramRuntime.glLinkProgram(id);
     }
 
     public static int glGetProgrami(int id, int pname) {
+        if (!map.containsKey(id) && GlProgramRuntime.ownsProgram(id)) return GlProgramRuntime.glGetProgrami(id, pname);
         return switch (pname) {
             case GL20.GL_LINK_STATUS, GL20.GL_VALIDATE_STATUS, GL20.GL_DELETE_STATUS -> 1;
             case GL20.GL_INFO_LOG_LENGTH -> 0;
@@ -87,6 +109,7 @@ public class VkGlProgram {
     }
 
     public static String glGetProgramInfoLog(int id, int maxLength) {
+        if (!map.containsKey(id) && GlProgramRuntime.ownsProgram(id)) return GlProgramRuntime.glGetProgramInfoLog(id, maxLength);
         return "";
     }
 

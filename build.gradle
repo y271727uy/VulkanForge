@@ -566,7 +566,7 @@ jar {
                 'MixinConfigs'            : 'vulkanmod.mixins.json,vulkanmod.common.mixins.json'
         ])
     }
-    from('LICENSE') {
+    from(['LICENSE', 'COPYING']) {
         rename { "${it}_${project.base.archivesName.get()}" }
     }
     from('Additional Attribution.txt') {
@@ -626,7 +626,7 @@ def releaseJar = tasks.register('releaseJar', Jar) {
         rename { 'vulkanmod-mod.jar' }
     }
     // The installed jar carries the licence terms at its top level too, not only inside the embedded mod jar.
-    from('LICENSE') {
+    from(['LICENSE', 'COPYING']) {
         rename { "${it}_${project.base.archivesName.get()}" }
     }
     from('Additional Attribution.txt') {

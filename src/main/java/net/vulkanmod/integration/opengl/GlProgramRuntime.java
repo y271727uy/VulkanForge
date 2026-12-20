@@ -48,6 +48,11 @@ public final class GlProgramRuntime {
      * Shader names come from one allocator (GlObjectNames) for both the GlStateManager path (VkGlShader) and raw
      * GL calls (this store). These let VkGlShader forward an operation on a name this store owns.
      */
+    /** A program created through raw GL calls (this store), as opposed to GlStateManager (VkGlProgram). */
+    public static boolean ownsProgram(int program) {
+        try { return program != 0 && store().isProgram(program); } catch (GlShaderProgramStore.ApiException e) { return false; }
+    }
+
     public static boolean ownsShader(int shader) {
         try { return store().ownsShader(shader); } catch (GlShaderProgramStore.ApiException e) { return false; }
     }
@@ -148,6 +153,12 @@ public final class GlProgramRuntime {
         programMutation(() -> store().deleteProgramChecked(program));
     }
     public static void glUseProgram(int program) {
+        // A program created through GlStateManager (e.g. a ShaderInstance's), selected with a raw GL call.
+        if (program != 0 && net.vulkanmod.gl.VkGlProgram.getProgram(program) != null && !ownsProgram(program)) {
+            minecraftShaderSelected();
+            net.vulkanmod.gl.VkGlProgram.glUseProgram(program);
+            return;
+        }
         programMutation(() -> {
             store().useProgramChecked(program);
             VRenderSystem.getCompatState().useProgram(program);
