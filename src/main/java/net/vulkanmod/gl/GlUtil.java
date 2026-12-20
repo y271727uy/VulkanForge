@@ -85,7 +85,7 @@ public abstract class GlUtil {
                         case GL11.GL_BYTE -> VK_FORMAT_R8G8B8A8_UNORM;
                         default -> throw new IllegalStateException("Unexpected type: " + type);
                     };
-            case GL11.GL_RED, GL11.GL_LUMINANCE ->
+            case GL11.GL_RED, GL30.GL_R8, GL11.GL_LUMINANCE ->
                     switch (type) {
                         case GL11.GL_UNSIGNED_BYTE -> VK_FORMAT_R8_UNORM;
                         default -> throw new IllegalStateException("Unexpected type: " + type);

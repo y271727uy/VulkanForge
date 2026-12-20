@@ -71,6 +71,16 @@ public abstract class WindowMixin {
 
     @Shadow private void setMode() { }
 
+    /**
+     * Both of Window's GLFW error callbacks (the boot one that crashes, and the default one that logs) get a filter
+     * that ignores GLFW's "no context" errors, which only report that a context-bound call did nothing on the
+     * GLFW_NO_API window.
+     */
+    @WrapOperation(method = {"setBootErrorCallback", "setDefaultErrorCallback"}, at = @At(value = "INVOKE", target = "Lorg/lwjgl/glfw/GLFW;glfwSetErrorCallback(Lorg/lwjgl/glfw/GLFWErrorCallbackI;)Lorg/lwjgl/glfw/GLFWErrorCallback;", remap = false))
+    private org.lwjgl.glfw.GLFWErrorCallback vulkanmod$filterNoContextErrors(org.lwjgl.glfw.GLFWErrorCallbackI callback, Operation<org.lwjgl.glfw.GLFWErrorCallback> original) {
+        return original.call(net.vulkanmod.integration.opengl.GlfwNoContextErrors.wrap(callback));
+    }
+
     @WrapOperation(method = "<init>", at = @At(value = "INVOKE", target = "Lorg/lwjgl/glfw/GLFW;glfwWindowHint(II)V", remap = false))
     private void skipVanillaWindowHints(int hint, int value, Operation<Void> original) { }
 

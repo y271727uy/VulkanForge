@@ -29,6 +29,8 @@
     {"source_owner": "org/lwjgl/opengl/GL*", "name": "glAttachShader", "descriptor": "(II)V", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glAttachShader"},
     {"source_owner": "org/lwjgl/opengl/GL*", "name": "glDeleteShader", "descriptor": "(I)V", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glDeleteShader"},
     {"source_owner": "com/mojang/blaze3d/platform/GlStateManager", "name": "glDeleteShader", "descriptor": "(I)V", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glDeleteShader"},
+    {"source_owner": "com/mojang/blaze3d/platform/GlStateManager", "name": "glCreateShader", "descriptor": "(I)I", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glCreateShader"},
+    {"source_owner": "com/mojang/blaze3d/platform/GlStateManager", "name": "glCreateProgram", "descriptor": "()I", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glCreateProgram"},
     {"source_owner": "com/mojang/blaze3d/platform/GlStateManager", "name": "glAttachShader", "descriptor": "(II)V", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glAttachShader"},
     {"source_owner": "org/lwjgl/opengl/GL*", "name": "glCreateProgram", "descriptor": "()I", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glCreateProgram"},
     {"source_owner": "org/lwjgl/opengl/GL*", "name": "glLinkProgram", "descriptor": "(I)V", "target_owner": "net/vulkanmod/integration/opengl/GlCallsiteDispatch", "target_name": "glLinkProgram"},

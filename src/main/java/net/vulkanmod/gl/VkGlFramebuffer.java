@@ -351,8 +351,25 @@ public class VkGlFramebuffer {
     public static boolean getFramebufferAttachmentParameteriv(int t,int a,int pname,IntBuffer out){Integer value=attachmentParameterValue(t,a,pname);if(value==null)return false;if(out==null||out.isReadOnly()||!out.hasRemaining()){error(0x501);return false;}out.put(out.position(),value);return true;}
 
     private static boolean rowOrderGl(VkGlFramebuffer f){return f!=null&&f.glRowOrder&&f.apiTarget==null;}
+    private static GlFramebufferPlan blitPlan(boolean read, int mask) {
+        VkGlFramebuffer f = read ? readFramebuffer : boundFramebuffer;
+        if (f == null || (mask & GlBlitPlan.COLOR_BIT) != 0
+                || (mask & (GlBlitPlan.DEPTH_BIT | GlBlitPlan.STENCIL_BIT)) == 0) {
+            return currentPlan(read, true);
+        }
+        for (int i = 0; i < GlFramebufferPlan.COLOR_SLOTS; i++) {
+            if (f.refs[i] != null) return currentPlan(read, true);
+        }
+        // Depth/stencil transfers do not route any color outputs. Keep the FBO's selectors
+        // intact for subsequent draws, but validate the attachments without color routing.
+        var build = GlFramebufferPlan.build(false, true, f.descriptions(true),
+                describe(f.refs[8], true), describe(f.refs[9], true),
+                new int[GlFramebufferPlan.COLOR_SLOTS], GlFramebufferPlan.NONE, false);
+        return build.complete() ? build.plan() : null;
+    }
+
     public static void glBlitFramebuffer(int sx0,int sy0,int sx1,int sy1,int dx0,int dy0,int dx1,int dy1,int mask,int filter){
-        GlFramebufferPlan source=readPlan(),destination=drawPlan();
+        GlFramebufferPlan source=blitPlan(true,mask),destination=blitPlan(false,mask);
         var state=VRenderSystem.getCompatState();GlClearPlan.Rect scissor=state.scissorEnabled()?new GlClearPlan.Rect(state.scissorX(),state.scissorY(),state.scissorWidth(),state.scissorHeight()):null;
         // Rows are addressed as stored. When exactly one side keeps GL row order, mirror the other side's
         // rectangle so GL's bottom-up coordinates land on the same image content.

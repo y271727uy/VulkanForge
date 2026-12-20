@@ -375,7 +375,9 @@ public class WorldRenderer {
         try {
 
         if (rebindMainTarget) {
-            Renderer.getInstance().getMainPass().rebindMainTarget();
+            // A world pass may temporarily replace Minecraft's main target with an offscreen one.
+            // Let the target select its framebuffer and viewport instead of forcing the swapchain.
+            this.minecraft.getMainRenderTarget().bindWrite(true);
         }
 
         this.sortTranslucentSections(camX, camY, camZ);

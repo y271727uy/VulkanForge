@@ -130,7 +130,8 @@ public class SwapChain extends Framebuffer {
                     || Boolean.getBoolean("vulkanmod.devCameraSequence"));
             boolean transferSourceSupported = (surfaceProperties.capabilities.supportedUsageFlags()
                     & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
-            this.transferSourceUsageEnabled = captureRequested && transferSourceSupported;
+            // GL reads from framebuffer zero (including CopyTexSubImage) also need transfer access.
+            this.transferSourceUsageEnabled = transferSourceSupported;
             if (this.transferSourceUsageEnabled) {
                 imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
             } else if (captureRequested) {

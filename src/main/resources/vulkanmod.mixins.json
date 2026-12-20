@@ -18,6 +18,8 @@
     "compatibility.acceleratedrendering.AcceleratedRenderingAvailabilityMixin",
     "compatibility.acceleratedrendering.AcceleratedRenderingLoginNoticeMixin",
     "compatibility.asyncparticles.AsyncParticlesGpuAccelerationMixin",
+    "compatibility.superresolution.SuperResolutionStartupMixin",
+    "compatibility.superresolution.SuperResolutionConfigScreenMixin",
     "compatibility.EmbeddiumVideoOptionsMixin",
     "compatibility.EmbeddiumAddonOptionsMixin",
     "compatibility.sdmcore.SdmImGuiHandlerMixin",

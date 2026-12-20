@@ -876,7 +876,7 @@ public final class GlCallsiteDispatch {
     }
 
     public static void glGetIntegerv(int pname, java.nio.IntBuffer values) {
-        runService("glGetIntegerv", () -> GlCoreFunctions.glGetIntegerv(pname, values));
+        queryInteger("glGetIntegerv", pname, () -> GlCoreFunctions.glGetIntegerv(pname, values));
     }
 
     /**
@@ -1821,11 +1821,11 @@ public final class GlCallsiteDispatch {
     }
 
     public static void nglGetIntegerv(int p0, long p1) {
-        runService("nglGetIntegerv", () -> GlCoreFunctions.nglGetIntegerv(p0, p1));
+        queryInteger("nglGetIntegerv", p0, () -> GlCoreFunctions.nglGetIntegerv(p0, p1));
     }
 
     public static int glGetInteger(int p0) {
-        return callService("glGetInteger", () -> GlCoreFunctions.glGetInteger(p0));
+        return callService("glGetInteger", isContextMetadata(p0), () -> GlCoreFunctions.glGetInteger(p0));
     }
 
     public static void nglGetDoublev(int p0, long p1) {
@@ -1845,7 +1845,7 @@ public final class GlCallsiteDispatch {
     }
 
     public static void glGetIntegerv(int p0, int[] p1) {
-        runService("glGetIntegerv", () -> GlCoreFunctions.glGetIntegerv(p0, p1));
+        queryInteger("glGetIntegerv", p0, () -> GlCoreFunctions.glGetIntegerv(p0, p1));
     }
 
     public static void glGetDoublev(int p0, double[] p1) {
@@ -1865,11 +1865,11 @@ public final class GlCallsiteDispatch {
     }
 
     public static long nglGetStringi(int p0, int p1) {
-        return callService("nglGetStringi", () -> GlCoreFunctions.nglGetStringi(p0, p1));
+        return callService("nglGetStringi", true, () -> GlCoreFunctions.nglGetStringi(p0, p1));
     }
 
     public static String glGetStringi(int p0, int p1) {
-        return callService("glGetStringi", () -> GlCoreFunctions.glGetStringi(p0, p1));
+        return callService("glGetStringi", true, () -> GlCoreFunctions.glGetStringi(p0, p1));
     }
 
     public static void nglGetBooleani_v(int p0, int p1, long p2) {
@@ -4833,7 +4833,7 @@ public final class GlCallsiteDispatch {
     }
 
     public static long nglGetString(int name) {
-        return callService("nglGetString", () -> GlCoreFunctions.nglGetString(name));
+        return callService("nglGetString", true, () -> GlCoreFunctions.nglGetString(name));
     }
 
     public static void glGenVertexArrays(int[] arrays) {
@@ -4905,7 +4905,7 @@ public final class GlCallsiteDispatch {
     }
 
     public static String glGetString(int name) {
-        return callService("glGetString", () -> GlCoreFunctions.glGetString(name));
+        return callService("glGetString", true, () -> GlCoreFunctions.glGetString(name));
     }
 
     public static void glStencilFuncSeparate(int face, int function, int reference, int mask) {
@@ -5268,11 +5268,29 @@ public final class GlCallsiteDispatch {
 
     // END generated core functions
 
+    // Window setup can read the immutable GL profile. Limits and bindings need the renderer.
+    private static boolean isContextMetadata(int pname) {
+        return switch (pname) {
+            case org.lwjgl.opengl.GL30.GL_MAJOR_VERSION, org.lwjgl.opengl.GL30.GL_MINOR_VERSION,
+                 org.lwjgl.opengl.GL30.GL_NUM_EXTENSIONS, org.lwjgl.opengl.GL30.GL_CONTEXT_FLAGS,
+                 org.lwjgl.opengl.GL32.GL_CONTEXT_PROFILE_MASK -> true;
+            default -> false;
+        };
+    }
+
+    private static void queryInteger(String function, int pname, Runnable query) {
+        callService(function, isContextMetadata(pname), () -> { query.run(); return null; });
+    }
+
     /** New audited services must surface failures instead of returning invented GL success. */
     private static <T> T callService(String function, java.util.function.Supplier<T> action) {
+        return callService(function, false, action);
+    }
+
+    private static <T> T callService(String function, boolean metadata, java.util.function.Supplier<T> action) {
         Counters counters = SERVICE_COUNTERS.get(function);
         counters.entered.incrementAndGet();
-        if (!canDispatch(function, counters)) {
+        if (!canDispatch(function, counters, metadata)) {
             throw new IllegalStateException("GL redirect rejected " + function + ": render thread or Renderer not ready");
         }
         try {
@@ -5291,6 +5309,10 @@ public final class GlCallsiteDispatch {
     }
 
     private static boolean canDispatch(String function, Counters counters) {
+        return canDispatch(function, counters, false);
+    }
+
+    private static boolean canDispatch(String function, Counters counters, boolean metadata) {
         if (!RenderSystem.isOnRenderThread()) {
             counters.wrongThread.incrementAndGet();
             reportRejection(function, "wrong-thread");
@@ -5302,6 +5324,7 @@ public final class GlCallsiteDispatch {
             // Do not mutate the render-thread-owned compatibility state from this thread.
             return false;
         }
+        if (metadata) return true;
         if (Renderer.getInstance() == null) {
             counters.rendererNotReady.incrementAndGet();
             reportRejection(function, "renderer-not-ready");

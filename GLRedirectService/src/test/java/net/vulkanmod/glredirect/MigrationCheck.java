@@ -24,6 +24,13 @@ public final class MigrationCheck extends ClassLoader {
     public static void main(String[] args) throws Exception {
         Path root = Path.of(BinaryClient.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         var gl = GlRedirectRules.loadBundled();
+        // Mixed GlStateManager/LWJGL calls must create names in the store used by glAttachShader.
+        String gsm = GlRedirectRules.GL_STATE_MANAGER;
+        if (!gl.isMapped(gsm, "glCreateShader", "(I)I")
+                || !gl.isMapped(gsm, "glCreateProgram", "()I")
+                || !gl.isMapped(gsm, "glAttachShader", "(II)V")) {
+            throw new AssertionError("GlStateManager shader/program ownership is split");
+        }
         MigrationRules.bundled(List.of(root));
         var rules = new MigrationRules(CONFIG, List.of(root));
         try {

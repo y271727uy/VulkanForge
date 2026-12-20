@@ -40,6 +40,11 @@ public final class OpenGlOnlyMixinGate {
                         // Accelerated Rendering replaces MC buffers with GL compute/DSA/SSBO paths. Its own
                         // availability switch is forced off separately so reload listeners skip GL setup.
                         || mixin.startsWith("com.github.argon4w.acceleratedrendering.")
+                        // Super Resolution (+opengl build) is a GL 4.x upscaling pipeline: GL compute
+                        // (glDispatchCompute/glMemoryBarrier), its own GL helper context and presentation
+                        // takeover. None of it exists on the GL 3.3 compat layer. Its startup is skipped
+                        // separately (SuperResolutionStartupMixin) so the mod stays loaded but inert.
+                        || mixin.startsWith("io.homo.superresolution.")
                         // Cancel rendering hooks, not ImmediatelyFast's plugin or Forge mod construction.
                         || mixin.startsWith("net.raphimc.immediatelyfast.injection.mixins.")
                         || mixin.startsWith("net.raphimc.immediatelyfast.forge.injection.mixins."));
