@@ -574,6 +574,10 @@ jar {
     }
 }
 
+tasks.named('sourcesJar', Jar) {
+    from 'LICENSE', 'COPYING', 'Additional Attribution.txt'
+}
+
 tasks.named('jarJar', net.minecraftforge.gradle.userdev.tasks.JarJar).configure {
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     // JarJar's reobfuscated input contains only classes with remapping work. Merge the complete main
