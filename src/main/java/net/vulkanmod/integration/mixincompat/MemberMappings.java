@@ -90,7 +90,8 @@ final class MemberMappings {
         return new Member(call.name(), call.descriptor());
     }
 
-    void apply(ITargetClassContext context, List<Runnable> restore) {
+    /** @param beforeChange runs before the target is modified or a baseline-dependent injection point is installed. */
+    void apply(ITargetClassContext context, List<Runnable> restore, Runnable beforeChange) {
         var target = context.getClassNode();
         Map<String, Optional<ClassNode>> owners = new HashMap<>();
         owners.put(target.name, Optional.of(target));
@@ -122,13 +123,16 @@ final class MemberMappings {
                                 descriptors.put(entry, method.desc);
                             }
                         }
-                        changed |= InstanceofRepair.prepare(method, annotation);
-                        changed |= ExtraInjectors.prepare(target, method, annotation, view::remapClassName, (name, desc) -> {
+                        boolean point = InstanceofRepair.prepare(method, annotation);
+                        point |= ExtraInjectors.prepare(target, method, annotation, view::remapClassName, (name, desc) -> {
                             var entry = redirects.get(new Key(target.name, name, desc));
                             return entry != null && desc.equals(entry.desc) ? entry.name : null;
                         });
+                        if (point) beforeChange.run();
+                        changed |= point;
                     }
                 if (!changed) return;
+                if (!bridges.isEmpty()) beforeChange.run();
                 var original = split || !descriptors.isEmpty() ? info.getClassNode(0) : null;
                 StateExtension.tryAs(view.getState(), state -> {
                     descriptors.forEach((entry, desc) -> {

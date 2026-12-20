@@ -27,7 +27,7 @@ final class GeneratedMixins {
     private final MixinExclusions exclusions;
     private final Supplier<List<MixinExclusions.Source>> sources;
 
-    GeneratedMixins(JsonObject config, MixinExclusions exclusions, Supplier<List<MixinExclusions.Source>> sources, ImpactIndex impact) {
+    GeneratedMixins(JsonObject config, MixinExclusions exclusions, Supplier<List<MixinExclusions.Source>> sources) {
         this.exclusions = exclusions;
         this.sources = sources;
         if (!config.has("generated_mixins")) return;
@@ -42,7 +42,9 @@ final class GeneratedMixins {
                 if (method.startsWith("<") || method.indexOf('(') < 1 || !methods.add(method))
                     throw new IllegalArgumentException("Invalid generated method " + method);
             }
-            if (!impact.owner(target) || !target.matches("[\\w$]+(\\.[\\w$]+)+") ||
+            // The impact index always contains generated_mixins owners. Do not query it here: it must not be
+            // built before the plugin's onLoad has finished.
+            if (!target.matches("[\\w$]+(\\.[\\w$]+)+") ||
                     methods.isEmpty() || !pairs.add(source + ":" + target))
                 throw new IllegalArgumentException("Invalid generated mixin " + entry);
             var selectors = new HashMap<String, String>();

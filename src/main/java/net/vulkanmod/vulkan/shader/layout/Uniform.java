@@ -106,7 +106,23 @@ public class Uniform {
         };
     }
 
+    /**
+     * GLSL booleans in a uniform block are 4-byte values in std140 (non-zero is true), the same storage as int.
+     * The shader keeps its {@code bool} declaration; layout and value upload treat it as the matching int type,
+     * which is also what GL accepts ({@code glUniform1i}) and how ShaderInstance JSON declares such uniforms.
+     */
+    static String storageType(String type) {
+        return switch (type) {
+            case "bool" -> "int";
+            case "bvec2" -> "ivec2";
+            case "bvec3" -> "ivec3";
+            case "bvec4" -> "ivec4";
+            default -> type;
+        };
+    }
+
     public static Info createUniformInfo(String type, String name) {
+        type = storageType(type);
         return switch (type) {
             case "mat4" -> new Info(type, name, 4, 16);
             case "mat3" -> new Info(type, name, 4, 12);
@@ -133,6 +149,7 @@ public class Uniform {
         if (length <= 0) {
             throw new IllegalArgumentException("Uniform array " + name + " must have a positive length, got " + length);
         }
+        type = storageType(type);
         int[] shape = switch (type) {
             case "float", "int" -> new int[]{1, 1};
             case "vec2", "ivec2" -> new int[]{1, 2};

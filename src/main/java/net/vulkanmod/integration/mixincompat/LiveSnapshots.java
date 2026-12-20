@@ -1,5 +1,6 @@
 package net.vulkanmod.integration.mixincompat;
 
+import com.bawnorton.mixinsquared.adjuster.ExtensionAnnotationAdjust;
 import com.bawnorton.mixinsquared.ext.ExtensionRegistrar;
 import net.vulkanmod.integration.mixincompat.analysis.DynamicPatches;
 import net.vulkanmod.integration.mixincompat.analysis.DynamicPatches.Change;
@@ -18,6 +19,7 @@ import org.spongepowered.asm.mixin.injection.points.MethodHead;
 import org.spongepowered.asm.util.Annotations;
 import net.vulkanmod.integration.mixincompat.analysis.LocalVariablePatch;
 import org.spongepowered.asm.mixin.injection.struct.InjectionPointData;
+import org.spongepowered.asm.mixin.transformer.IMixinTransformer;
 import org.spongepowered.asm.mixin.transformer.ext.IExtension;
 import org.spongepowered.asm.mixin.transformer.ext.ITargetClassContext;
 
@@ -47,23 +49,29 @@ public final class LiveSnapshots implements IExtension {
     private final RedirectMappings redirects;
 
     private final MemberMappings members;
+    /** Filled by StaticMixinAdjuster. Other targets only serialize if MemberMappings asks for a baseline. */
+    private final java.util.Set<String> demand;
 
-    private LiveSnapshots(Path dump, DynamicPatches manual, RedirectMappings redirects, MemberMappings members) {
+    private LiveSnapshots(Path dump, DynamicPatches manual, RedirectMappings redirects, MemberMappings members,
+                          java.util.Set<String> demand) {
+        this.demand = demand;
         this.members = members;
         this.redirects = redirects;
         this.manual = manual;
         this.dump = dump;
     }
 
-    static void install(DynamicPatches pair, RedirectMappings redirects, MemberMappings members) {
+    static void install(DynamicPatches pair, RedirectMappings redirects, MemberMappings members,
+                        java.util.Set<String> demand) {
 
+        InjectionPoint.register(OverwriteGuard.Merged.class, "VULKANMOD");
         InjectionPoint.register(CaptureHead.class, "VULKANMOD");
         InjectionPoint.register(ExtraHead.class, "VULKANMOD");
         InjectionPoint.register(TypeCheckHead.class, "VULKANMOD");
         InjectionPoint.register(UpgradeHead.class, "VULKANMOD");
         InjectionPoint.register(RedirectHead.class, "VULKANMOD");
         if (pair != null) {
-            ExtensionRegistrar.register(new LiveSnapshots(null, pair, redirects, members));
+            ExtensionRegistrar.register(new LiveSnapshots(null, pair, redirects, members, demand));
             return;
         }
         String root = System.getProperty("vulkanmod.mixinCompat.dumpDir");
@@ -78,7 +86,7 @@ public final class LiveSnapshots implements IExtension {
         InjectionPoint.register(LocalHead.class, "VULKANMOD");
         InjectionPoint.register(Invoke.class, "VULKANMOD");
         InjectionPoint.register(Return.class, "VULKANMOD");
-        ExtensionRegistrar.register(new LiveSnapshots(directory, null, redirects, members));
+        ExtensionRegistrar.register(new LiveSnapshots(directory, null, redirects, members, demand));
         LOG.info("VULKANMOD_MIXIN_SNAPSHOT mode=automatic export={}", directory);
     }
 
@@ -87,13 +95,51 @@ public final class LiveSnapshots implements IExtension {
     @Override public void preApply(ITargetClassContext context) {
         var target = context.getClassNode();
         if (!members.impact.owner(target.name)) return;
+        var snapshot = new Snapshot(dump, manual, redirects);
         try {
-            ACTIVE.put(target, new Snapshot(manual == null ? bytes(target) : null, dump, manual, redirects));
+            if (demand.contains(target.name) || !adjusterFirst()) snapshot.capture(target);
         } catch (RuntimeException e) {
             LOG.warn("VULKANMOD_MIXIN_SNAPSHOT skipped baseline {}", target.name, e);
             return;
         }
-        if (manual == null || manual.hasPair(target.name)) members.apply(context, ACTIVE.get(target).restore);
+        ACTIVE.put(target, snapshot);
+        if (manual == null || manual.hasPair(target.name)) members.apply(context, snapshot.restore, () -> {
+            try {
+                snapshot.capture(target);
+            } catch (RuntimeException e) {
+                LOG.warn("VULKANMOD_MIXIN_SNAPSHOT skipped baseline {}", target.name, e);
+            }
+        });
+    }
+
+    private record Order(List<IExtension> active, boolean adjusterFirst) {}
+    private volatile Order order;
+
+    /**
+     * demand is filled by MixinSquared's ExtensionAnnotationAdjust in its own preApply. MixinSquared moves its
+     * extensions to the front in its config plugin's getMixins, and later registrations are appended, so it
+     * runs first. Verify instead of relying on that; capture every candidate if it ever stops holding.
+     */
+    private boolean adjusterFirst() {
+        List<IExtension> active;
+        try {
+            var transformer = (IMixinTransformer) MixinEnvironment.getDefaultEnvironment().getActiveTransformer();
+            active = transformer.getExtensions().getActiveExtensions();
+        } catch (RuntimeException e) {
+            return false;
+        }
+        var cached = order;
+        if (cached != null && cached.active == active) return cached.adjusterFirst;
+        int adjuster = -1, self = -1;
+        for (int i = 0; i < active.size(); i++) {
+            if (adjuster < 0 && active.get(i) instanceof ExtensionAnnotationAdjust) adjuster = i;
+            if (active.get(i) == this) self = i;
+        }
+        boolean first = adjuster >= 0 && adjuster < self;
+        if (!first) LOG.warn("VULKANMOD_MIXIN_SNAPSHOT annotation adjuster index={} snapshots index={}, " +
+                "capturing every candidate", adjuster, self);
+        order = new Order(active, first);
+        return first;
     }
 
     @Override public void postApply(ITargetClassContext context) {
@@ -107,7 +153,18 @@ public final class LiveSnapshots implements IExtension {
         }
     }
 
-    @Override public void export(MixinEnvironment environment, String name, boolean force, ClassNode node) {}
+    /**
+     * MixinProcessor calls export for every extension once the target is fully transformed, whether or not class
+     * export is enabled. MixinExtras applies its late injectors (WrapOperation, ModifyExpressionValue, ...) and
+     * WrapMethod in its own postApply, which may run after ours, so verification has to wait until here.
+     */
+    @Override public void export(MixinEnvironment environment, String name, boolean force, ClassNode node) {
+        try {
+            CompatReport.verify(node);
+        } catch (RuntimeException e) {
+            LOG.warn("VULKANMOD_MIXIN_REPORT verification failed class={}", node.name, e);
+        }
+    }
 
     private static byte[] bytes(ClassNode node) {
         var writer = new ClassWriter(0);
@@ -117,7 +174,8 @@ public final class LiveSnapshots implements IExtension {
 
     private static final class Snapshot {
         private final List<Runnable> restore = new java.util.ArrayList<>();
-        private final byte[] original;
+        // Taken before the first change to the target. Never needed in manual replay mode.
+        private byte[] original;
         private final Path directory;
         private final Map<String, List<Change>> changes = new HashMap<>();
         private ClassNode baseline;
@@ -125,15 +183,19 @@ public final class LiveSnapshots implements IExtension {
         private final DynamicPatches manual;
 
         private final RedirectMappings redirects;
-        Snapshot(byte[] original, Path directory, DynamicPatches manual, RedirectMappings redirects) {
+        Snapshot(Path directory, DynamicPatches manual, RedirectMappings redirects) {
             this.redirects = redirects;
             this.manual = manual;
-            this.original = original;
             this.directory = directory;
+        }
+
+        synchronized void capture(ClassNode target) {
+            if (manual == null && original == null) original = bytes(target);
         }
 
         synchronized ClassNode baseline(ClassNode target) {
             if (baseline == null) {
+                if (original == null) throw new IllegalStateException("No baseline captured for " + target.name);
                 var node = new ClassNode();
                 new ClassReader(original).accept(node, ClassReader.SKIP_FRAMES);
                 baseline = node;
@@ -168,11 +230,14 @@ public final class LiveSnapshots implements IExtension {
             var snapshot = ACTIVE.get(target);
             if (snapshot == null) return;
             try {
-                if (CaptureRepair.apply(data, target, snapshot.manual, () -> snapshot.baseline(target)))
+                if (CaptureRepair.apply(data, target, snapshot.manual, () -> snapshot.baseline(target))) {
                     LOG.info("VULKANMOD_MIXIN_REPAIR capture owner={} mixin={} handler={}",
                             target.name, data.getMixin().getClassRef(), data.getMethod().name);
+                    CompatReport.event(target, data, "REPAIR capture");
+                }
             } catch (RuntimeException e) {
                 LOG.warn("VULKANMOD_MIXIN_SNAPSHOT capture analysis failed class={}", target.name, e);
+                CompatReport.event(target, data, "ERROR capture " + e);
             }
         }
     }
@@ -184,7 +249,13 @@ public final class LiveSnapshots implements IExtension {
             var target = activeTarget(data);
             if (target == null) return;
             var snapshot = ACTIVE.get(target);
-            if (snapshot != null) InstanceofRepair.resolve(data, target, snapshot.manual, () -> snapshot.baseline(target));
+            if (snapshot == null) return;
+            try {
+                InstanceofRepair.resolve(data, target, snapshot.manual, () -> snapshot.baseline(target));
+            } catch (RuntimeException e) {
+                LOG.warn("VULKANMOD_MIXIN_SNAPSHOT instanceof analysis failed class={}", target.name, e);
+                CompatReport.event(target, data, "ERROR instanceof " + e);
+            }
         }
     }
 
@@ -200,6 +271,7 @@ public final class LiveSnapshots implements IExtension {
                 ExtraInjectors.resolve(data, target, snapshot.manual, () -> snapshot.baseline(target));
             } catch (RuntimeException e) {
                 LOG.warn("VULKANMOD_MIXIN_SNAPSHOT extra injector analysis failed class={}", target.name, e);
+                CompatReport.event(target, data, "ERROR extra " + e);
             }
         }
     }
@@ -267,8 +339,10 @@ public final class LiveSnapshots implements IExtension {
                     Annotations.setValue(at, "args", List.of());
                 }
                 LOG.info("VULKANMOD_MIXIN_REPAIR upgrade owner={} method={} handler={}", target.name, method, handler.name);
+                CompatReport.event(target, data, "REPAIR upgrade method=" + method + (call.isEmpty() ? "" : " call=" + call));
             } catch (RuntimeException e) {
                 LOG.warn("VULKANMOD_MIXIN_SNAPSHOT upgrade failed class={} method={}", target.name, method, e);
+                CompatReport.event(target, data, "ERROR upgrade method=" + method + " " + e);
             }
         }
     }
@@ -296,8 +370,10 @@ public final class LiveSnapshots implements IExtension {
                 Annotations.setValue(parent, key, change.after());
                 LOG.info("VULKANMOD_MIXIN_REPAIR mode=live owner={} method={} mixin={} {}={}",
                         target.name, method, data.getMixin().getClassRef(), key, change);
+                CompatReport.event(target, data, "REPAIR local method=" + method + " " + key + "=" + change);
             } catch (RuntimeException e) {
                 LOG.warn("VULKANMOD_MIXIN_SNAPSHOT local analysis failed class={} method={}", target.name, method, e);
+                CompatReport.event(target, data, "ERROR local method=" + method + " " + e);
             }
         }
     }
@@ -353,15 +429,18 @@ public final class LiveSnapshots implements IExtension {
                     selector = change.replacement();
                 } else {
                     LOG.debug("VULKANMOD_MIXIN_CANDIDATE owner={} change={}", target.name, change);
+                    CompatReport.event(target, data, "CANDIDATE method=" + method + " change=" + change);
                     return data;
                 }
                 LOG.info("VULKANMOD_MIXIN_REPAIR mode=live owner={} mixin={} change={}",
                         target.name, data.getMixin().getClassRef(), change);
+                CompatReport.event(target, data, "REPAIR point method=" + method + " change=" + change);
                 return new InjectionPointData(data.getContext(), type, List.of(), selector, data.getSlice(),
                         ordinal, data.getOpcode(), data.getId());
             }
         } catch (RuntimeException e) {
             LOG.warn("VULKANMOD_MIXIN_SNAPSHOT analysis failed class={} method={}", target.name, method, e);
+            CompatReport.event(target, data, "ERROR point method=" + method + " " + e);
         }
         return data;
     }

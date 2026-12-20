@@ -12,6 +12,11 @@ public class InputOutputParser {
     private final AttributeSet vertOutAttributes = new AttributeSet();
     /** Fragment outputs keep their declared names; arrays (fragData[2]) take consecutive locations. */
     private final AttributeSet fragOutAttributes = new AttributeSet();
+    /**
+     * Fragment inputs no vertex output feeds. GL links such a program when the input is not used, and its value is
+     * undefined when it is; Vulkan has no location to bind it to. Declared as zero-initialised globals instead.
+     */
+    private final List<Attribute> unfedFragInputs = new ObjectArrayList<>();
 
     private GlslConverter.ShaderStage shaderStage;
 
@@ -71,8 +76,13 @@ public class InputOutputParser {
             } else {
                 switch (this.ioType) {
                     case "in" -> {
-                        if (!this.vertOutAttributes.contains(this.type, this.name)) {
-                            throw new RuntimeException("fragment in attribute does not match vertex output");
+                        if (this.vertOutAttributes.contains(this.type, this.name)) {
+                            // Declared again from the vertex outputs in createInOutCode.
+                        } else if (this.vertOutAttributes.containsName(this.name)) {
+                            throw new RuntimeException("fragment input " + this.type + " " + this.name +
+                                    " does not match the type of the vertex output with the same name");
+                        } else if (this.unfedFragInputs.stream().noneMatch(a -> a.name.equals(this.name))) {
+                            this.unfedFragInputs.add(new Attribute(-1, this.type, this.name));
                         }
                     }
                     case "out" -> this.fragOutAttributes.add(this.type, this.name, arrayLength(this.name));
@@ -109,6 +119,11 @@ public class InputOutputParser {
             // Fragment inputs mirror the vertex outputs, qualifiers included (integer varyings must be flat).
             for (Attribute attribute : this.vertOutAttributes.attributes) {
                 builder.append(String.format("layout(location = %d) %sin %s %s;\n", attribute.location, attribute.qualifiers, attribute.type, attribute.name));
+            }
+            for (Attribute attribute : this.unfedFragInputs) {
+                // Arrays get no initializer (an array constructor needs the length); unused either way in GL.
+                if (attribute.name.contains("[")) builder.append(String.format("%s %s;\n", attribute.type, attribute.name));
+                else builder.append(String.format("%s %s = %s(0);\n", attribute.type, attribute.name, attribute.type));
             }
             builder.append("\n");
             if (this.fragOutAttributes.attributes.isEmpty()) {
@@ -160,6 +175,10 @@ public class InputOutputParser {
         void add(String type, String name, int locations, String qualifiers) {
             this.attributes.add(new Attribute(this.currentLocation, type, name, qualifiers));
             this.currentLocation += locations;
+        }
+
+        boolean containsName(String name) {
+            return this.attributes.stream().anyMatch(attribute -> Objects.equals(attribute.name, name));
         }
 
         boolean contains(String type, String name) {

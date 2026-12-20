@@ -44,6 +44,20 @@ public final class GlProgramRuntime {
         try { int result=action.getAsInt();VRenderSystem.getCompatState().markDrawStateChanged();return result; }
         catch(GlShaderProgramStore.ApiException failure){VRenderSystem.getCompatState().errors().record(failure.errorCode());return 0;}
     }
+    /**
+     * Shader names come from one allocator (GlObjectNames) for both the GlStateManager path (VkGlShader) and raw
+     * GL calls (this store). These let VkGlShader forward an operation on a name this store owns.
+     */
+    public static boolean ownsShader(int shader) {
+        try { return store().ownsShader(shader); } catch (GlShaderProgramStore.ApiException e) { return false; }
+    }
+    public static int shaderType(int shader) {
+        try { return store().getShaderi(shader, 0x8B4F); } catch (GlShaderProgramStore.ApiException e) { return 0; }
+    }
+    public static String shaderSourceOf(int shader) {
+        try { return store().getShaderSource(shader); } catch (GlShaderProgramStore.ApiException e) { return null; }
+    }
+
     public static int glCreateShader(int type) { return programValue(() -> store().createShader(type)); }
     public static void glCompileShader(int shader) { programMutation(() -> store().compileShaderChecked(shader)); }
     public static Integer checkedParameterValue(boolean program,int id,int pname) {

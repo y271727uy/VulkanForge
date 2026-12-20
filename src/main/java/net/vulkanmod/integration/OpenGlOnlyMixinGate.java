@@ -25,8 +25,11 @@ public final class OpenGlOnlyMixinGate {
                         || mixin.startsWith("top.leonx.irisflw.mixin.")
                         || mixin.startsWith("top.leonx.irisflw.forge.mixin.")
                         || cancelChlorideMixin(mixin)
-                        || cancelSodiumExtraMixin(mixin)
                         || mixin.startsWith("com.moepus.flerovium.mixins.")
+                        // Embeddium's adapters for other mods (e.g. Brandon's Core iterating block entities via
+                        // SodiumWorldRenderer.instance()) assume its world renderer, which is off under Vulkan.
+                        // Embeddium's config has no switch for them, so cancel the package here.
+                        || mixin.startsWith("me.jellysquid.mods.sodium.mixin.modcompat.")
                         // Third-party mixins that target the mixins cancelled above (MixinSquared) would fail to
                         // find their handler with defaultRequire 1, so they go with them.
                         || mixin.startsWith("forge.fun.qu_an.minecraft.asyncparticles.client.mixin.compat.forge.flerovium.")
@@ -58,17 +61,6 @@ public final class OpenGlOnlyMixinGate {
                     "OptionGroupBuilderMixin", "OptionPageBuilderMixin", "StatefulOptionMixin",
                     "OptionAccessor", "OptionBuilderAccessor", "OptionGroupBuilderAccessor",
                     "PageBuilderAccessor" -> false;
-            default -> true;
-        };
-    }
-
-    private static boolean cancelSodiumExtraMixin(String mixin) {
-        if (!mixin.startsWith("me.flashyreese.mods.sodiumextra.mixin.")) return false;
-        // Keep Embeddium option page registration so the pages stay visible (greyed out as
-        // unavailable under Vulkan) and keep the harmless FPS accessor in case anything reads it.
-        return switch (mixin) {
-            case "me.flashyreese.mods.sodiumextra.mixin.compat.MixinSodiumOptionsGUI",
-                    "me.flashyreese.mods.sodiumextra.mixin.gui.MinecraftClientAccessor" -> false;
             default -> true;
         };
     }

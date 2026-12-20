@@ -146,7 +146,24 @@ public final class GlShaderProgramStore implements AutoCloseable {
     private static int storageColumns(GlProgramCompiler.Uniform u){return u.columns()>0?u.columns():1;}
     private void count(String name) { stats.merge(name,1L,Long::sum); }
     private void live() { if(closed) throw new ApiException(INVALID_OPERATION,"store closed"); }
-    private Shader shader(int id) { live();Shader s=shaders.get(id);if(s==null) throw new ApiException(INVALID_VALUE,"unknown shader "+id);return s; }
+    private Shader shader(int id) {
+        live();Shader s=shaders.get(id);
+        if(s==null) s=adopt(id);
+        if(s==null) throw new ApiException(INVALID_VALUE,"unknown shader "+id);
+        return s;
+    }
+    /**
+     * A name created through GlStateManager (VkGlShader) and then used with raw GL calls. Both paths allocate from
+     * GlObjectNames, so the name is unique; take over its type and current source.
+     */
+    private Shader adopt(int id) {
+        var other=net.vulkanmod.gl.VkGlShader.peek(id);
+        if(other==null||id==0||programs.containsKey(id)) return null;
+        var s=new Shader(id,other.type());s.source=other.source()==null?"":other.source();
+        shaders.put(id,s);count("shaderAdopted");return s;
+    }
+    /** Created here, not adopted: VkGlShader forwards operations on such names to this store. */
+    public boolean ownsShader(int id) { live(); return id!=0&&shaders.containsKey(id)&&net.vulkanmod.gl.VkGlShader.peek(id)==null; }
     private Program program(int id) { live();Program p=programs.get(id);if(p==null) throw new ApiException(INVALID_VALUE,"unknown program "+id);return p; }
     private GlProgramCompiler compiler() { if(compiler==null) compiler=new GlProgramCompiler();return compiler; }
     public int createShader(int type) {
@@ -206,7 +223,7 @@ public final class GlShaderProgramStore implements AutoCloseable {
         live();if(shaders.containsKey(id))throw new ApiException(INVALID_OPERATION,"attachment query name refers to a shader");
         return program(id).attached.stream().mapToInt(s -> s.id).toArray();
     }
-    public boolean isShader(int id) { live(); return id!=0&&shaders.containsKey(id); }
+    public boolean isShader(int id) { live(); return id!=0&&(shaders.containsKey(id)||!programs.containsKey(id)&&net.vulkanmod.gl.VkGlShader.peek(id)!=null); }
     public boolean isProgram(int id) { live(); return id!=0&&programs.containsKey(id); }
     public void detachShader(int program,int shader) {
         live();

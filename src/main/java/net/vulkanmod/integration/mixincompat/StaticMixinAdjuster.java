@@ -45,6 +45,8 @@ final class StaticMixinAdjuster implements MixinAnnotationAdjuster {
     private final DynamicPatches dynamic;
     private final boolean live;
     private final ImpactIndex impact;
+    /** Internal names of targets with at least one third-party injector inside the impact scope. */
+    private final Set<String> demand;
 
     private record Selector(String method, String invoke) {}
     private record Patch(String id, String bridge, String replacement, String descriptor, InvocationShape shape) {}
@@ -56,11 +58,12 @@ final class StaticMixinAdjuster implements MixinAnnotationAdjuster {
     StaticMixinAdjuster(JsonObject config, MixinExclusions exclusions, Supplier<List<MixinExclusions.Source>> sources,
                         DynamicPatches dynamic) {
         // Standalone offline analysis is bounded by its explicitly supplied snapshot pair.
-        this(config, exclusions, sources, dynamic, false, null);
+        this(config, exclusions, sources, dynamic, false, null, null);
     }
 
     StaticMixinAdjuster(JsonObject config, MixinExclusions exclusions, Supplier<List<MixinExclusions.Source>> sources,
-                        DynamicPatches dynamic, boolean live, ImpactIndex impact) {
+                        DynamicPatches dynamic, boolean live, ImpactIndex impact, Set<String> demand) {
+        this.demand = demand;
         this.impact = impact;
         this.live = live;
         this.dynamic = dynamic;
@@ -107,6 +110,29 @@ final class StaticMixinAdjuster implements MixinAnnotationAdjuster {
     @Override
     public AdjustableAnnotationNode adjust(List<String> classes, String mixin, MethodNode handler,
                                            AdjustableAnnotationNode annotation) {
+        if (classes.size() != 1) return guard(classes, mixin, handler, annotation);
+        CompatReport.enter(classes.get(0), mixin, handler, annotation);
+        try {
+            return guard(classes, mixin, handler, adjustSingle(classes, mixin, handler, annotation));
+        } finally {
+            CompatReport.exit();
+        }
+    }
+
+    /** Runs on the final annotation, after every other repair, for single- and multi-target mixins alike. */
+    private AdjustableAnnotationNode guard(List<String> classes, String mixin, MethodNode handler,
+                                           AdjustableAnnotationNode annotation) {
+        if (!live && dynamic == null) return annotation; // VULKANMOD points are only registered in these modes.
+        try {
+            return OverwriteGuard.apply(impact, classes, mixin, handler, annotation);
+        } catch (RuntimeException e) {
+            LOG.warn("VULKANMOD_MIXIN_MERGED guard failed mixin={} handler={}", mixin, handler.name, e);
+            return annotation;
+        }
+    }
+
+    private AdjustableAnnotationNode adjustSingle(List<String> classes, String mixin, MethodNode handler,
+                                                  AdjustableAnnotationNode annotation) {
         boolean factory = annotation.desc.equals("Lcom/llamalad7/mixinextras/wrapper/factory/FactoryRedirectWrapper;");
         boolean sugar = CaptureRepair.WRAPPER.equals(annotation.desc);
         if (classes.size() != 1 || !(factory || sugar || annotation instanceof AdjustableInjectNode ||
@@ -131,6 +157,9 @@ final class StaticMixinAdjuster implements MixinAnnotationAdjuster {
                 }
             }
             if (!matches) analyze = false;
+            // Mixin prepares a mixin before applying it, so this precedes the owner's preApply.
+            if (analyze && demand != null) demand.add(owner.replace('.', '/'));
+            if (analyze) CompatReport.scoped();
             if (!analyze && index == null) return annotation;
         }
 
@@ -205,6 +234,7 @@ final class StaticMixinAdjuster implements MixinAnnotationAdjuster {
             if (!supported(handler, output, at, patch) || (patch.bridge != null && points.size() != 1)) {
                 LOG.debug("VULKANMOD_MIXIN_SKIP rule={} mixin={} handler={} reason=unsupported-shape",
                         patch.id, mixin, handler.name);
+                CompatReport.event("SKIP rule=" + patch.id + " reason=unsupported-shape");
                 continue;
             }
             if (patch.bridge != null) {
@@ -218,6 +248,8 @@ final class StaticMixinAdjuster implements MixinAnnotationAdjuster {
             }
             LOG.info("VULKANMOD_MIXIN_ADJUST rule={} mixin={} handler={} from={} to={}",
                     patch.id, mixin, handler.name, call, patch.bridge != null ? patch.bridge : patch.replacement);
+            CompatReport.event("ADJUST rule=" + patch.id + " from=" + call + " to=" +
+                    (patch.bridge != null ? patch.bridge : patch.replacement));
             changed = true;
         }
         return changed ? output : annotation;
@@ -286,6 +318,7 @@ final class StaticMixinAdjuster implements MixinAnnotationAdjuster {
         if (change == null) return false;
         node.set(ranked ? "ordinal" : "index", change.after());
         LOG.info("VULKANMOD_MIXIN_REPAIR mode=manual owner={} method={} local={}", owner, method, change);
+        CompatReport.event("REPAIR mode=manual method=" + method + " local=" + change);
         return true;
     }
 
@@ -408,10 +441,12 @@ final class StaticMixinAdjuster implements MixinAnnotationAdjuster {
                 }
                 default -> {
                     LOG.debug("VULKANMOD_MIXIN_CANDIDATE owner={} change={}", owner, change);
+                    CompatReport.event("CANDIDATE method=" + method + " change=" + change);
                     return false;
                 }
             }
             LOG.info("VULKANMOD_MIXIN_REPAIR owner={} handler={} change={}", owner, handler.name, change);
+            CompatReport.event("REPAIR mode=manual method=" + method + " change=" + change);
             return true;
         }
         return false;

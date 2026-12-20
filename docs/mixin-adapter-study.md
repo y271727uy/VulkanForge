@@ -34,9 +34,28 @@
 
 ## P0 / P1 字节码快照分析
 
+### 自身 Mixin 影响索引
+
+Gradle 的 generateMixinImpact 在 compileJava 后执行，[ImpactScanner](../tools/mixinimpact/ImpactScanner.java) 读取 vulkanmod.mixins.json 和 vulkanmod.common.mixins.json 的 mixins、client 列表。它用 ASM 读取声明的编译类和内部类，无需加载目标模组。@Mixin 的类字面量和字符串目标均转换为 JVM 内部名。注解处理器生成的 refmap 和成员映射提供发布名别名。processResources 将 build/generated/mixin-impact/vulkanmod_mixin_impact.json 放入内层 Jar，verifyReleaseJar 对比文件内容。扫描工具不会打包。
+
+构建和游戏启动时均用 [ImpactIndex](../src/main/java/net/vulkanmod/integration/mixincompat/ImpactIndex.java) 建立 Computatio MultisetIndex。构建时逐行反查验证，运行时叠加显式规则。哈希只筛选候选，最终比较完整键。快照采集按目标类筛选，[ImpactScope](../src/main/java/net/vulkanmod/integration/mixincompat/ImpactScope.java) 进一步检查方法和注入点。
+
+- 对 @Overwrite、@WrapMethod 和未声明 @At 的修改保留整个方法。方法声明带描述符时区分重载，只有名称时允许匹配对应重载。
+- 普通 INVOKE、FIELD 按注入点类型及目标引用筛选。ordinal、shift、by 和 slice 记录在资源中，不用作排除条件，因为改写本身就可能移动序号。局部捕获、切片、返回点及变量分析保留方法级判断。多个位置命中任一项即可进入后续一致性检查。
+- 结构、成员和生成类规则可显式扩展到整个目标类。指定目标方法的规则扩展对应方法。原共享黑名单仍优先。独立离线分析工具仍可分析明确提供的快照对。
+- 清单覆盖两份配置声明的候选范围，包含有条件启用的兼容 Mixin。运行期在首次查询时建立索引，vulkanmod.mixins.json 中被 MixinPlugin.shouldApplyMixin 拒绝的 Mixin 不贡献条目，common 配置没有插件，全部保留，显式规则组不参与裁剪。首次查询发生在所有 onLoad 之后，插件状态已完整。日志 VULKANMOD_MIXIN_IMPACT 记录启用数量。此索引描述自身声明的修改位置，不推导间接调用链及修改前后的指令差异。
+- 快照按需采集。MixinSquared 的注解调整器在它自己的 ExtensionAnnotationAdjust.preApply 中运行，StaticMixinAdjuster 在那里记录存在第三方注入器通过影响范围检查的目标类，LiveSnapshots.preApply 只为这些类序列化原始字节。MixinSquared 在其配置插件的 getMixins 中把自身扩展移到列表最前，之后注册的扩展追加在后，因此调整器先于快照运行。LiveSnapshots 在活动扩展列表变化时重新核对这一顺序，不成立时记录警告并回到对每个候选类采集。MemberMappings 在修改目标类或安装依赖基线的注入点之前补采，因此基线仍是任何改动之前的状态。
+- 自身 Mixin 的启用状态按 (目标类, Mixin) 询问 shouldApplyMixin，与 Mixin 的调用方式一致。不使用 TargetClassContext.getMixins() 逐类裁剪：调整器在同一轮 preApply 中先于本扩展运行，届时索引必须已经确定；索引本身按目标类分键，逐类裁剪只会额外排除准备失败的 Mixin，保留它们只会多做分析。
+
+### 会话报告与应用后验证
+
+[CompatReport](../src/main/java/net/vulkanmod/integration/mixincompat/CompatReport.java) 为每个通过影响范围检查或命中兼容规则的第三方注入器记录一行：目标类、来源模组、Mixin、handler、ADJUST/REPAIR/CANDIDATE/SKIP/ERROR 事件和验证结果。准备阶段按原 handler 名记录，注入阶段按合并后名称的后缀归并到同一行。每 15 秒在有变化时写入 logs/vulkanmod-mixin-compat.json，退出时写最终版本，问题行排在最前。
+
+LiveSnapshots.postApply 按 @MixinMerged 的 mixin 值和名称后缀找到合并后的 handler，检查目标类中是否有方法调用它。来自 vulkanmod$ 合成桥接方法的调用只在桥接方法本身被调用时计入。结果为 VERIFIED、UNMATCHED（已合并但无调用，例如 require = 0 时零匹配）、NOT_MERGED（目标类完成转换但没有该 handler）或 UNVERIFIED（目标类未加载，或转换失败未到达 postApply）。验证只观察，不改变注入结果，也不持久化修复结论。
+
 ### 自动模式
 
-Vulkan 客户端默认启用，无需预先准备 Jar、启动第二次或设置路径。范围限于 net.minecraft.client.renderer 和 com.mojang.blaze3d。共享排除规则、静态规则优先。OpenGL 和专服不安装扩展。
+Vulkan 客户端默认启用，无需预先准备 Jar、启动第二次或设置路径。范围由构建期影响索引和显式兼容规则确定。共享排除规则、静态规则优先。OpenGL 和专服不安装扩展。
 
 同一目标类可以显式列出多个方法，重载方法需要完整描述符。@ModifyVariable、@ModifyArg、@ModifyArgs 和 @WrapOperation 的多方法动态迁移要求单个无切片注入点，各方法必须得到相同的变量选择器修改、调用序号修改或参数映射。@Inject 的切片和多点规则见下文。
 
@@ -83,6 +102,186 @@ Vulkan 客户端默认启用，无需预先准备 Jar、启动第二次或设置
 - NEW 支持显式工厂描述符，如 (J)Lexample/Box;。同时识别 MixinExtras 0.4.1 的 FactoryRedirectWrapper。ASM 栈帧必须证明构造调用接收者和保留值来自同一个 NEW 后的 DUP。若分配与初始化之间跨分支或异常边界、未初始化对象写入局部变量、仅指定类名，则跳过。回调返回 null 时抛出 NullPointerException。
 
 MixinSquared 先替换注解，保留 method、at、remap 和次数要求。Mixin 完成 handler 名称映射后，PREINJECT 内部切片再向签名末尾添加 Operation，移动临时槽位并更新完整栈映射帧。原调用已求值的接收者与实参按逆序出栈暂存，按原顺序装箱传给 Operation.call。返回值按原类型转换，void 丢弃结果。独立 JVM 测试同时检查转换后的方法签名、短路次数、异常与 finally 执行次数、四种 long 字段操作、工厂返回值、参数副作用及包装器嵌套顺序。
+
+### Redirect 跨目标迁移与类型适配
+
+内层 Jar 的 [vulkanmod_mixin_compat.json](../src/main/resources/vulkanmod_mixin_compat.json) 用 redirect_mappings 指定旧调用和替代调用。只对通过共享排除检查的 INVOKE Redirect 生效。原回调仍需满足上面的转换条件。实际目标中必须存在唯一的替代调用，操作码必须与规则相同，且该方法中不能同时存在原调用。多方法选择器必须命中同一条规则。
+
+- target_class 和 methods 指定目标类与完整方法描述符。方法名可以同时列出开发名和 SRG 名。可选 bridge_method 将包装器移到同类、同描述符、静态性相同的 vulkanmod$ 桥接方法。
+- invoke、replace_invoke 分别指定原调用和替代调用。invoke_opcode 和 replacement_opcode 可分别为 INVOKEVIRTUAL、INVOKEINTERFACE 或 INVOKESTATIC。实例接收者算第 0 项，静态调用从首个参数开始，long 和 double 各算一项。
+- old_from_new 按旧签名排列，每项给出进入旧回调时读取的新参数下标。new_from_old 按新签名排列，每项取旧回调实际求值后的操作数。-1 保留进入包装器时的新参数。比如旧调用 legacy.apply(int)，新调用 modern.paint(long, Integer)，分别填 [0, 2] 和 [0, -1, 1]。通过双向对象适配器，旧回调换掉接收者时，新调用也会收到替换后的对象。
+- [TypeAdapters](../src/main/java/net/vulkanmod/integration/mixincompat/TypeAdapters.java) 支持相同类型、基本类型与对应包装类互转，以及完全保值的数值拓宽。其他转换通过 type_adapters 声明可访问的单参数静态方法，按描述符推导方向。规则内的列表覆盖顶层默认列表。返回类型变化时也需要新到旧和旧到新两个方向。适配器的实际可见性和转换语义由规则作者确认。缺少转换方向、重复选择器和越界下标会在注册时报告配置错误。
+
+Window 的规则将 updateVsync 内针对 glfwSwapInterval(int) 的 Redirect 移至 vulkanmod$applySwapInterval 内的 Vulkan.setVsync(boolean)。进入旧回调时 true 转为 1、false 转为 0，回调传出的非零间隔启用垂直同步。布尔接口无法保留间隔大小及负间隔的自适应语义。测试使用同一规则和替代的测试调用，覆盖开关反转，不依赖图形设备。
+
+### Shadow、Accessor、Invoker 与全局类型规则
+
+[MemberMappings](../src/main/java/net/vulkanmod/integration/mixincompat/MemberMappings.java) 在 preApply 保存基线之后、Mixin 绑定成员之前处理单目标类。使用 MixinSquared 的 TargetClassContextExtension 和 StateExtension 读取、写回 Mixin 类。沿用影响索引、共享排除名单及自动模式开关。手动回放要求目标类存在成对快照。规则写在内层 vulkanmod_mixin_compat.json，两个新配置项默认留空。
+
+以下是示例，名称和描述符使用当前运行环境中的字节码名称。
+
+```json
+{
+  "global_types": {
+    "Lexample/OldBuffer;": "Lexample/NewBuffer;"
+  },
+  "type_adapters": [
+    "Lexample/Adapters;upgrade(Lexample/OldBuffer;)Lexample/NewBuffer;",
+    "Lexample/Adapters;legacy(Lexample/NewBuffer;)Lexample/OldBuffer;"
+  ],
+  "member_mappings": [
+    {"target_class":"com.mojang.blaze3d.example.Buffer","from":"oldCount:I","to":"count:Ljava/lang/Integer;"},
+    {"target_class":"com.mojang.blaze3d.example.Buffer","from":"oldAdd(I)I","to":"add(Ljava/lang/Integer;)Ljava/lang/Integer;"}
+  ]
+}
+```
+
+- member_mappings 精确匹配所有者、原名和原描述符。字段使用 名称:类型，方法使用 名称(参数)返回类型。显式规则优先于 global_types。后者只在旧签名缺失、同名新签名存在且静态性一致时生效，类型按完整 JVM 描述符匹配。字段与全局类型需要双向适配器。
+- Shadow 字段的使用点改为直接访问目标类的新字段，读后转换回旧类型，写前转换成新类型。确认所有使用点可迁移后移除旧 Shadow 声明。外部类的公共字段也能按同一配置迁移，校验时从类资源读取声明，不初始化目标类。
+- Accessor 和 Invoker 支持显式目标名与常规方法名前缀推断。同签名直接更新注解值。类型变化时，在目标类生成私有合成方法，通过 Invoker 绑定，其他模组仍按原接口签名调用。Invoker 参数数量及顺序保持一致。
+- 同一类型规则对范围内所有符合条件的 Mixin 生效。不会替换整个模组的类名、任意方法体中的类型引用或泛型签名。未配置拆分的多目标类、构造工厂、Mutable Shadow、final 字段写入及需要重写 Shadow 字段句柄的情况不做自动迁移。目标成员需在 preApply 时已经存在。
+
+### Shadow 方法重定向和参数迁移
+
+等长、按原顺序转换的 Shadow 方法可直接复用 member_mappings。需要换序、增减参数或迁移 @Inject 目标时使用 parameter_mappings。下面是 JVM 测试中的三个规则，生产配置默认为空。
+
+```json
+{
+  "parameter_mappings": [
+    {
+      "kind": "shadow",
+      "target_class": "com.mojang.blaze3d.probe.RenderProbe",
+      "from": "originalCall(IJ)I",
+      "to": "updatedCall(JLjava/lang/Integer;II)Ljava/lang/Integer;",
+      "arguments": [1, 0, {"constant": 5}, 0]
+    },
+    {
+      "kind": "inject",
+      "target_class": "com.mojang.blaze3d.probe.RenderProbe",
+      "from": "originalHook(IJD)I",
+      "to": "updatedHook(JLjava/lang/String;Ljava/lang/Integer;)I"
+    },
+    {
+      "kind": "inject",
+      "target_class": "com.mojang.blaze3d.probe.RenderProbe",
+      "from": "beforeExplicit(IIJ)I",
+      "to": "afterExplicit(II)I",
+      "arguments": [1, 0, {"constant": 7}]
+    }
+  ]
+}
+```
+
+下标从 0 开始，long 和 double 各占一个参数下标。this 和 CallbackInfo 不参与编号。两种规则的传值方向不同。
+
+| kind | arguments 按什么排列 | 下标指向 |
+|---|---|---|
+| shadow | 新目标调用参数 | 原调用实参 |
+| inject | 旧回调的目标方法参数 | 新目标方法参数 |
+
+第一条将旧调用 (x, y) 变成 (y, Integer.valueOf(x), 5, x)，返回值自动拆箱。静态和实例方法分别生成同静态性的私有桥接，保留旧调用描述符，改写直接调用及方法句柄并移除旧 Shadow 声明。原实参只求值一次。支持继承搜索，不处理接口目标或静态性变化。
+
+参数变换器将插入、删除、类型替换、交换、移动、内联和参数替代合并为一次并行赋值。重复下标复用同一个输入，未引用的输入被丢弃。内联支持基本类型常量、字符串、引用 null，或用 {"factory":"Lexample/Defaults;value()I"} 调用可访问的无参静态工厂。工厂访问权限、副作用与装箱空值由规则作者检查。显式 -1 只允许用于旧回调完全未读写的参数。
+
+省略 arguments 时，EnhancedParamsDiff 按参数名和兼容类型、唯一精确类型、唯一可转换类型依次匹配。名称来自 MethodParameters 或入口局部变量表。重复类型无法区分时不猜下标。支持装拆箱、保值拓宽、引用向上转型及顶层 type_adapters。第二条省略了未使用的 double，忽略新增 String。第三条显式换序并补回旧回调仍需使用的 long。
+
+SoftMethodParamsPatch 还可在没有显式规则时处理同名签名变化。要求旧签名已消失，有唯一同静态性、同返回类型的候选，旧参数全部可映射。它先读取新参数，再按旧槽位写回，保留回调取消逻辑并同步 Mixin ClassInfo。仅处理单一完整目标签名的私有 @Inject，跳过构造器、额外局部捕获、参数注解和需要同步修改其他调用点的回调。该路径不改变 @ModifyArg、@ModifyArgs 和 @WrapOperation 已有的调用点分析。
+
+### 匿名字段、继承和结构规则
+
+匿名目标按 InnerClasses 或末尾的 $ 加数字识别。原字段名消失、没有显式映射、Mixin 内只有一个同描述符 Shadow、目标仅有一个描述符和静态性都一致的字段时，改写字段访问。遇到 Mutable、写 final 或遗留字段句柄会放弃这次迁移。
+
+内外层用同一份 Hierarchy 源码，构建时分别编入各自的包。方法优先沿父类链查找，再排除被子接口覆盖的声明。字段逐层检查声明、接口和父类。遇到缺失的必要类头、继承环或歧义时不猜测。外层只迁移 public 成员，内层还可以为目标继承的 protected 成员生成桥接。快照回放需要同时提供相关层次的类文件。
+
+structure_mappings 默认为空。以下例子将同一个 Mixin 按已注册目标拆分，成员选择器使用运行时名称和完整 JVM 描述符。
+
+```json
+{
+  "structure_mappings": [
+    {
+      "mixin": "probe.mixins.Parts",
+      "target_class": "com.mojang.blaze3d.probe.RenderProbe",
+      "remove_methods": ["onlyOther()I"],
+      "make_public": ["sharedValue()I"]
+    },
+    {
+      "mixin": "probe.mixins.Parts",
+      "target_class": "com.mojang.blaze3d.probe.RenderProbe$Other",
+      "remove_methods": ["onlyMain()I"]
+    }
+  ]
+}
+```
+
+remove_fields 使用 fieldName:I 这样的选择器。保留的方法、初始化器或方法句柄仍引用被删除成员时，整个规则副本作废。make_public 支持字段和普通实例方法。postApply 恢复原始 Mixin。需要把方法复制到尚未声明的目标时，使用下面的 generated_mixins。
+
+### 在内存中生成独立 Mixin
+
+仅在 Vulkan 客户端的自动模式开启。默认规则为空。以下示例来自跨配置 JVM 测试，源 Mixin 的回调仍然注入 number()I，生成的副本注入新目标的 renamed()I。
+
+```json
+{
+  "generated_mixins": [
+    {
+      "mixin": "probe.mixins.Parts",
+      "target_class": "com.mojang.blaze3d.probe.RenderProbe$Fresh",
+      "include_methods": [
+        "addBonus(Lorg/spongepowered/asm/mixin/injection/callback/CallbackInfoReturnable;)V"
+      ],
+      "target_methods": { "number()I": "renamed()I" }
+    }
+  ]
+}
+```
+
+1. MixinPlugin.getMixins 在准备阶段查找已有的源 IMixinInfo。跳过共享黑名单、源未启用、已声明该目标、找不到目标类或加载跟踪器已报告目标加载的情况。显式声明的新目标加入影响索引，仍要求是普通类。每个源和目标组合只能有一条规则。
+2. include_methods 用源字节码的方法名和完整描述符选定方法。ASM 递归收集直接调用、方法句柄和 invokedynamic 参数引用的自身方法、Shadow 和常量字段。新类保留源优先级，重写自身类型和 @Mixin 目标。源类须直接继承 Object，不支持接口、嵌套宿主、构造器或需要运行初始化代码的字段。反射字符串及其他类的访问权限需要规则作者检查。
+3. 可选的 target_methods 将注入器 method 数组里的原始选择器替换成新目标的运行时完整方法签名。映射未命中或目的方法不存在时跳过该条规则。生成类使用宿主插件，生成后的验证和注入失败仍按宿主配置的 require 处理。
+4. 注册依赖 Mixin 0.8.5 的 Config.allConfigs、MixinConfig.mixins、service、refMapper 和 getReferenceMapper。仅包装宿主配置的字节码和引用查询。Mixin 自行准备、校验和应用新类。运行时不会改写原模组 Jar 或全局类加载器。反射入口不可用时记录警告并停止生成。
+
+测试先加载新目标，再加载原目标，分别断言生成类的配置、名称、独立目标、私有辅助方法、无关方法过滤和原回调行为。自动模式得到 42，排除、关闭、手动快照和回放模式保留新目标原值 7。
+
+### 生成类自动沿用第三方 refmap
+
+generated_mixins 无需额外配置。注册时从源配置取得实际 IReferenceMapper，记录生成类名、源 Mixin 内部名和 target_methods 的运行时签名。CompanionRefmap 对生成类使用原始类名查询源映射器，保留运行时包装和显式 remapWithContext 查询。宿主自己的类仍由原宿主映射器处理。显式指定的运行时签名原样返回，避免二次改名。源映射器找不到的引用不会再套用宿主映射。
+
+该机制覆盖通过 Mixin 引用映射器解析的选择器，不改写普通字节码，也不会猜测新目标的成员名。源映射后的 owner、描述符和注入点仍须适用于新目标。跨配置测试使用两个 refmap，验证 @ModifyArg 的 method 和 @At.target 同时改名、上下文切换、显式签名优先、未知引用保留及宿主同名引用隔离。
+
+### Synthetic instanceof
+
+私有 ModifyExpressionValue 或 Redirect 指向的唯一布尔调用消失时，VM_INSTANCEOF 比较参数槽、可选 getter、分支方向和两侧最多四条有效指令。只接受唯一 INSTANCEOF。MixinExtras 0.4.1 通过合成的 (Z)Z 方法接收判断结果。Redirect 的实现还必须与新类型检查等价，才会改为直接返回判断结果。自定义切片、多目标方法、异常区、重复候选和参数重写都会跳过该修复。
+
+独立 JVM 测试分别验证同类型改名、装箱字段的读写、跨类静态字段、参数和返回类型变化。自动与回放模式在转换前移除测试目标的旧字段和旧方法签名，确认旧接口确实通过新成员执行。禁用和排除模式使用原始类作为对照。
+
+### 第三方普通类的全局字节码迁移
+
+构建时将同一份 vulkanmod_mixin_compat.json 复制到外层 Jar 的 glredirect 目录。外层 [MigrationRules](../GLRedirectService/src/service/java/net/vulkanmod/glredirect/MigrationRules.java) 使用服务层 JSON 解析器。扫描器分别收集 GL 候选和类型候选，无 GL 引用的类也能被选中。只处理启用外层服务的 Vulkan 客户端。关闭 vulkanmod.mixinCompat.auto 时跳过普通类迁移。沿用模组 ID、包名前缀和 GL 注入点保护，跳过 Mixin 类及 VulkanMod 自身。
+
+1. global_types、member_mappings 和顶层 type_adapters 用于普通类对外部公共成员的访问。读取已发现模组的类头，按所有者和完整描述符验证声明。显式映射优先。同名自动迁移要求旧声明缺失、新声明存在。支持字段读写、静态、虚方法和接口调用。构造器、特殊调用、final 写入、方法参数数量变化不走该路径。
+2. [ClassMigration](../GLRedirectService/src/service/java/net/vulkanmod/glredirect/ClassMigration.java) 生成当前类的静态桥接方法，在边界适配字段值、参数和返回值。原调用方的操作数类型保持不变。直接指令、LDC 方法句柄、invokedynamic 引导参数及嵌套 ConstantDynamic 复用桥接。外部适配器应当是公开可访问的单参数静态方法。
+3. 仅在新旧类兼容且确实需要改变公开签名时配置 class_relocations，例如 `{"class_relocations":{"example.old.Buffer":"example.next.Buffer"}}`。ASM ClassRemapper 会迁移描述符、泛型签名、栈帧、注解类型、类型指令及方法句柄。不会重命名旧类定义、改写反射字符串或搬运资源文件。请核对所有调用方是否都能使用新签名，尤其是被排除的模组。目标类需存在，禁止链式重定位。成员签名冲突时放弃该类的改写。
+
+这些规则默认留空。普通类迁移可单独运行 Gradle 任务 `:GLRedirectService:verifyClassMigration` 检查目录和 Jar 扫描、后端开关、共享排除、Lambda 方法引用、静态及实例字段、同名成员类型变化和整类重定位。
+
+### MixinExtras 注入点修复与注入器转换
+
+[ExtraInjectors](../src/main/java/net/vulkanmod/integration/mixincompat/ExtraInjectors.java) 在单目标类的 preApply 阶段读取原注解，在 Mixin 选择 InjectionInfo 之前完成注入器转换。共享排除、影响索引和手动快照条件与成员迁移一致。注入点序号在 PREINJECT 阶段根据合并后的目标方法计算。
+
+| 注入器 | 自动处理范围 |
+|---|---|
+| @ModifyExpressionValue | 显式 ordinal 的 INVOKE，调用返回类型须与原回调兼容 |
+| @ModifyReturnValue | 显式 ordinal 的 RETURN，包括目标方法新增提前返回的情况 |
+| @WrapWithCondition | 原版和 v2 注解的 INVOKE 序号，保留原布尔回调 |
+| @WrapMethod | 从回调末尾的 Operation 及其余参数还原目标描述符，收窄重载选择器。可用 member_mappings 指定同签名方法的改名 |
+
+前三种复用切片边界、调用上下文和操作数来源分析。多个方法必须对同一 @At 得到一致的新序号，任意一处不确定就不提交整组序号修改。回放模式还核对保存的 dirty 快照与现场。暂不处理带额外参数注解、偏移、自定义 @At 参数或缺少显式 ordinal 的常规回调。
+
+自动转换要求 @ModifyVariable 使用显式 index、同型单参数回调，各目标方法都能在基线中找到唯一匹配位置。
+
+- INVOKE 向后偏移两条指令，且调用之后紧接同类型、同槽位的 STORE 时，改写为 @ModifyExpressionValue。原调用结果在写入前传给回调，槽位改变不再影响捕获。
+- RETURN 向前偏移一条指令，且唯一返回点前直接 LOAD 指定槽位时，改写为 @ModifyReturnValue。含异常处理区的目标方法跳过此转换。
+
+保留 method、remap、require、expect 和 allow。两种转换均从 ordinal 0 开始，避免新增位置让回调重复执行。与既有的 Redirect 转 WrapOperation、返回包装变量转 ModifyArg 分别匹配。未提供任意两种注入器的互转。
 
 ### 对象追踪和回调捕获
 
@@ -138,7 +337,7 @@ $env:GRADLE_USER_HOME = 'D:\document\dev\gradle\.gradle'
 | kind | 依据 | 运行时处理 |
 |---|---|---|
 | ORDINAL | 相同调用或返回点数量变化，双向唯一匹配且输入一致 | 仅更新显式指定的 ordinal |
-| INHERITED | 原调用消失，唯一的新虚方法或接口调用拥有相同名称和描述符，快照能证明新 owner 继承原 owner | 更新调用目标 |
+| INHERITED | 原调用消失，唯一的新虚方法或接口调用拥有相同名称和描述符，快照能证明两个 owner 解析到同一非私有实例声明 | 更新调用目标 |
 | REPLACEMENT | 精确上下文或两个唯一相邻调用之间发现替代项 | 只供审核 |
 | AMBIGUOUS / MISSING | 上下文重复、输入不确定、找不到对应指令或方法 | 不改写 |
 
@@ -179,7 +378,7 @@ verifyMixinCompat 包含离线 ASM 断言及五个独立 JVM 的 Mixin 和 Mixin
 | fixes/MethodUpgrader | 调用目标变化只分派 ModifyArgs 和 WrapOperation。后者构造新参数列表时预置实例接收者 | 不能套用到静态 GLFW 调用。局部变量升级也只处理特定参数化场景 |
 | transformer/dynamic/DynamicInjectorOrdinalPatch | 只接收 Inject、ModifyVariable。调用或返回点数量变化时，按上下文寻找唯一候选 | 已接入离线及按需分析，重复片段和无匹配均不自动改写 |
 | transformer/dynamic/DynamicLVTPatch、MethodContextImpl | 依赖 FabricUtil 和带整数兼容级别的 Locals.getLocalsAt | Forge Mixin 0.8.5 的 API 不同。已用 ASM 局部变量表实现受限的 @ModifyVariable 槽位和序号迁移 |
-| transformer/ModifyRedirectToWrapper | 分析原 handler 指令与参数使用，无法识别会跳过 | 已接入同签名直接调用的转换，保留已求值实参和副作用 |
+| transformer/ModifyRedirectToWrapper | 分析原 handler 指令与参数使用，无法识别会跳过 | 同签名直接转换，跨目标调用按显式规则适配接收者、参数和返回类型 |
 | transformer/DisableMixin、ExtractMixin、SplitMixinTransform | 前者删除整个方法，跨类提取涉及字段、lambda 和新类注册 | 不放进首版。删除注解和删除方法的后果不同 |
 | runtime、plugin | 前者提供专用 instanceof 注入器，后者做构建期差异分析 | 无需随 VulkanMod 发布 |
 

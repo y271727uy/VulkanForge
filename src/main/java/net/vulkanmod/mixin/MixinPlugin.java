@@ -45,7 +45,7 @@ public class MixinPlugin implements IMixinConfigPlugin {
         boolean client = FMLLoader.getDist() == Dist.CLIENT;
         if (!this.openGlBackend && client) {
             OpenGlOnlyMixinGate.register();
-            MixinCompat.register();
+            MixinCompat.register(this::shouldApplyMixin);
             if (fabricRendererBridge()) {
                 OpenGlOnlyMixinGate.registerFabricRendererBridge();
             }
