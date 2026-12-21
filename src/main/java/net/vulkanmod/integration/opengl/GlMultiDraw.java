@@ -142,6 +142,17 @@ public final class GlMultiDraw {
         }
     }
 
+    public static void elementsIndirectCount(int mode,int type,long indirect,long offset,int max,int stride) {
+        var counter = net.vulkanmod.gl.VkGlBuffer.getParameterBuffer();
+        if (max < 0 || offset < 0 || (offset & 3) != 0) { error(GlCompatErrors.GL_INVALID_VALUE); return; }
+        if (counter == null || offset > counter.byteSize() - 4L) { error(GlCompatErrors.GL_INVALID_OPERATION); return; }
+        var view = counter.vertexView(offset,4);
+        if (view == null) return;
+        int count = view.order(java.nio.ByteOrder.nativeOrder()).getInt(0);
+        if (count < 0) { error(GlCompatErrors.GL_INVALID_VALUE); return; }
+        elementsIndirect(mode,type,indirect,Math.min(max,count),stride);
+    }
+
     public static void elementsIndirect(int mode, int type, long indirect, int drawCount, int stride) {
         int indexBytes = switch (type) { case 0x1401 -> 1; case 0x1403 -> 2; case 0x1405 -> 4; default -> 0; };
         if (indexBytes == 0) { error(GlCompatErrors.GL_INVALID_ENUM); return; }

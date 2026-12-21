@@ -15,7 +15,7 @@ import java.nio.LongBuffer;
 import java.nio.ShortBuffer;
 import java.nio.DoubleBuffer;
 
-/** Render-thread-owned CPU buffer stores. No supported operation writes these buffers on the GPU. */
+/** Render-thread-owned CPU buffer stores. Synchronous compute transfers results back into these stores. */
 public class VkGlBuffer {
     private static int ID_COUNTER = 1;
     private static final Int2ReferenceOpenHashMap<VkGlBuffer> map = new Int2ReferenceOpenHashMap<>();
@@ -27,6 +27,11 @@ public class VkGlBuffer {
     /** GL_DRAW_INDIRECT_BUFFER (GL 4.0): source of Draw*Indirect commands, read on the CPU at draw time. */
     public static final int DRAW_INDIRECT_BUFFER = 0x8F3F;
     private record UniformBinding(VkGlBuffer buffer, long offset, long size, boolean wholeStore) { }
+    public static final int SHADER_STORAGE_BUFFER = 0x90D2;
+    private static final int PARAMETER_BUFFER = 0x80EE;
+    private static VkGlBuffer parameterBound;
+    private static VkGlBuffer storageBound;
+    private static final UniformBinding[] storageBindings = new UniformBinding[16];
     private static final UniformBinding[] uniformBindings = new UniformBinding[GlBufferLimits.UNIFORM_BUFFER_BINDINGS];
 
     final int id;
@@ -254,6 +259,8 @@ public class VkGlBuffer {
             case GL32.GL_COPY_READ_BUFFER -> copyReadBufferBound = buffer;
             case GL32.GL_COPY_WRITE_BUFFER -> copyWriteBufferBound = buffer;
             case TEXTURE_BUFFER -> textureBufferBound = buffer;
+            case PARAMETER_BUFFER -> parameterBound = buffer;
+            case SHADER_STORAGE_BUFFER -> storageBound = buffer;
             case DRAW_INDIRECT_BUFFER -> drawIndirectBufferBound = buffer;
         }
     }
@@ -263,7 +270,7 @@ public class VkGlBuffer {
         if (!validIndexedTarget(target, index)) return;
         VkGlBuffer object = namedBuffer(buffer);
         if (buffer != 0 && object == null) return;
-        uniformBindings[index] = object == null ? null : new UniformBinding(object, 0, 0, true);
+        bindings(target)[index] = object == null ? null : new UniformBinding(object, 0, 0, true);
         bind(target, object);
     }
 
@@ -274,17 +281,25 @@ public class VkGlBuffer {
         if (buffer != 0 && object == null) return;
         // GL ignores offset/size when unbinding name zero.
         if (object != null && (offset < 0 || size <= 0
-                || offset % GlBufferLimits.UNIFORM_BUFFER_OFFSET_ALIGNMENT != 0
+                || offset % (target == SHADER_STORAGE_BUFFER ? 16 : GlBufferLimits.UNIFORM_BUFFER_OFFSET_ALIGNMENT) != 0
                 || !within(offset, size, object.size()))) {
             error(GlCompatErrors.GL_INVALID_VALUE); return;
         }
-        uniformBindings[index] = object == null ? null : new UniformBinding(object, offset, size, false);
+        bindings(target)[index] = object == null ? null : new UniformBinding(object, offset, size, false);
         bind(target, object);
     }
 
+    private static UniformBinding[] bindings(int target) {
+        return target == SHADER_STORAGE_BUFFER ? storageBindings : uniformBindings;
+    }
+    public static VkGlBuffer getParameterBuffer() { return parameterBound; }
+    public static int getParameterBufferBinding() { return parameterBound == null ? 0 : parameterBound.id; }
+    public static int getStorageBufferBinding() { return storageBound == null ? 0 : storageBound.id; }
+    public static int storageBindingCount() { return storageBindings.length; }
+
     private static boolean validIndexedTarget(int target, int index) {
-        if (target != GL32.GL_UNIFORM_BUFFER) { error(GlCompatErrors.GL_INVALID_ENUM); return false; }
-        if (index < 0 || index >= uniformBindings.length) { error(GlCompatErrors.GL_INVALID_VALUE); return false; }
+        if (target != GL32.GL_UNIFORM_BUFFER && target != SHADER_STORAGE_BUFFER) { error(GlCompatErrors.GL_INVALID_ENUM); return false; }
+        if (index < 0 || index >= bindings(target).length) { error(GlCompatErrors.GL_INVALID_VALUE); return false; }
         return true;
     }
 
@@ -305,6 +320,12 @@ public class VkGlBuffer {
 
     public record UniformBindingInfo(int buffer, long offset, long size) { }
     public static UniformBindingInfo getUniformBindingInfo(int index) {
+        return indexedInfo(uniformBindings, index);
+    }
+    public static UniformBindingInfo getStorageBindingInfo(int index) {
+        return indexedInfo(storageBindings, index);
+    }
+    private static UniformBindingInfo indexedInfo(UniformBinding[] uniformBindings, int index) {
         if (index < 0 || index >= uniformBindings.length) { error(GlCompatErrors.GL_INVALID_VALUE); return null; }
         UniformBinding binding = uniformBindings[index];
         if (binding == null) return new UniformBindingInfo(0, 0L, 0L);
@@ -990,6 +1011,10 @@ public class VkGlBuffer {
         if (copyReadBufferBound == buffer) bind(GL32.GL_COPY_READ_BUFFER, null);
         if (copyWriteBufferBound == buffer) bind(GL32.GL_COPY_WRITE_BUFFER, null);
         if (textureBufferBound == buffer) bind(TEXTURE_BUFFER, null);
+        if (parameterBound == buffer) parameterBound = null;
+        if (storageBound == buffer) storageBound = null;
+        for (int i = 0; i < storageBindings.length; i++)
+            if (storageBindings[i] != null && storageBindings[i].buffer == buffer) storageBindings[i] = null;
         if (drawIndirectBufferBound == buffer) bind(DRAW_INDIRECT_BUFFER, null);
         for (int i = 0; i < uniformBindings.length; i++)
             if (uniformBindings[i] != null && uniformBindings[i].buffer == buffer) uniformBindings[i] = null;
@@ -1008,7 +1033,7 @@ public class VkGlBuffer {
                 || target == GL32.GL_PIXEL_PACK_BUFFER || target == GL32.GL_PIXEL_UNPACK_BUFFER
                 || target == GL32.GL_UNIFORM_BUFFER || target == GL32.GL_COPY_READ_BUFFER
                 || target == GL32.GL_COPY_WRITE_BUFFER || target == TEXTURE_BUFFER
-                || target == DRAW_INDIRECT_BUFFER) return true;
+                || target == DRAW_INDIRECT_BUFFER || target == PARAMETER_BUFFER || target == SHADER_STORAGE_BUFFER) return true;
         error(GlCompatErrors.GL_INVALID_ENUM); return false;
     }
 
@@ -1028,6 +1053,8 @@ public class VkGlBuffer {
             case GL32.GL_COPY_READ_BUFFER -> copyReadBufferBound;
             case GL32.GL_COPY_WRITE_BUFFER -> copyWriteBufferBound;
             case TEXTURE_BUFFER -> textureBufferBound;
+            case PARAMETER_BUFFER -> parameterBound;
+            case SHADER_STORAGE_BUFFER -> storageBound;
             case DRAW_INDIRECT_BUFFER -> drawIndirectBufferBound;
             case NAMED -> named;
             default -> null;

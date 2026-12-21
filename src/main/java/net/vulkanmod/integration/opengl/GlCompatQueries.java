@@ -54,6 +54,14 @@ public final class GlCompatQueries {
             case 0x8C2D:return ints(GlTexelBuffers.dataStoreBinding()); // GL_TEXTURE_BUFFER_DATA_STORE_BINDING
             case 0x88ED:return ints(VkGlBuffer.getPixelPackBufferBinding());
             case 0x88EF:return ints(VkGlBuffer.getPixelUnpackBufferBinding());
+            case 0x80EF:return ints(VkGlBuffer.getParameterBufferBinding());
+            case 0x8F43:return ints(VkGlBuffer.getDrawIndirectBufferBinding());
+            case 0x90D3:return ints(VkGlBuffer.getStorageBufferBinding());
+            case 0x90EB:return ints(net.vulkanmod.vulkan.device.DeviceManager.deviceProperties.limits().maxComputeWorkGroupInvocations());
+            case 0x90DE:return ints(Integer.toUnsignedLong(net.vulkanmod.vulkan.device.DeviceManager.deviceProperties.limits().maxStorageBufferRange()));
+            case 0x90DD:return ints(VkGlBuffer.storageBindingCount());
+            case 0x90DF:return ints(16);
+            case 0x8F38:return ints(GlCompute.IMAGES);
             case 0x8A28:return ints(VkGlBuffer.getUniformBufferBinding());
             case 0x8A2F:return ints(VkGlBuffer.getUniformBufferBindingCount());
             case 0x8A34:return ints(GlBufferLimits.UNIFORM_BUFFER_OFFSET_ALIGNMENT);
@@ -143,6 +151,15 @@ public final class GlCompatQueries {
             case 0x8E52:
                 if(index<0||index>=GlSmallState.SAMPLE_MASK_WORDS){error(GlCompatErrors.GL_INVALID_VALUE);return null;}
                 return GlQueryValues.unsignedIntegers(s.sampleMask(index));
+            case 0x8F3A,0x8F3B,0x8F3C,0x8F3D,0x8F3E,0x906E:
+                return ints(GlCompute.imageParameter(index,pname));
+            case 0x91BE,0x91BF:
+                if(index<0||index>=3){error(GlCompatErrors.GL_INVALID_VALUE);return null;}
+                var limits=net.vulkanmod.vulkan.device.DeviceManager.deviceProperties.limits();
+                return ints(pname==0x91BE?limits.maxComputeWorkGroupCount(index):limits.maxComputeWorkGroupSize(index));
+            case 0x90D3,0x90D4,0x90D5:
+                var ssbo=VkGlBuffer.getStorageBindingInfo(index);if(ssbo==null)return null;
+                return ints(pname==0x90D3?Integer.toUnsignedLong(ssbo.buffer()):pname==0x90D4?ssbo.offset():ssbo.size());
             case 0x8A28,0x8A29,0x8A2A:
                 var b=VkGlBuffer.getUniformBindingInfo(index);if(b==null)return null;
                 return ints(pname==0x8A28?Integer.toUnsignedLong(b.buffer()):pname==0x8A29?b.offset():b.size());

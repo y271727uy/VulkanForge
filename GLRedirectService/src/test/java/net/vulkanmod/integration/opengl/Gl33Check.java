@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.jar.JarFile;
 import net.vulkanmod.glredirect.*;
+import net.vulkanmod.gl.VkGlBuffer;
 import org.objectweb.asm.*;
 import org.objectweb.asm.tree.*;
 import static org.objectweb.asm.Opcodes.*;
@@ -318,9 +319,64 @@ public final class Gl33Check extends ClassLoader {
         check(!GlCoreFunctions.glIsVertexArray(vao), "VAO deletion");
         System.out.println("Fog validation, ARB/core target equality, VAO lifecycle and 64-bit integer attribute OK");
     }
+    private static void storageBindings() {
+        int ssbo=GlCoreFunctions.glGenBuffers(), ubo=GlCoreFunctions.glGenBuffers();
+        int target=VkGlBuffer.SHADER_STORAGE_BUFFER;
+        try {
+            GlCoreFunctions.glBindBuffer(target,ssbo);
+            GlCoreFunctions.nglBufferStorage(target,128,0L,0x41);
+            var view=GlCoreFunctions.glMapBufferRange(target,0,128,0x41);
+            check(view!=null && view.isReadOnly(),"persistent read mapping");
+            GlCoreFunctions.glBindBufferBase(0x8A11,0,ubo);
+            GlCoreFunctions.glBindBufferRange(target,0,ssbo,16,32);
+            var range=VkGlBuffer.getStorageBindingInfo(0);
+            check(range.buffer()==ssbo && range.offset()==16 && range.size()==32,"storage range");
+            check(VkGlBuffer.getUniformBindingInfo(0).buffer()==ubo,"independent binding namespaces");
+            VkGlBuffer.getBuffer(ssbo).getData().put(16,(byte)7);
+            check(view.get(16)==7,"persistent store visibility");
+        } finally {
+            GlCoreFunctions.glDeleteBuffers(ssbo);
+            GlCoreFunctions.glDeleteBuffers(ubo);
+        }
+        check(VkGlBuffer.getStorageBufferBinding()==0 && VkGlBuffer.getStorageBindingInfo(0).buffer()==0,
+                "storage bindings cleared on deletion");
+        System.out.println("Persistent SSBO mapping, indexed ranges and deletion OK");
+    }
+
+    private static void computeSites(GlRedirectRules rules) throws Exception {
+        var rewriter=new GlCallRewriter(rules);
+        var sites=List.of(
+                new Site("GL45","glMemoryBarrier","(I)V"),
+                new Site("GL45","nglBufferStorage","(IJJI)V"),
+                new Site("GL45","glMapBufferRange","(IJJI)Ljava/nio/ByteBuffer;"),
+                new Site("GL43","glDispatchCompute","(III)V"),
+                new Site("GL42","glBindImageTexture","(IIIZIII)V"),
+                new Site("GL43","glGetProgramInterfacei","(III)I"),
+                new Site("GL43","glGetProgramResourceName","(IIII)Ljava/lang/String;"),
+                new Site("GL43","glGetProgramResourceiv","(IIILjava/nio/IntBuffer;Ljava/nio/IntBuffer;Ljava/nio/IntBuffer;)V"),
+                new Site("GL46C","nglMultiDrawElementsIndirectCount","(IIJJII)V"),
+                new Site("ARBIndirectParameters","nglMultiDrawElementsIndirectCountARB","(IIJJII)V"),
+                new Site("GL45","glGetTextureLevelParameteriv","(III[I)V"),
+                new Site("GL45","glGetTextureParameteriv","(II[I)V"),
+                new Site("EXTDirectStateAccess","glGetTextureLevelParameterivEXT","(IIII[I)V"),
+                new Site("EXTDirectStateAccess","glGetTextureParameterivEXT","(III[I)V"));
+        var node=new ClassNode();
+        var method=new MethodNode(ACC_STATIC,"test","()V",null,null);
+        node.methods.add(method);
+        for(var site:sites) {
+            method.visitMethodInsn(INVOKESTATIC,site.path(),site.name,site.desc,false);
+            MethodHandles.publicLookup().findStatic(GlCallsiteDispatch.class,site.name,
+                    MethodType.fromMethodDescriptorString(site.desc, Gl33Check.class.getClassLoader()));
+        }
+        var result=rewriter.rewrite(node);
+        check(result.outcome()==REWRITTEN && result.direct()==sites.size(),result);
+        System.out.println("Compute, buffer, query and indirect dispatch linkage OK");
+    }
+
     public static void main(String[] args) throws Exception {
         var old = baseline(sites);
         var now = GlRedirectRules.loadBundled();
+        computeSites(now);
         var c = fixture(false);
         var before = new GlCallRewriter(old).rewrite(c);
         check(before.outcome() == INCOMPLETE && before.unmapped() == 8, before);
@@ -344,6 +400,7 @@ public final class Gl33Check extends ClassLoader {
         outputChecks(now, args.length == 0 ? null : args[0]);
         debugChecks(now);
         stateChecks(now);
+        storageBindings();
         if (args.length > 0) {
             dh(args[0], baseline(debugSites), now);
             net.vulkanmod.integration.opengl.shader.DhShaderCheck.verify(args[0]);

@@ -555,18 +555,18 @@ final class GlProgramCompiler implements AutoCloseable {
                 .append("return mix(c/12.92,pow((c+0.055)/1.055,vec3(2.4)),step(vec3(0.04045),c));}\n");
         epilogue.append(body);
     }
-    private static int align(int value,int alignment) {return (value+alignment-1)/alignment*alignment;}
-    private static int columns(String type){return type.matches("mat[234](?:x[234])?")?type.charAt(3)-'0':0;}
-    private static int rows(String type){int c=columns(type);return c==0?(type.matches("[biu]?vec[234]")?type.charAt(type.length()-1)-'0':1):type.length()>4?type.charAt(5)-'0':c;}
-    private static int dimension(String type){int c=columns(type);return c==rows(type)?c:0;}
-    private static int components(String type) {
+    static int align(int value,int alignment) {return (value+alignment-1)/alignment*alignment;}
+    static int columns(String type){return type.matches("mat[234](?:x[234])?")?type.charAt(3)-'0':0;}
+    static int rows(String type){int c=columns(type);return c==0?(type.matches("[biu]?vec[234]")?type.charAt(type.length()-1)-'0':1):type.length()>4?type.charAt(5)-'0':c;}
+    static int dimension(String type){int c=columns(type);return c==rows(type)?c:0;}
+    static int components(String type) {
         int c=columns(type);if(c>0)return c*rows(type);
         if(type.matches("[biu]?vec[234]"))return type.charAt(type.length()-1)-'0';
         if(Set.of("float","int","uint","bool").contains(type)||GlSamplerType.fromGlsl(type)!=null)return 1;
         throw new Failure("unsupported uniform/interface type: "+type);
     }
-    private static boolean integer(String type){return type.equals("int")||type.equals("uint")||type.equals("bool")||type.startsWith("ivec")||type.startsWith("uvec")||type.startsWith("bvec");}
-    private static int alignment(String type){int c=columns(type),n=components(type);return c>0||n>=3?16:n==2?8:4;}
+    static boolean integer(String type){return type.equals("int")||type.equals("uint")||type.equals("bool")||type.startsWith("ivec")||type.startsWith("uvec")||type.startsWith("bvec");}
+    static int alignment(String type){int c=columns(type),n=components(type);return c>0||n>=3?16:n==2?8:4;}
     private static int locationWidth(Declaration d){return (columns(d.type)>0?columns(d.type):1)*d.count;}
     private static int[] nativeDefaults(Declaration d,Map<String,GlProgramReflection.Initial> vertex,Map<String,GlProgramReflection.Initial> fragment) {
         var vi=vertex.get(d.name);var fi=fragment.get(d.name);

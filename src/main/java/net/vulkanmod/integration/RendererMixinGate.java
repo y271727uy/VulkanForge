@@ -15,18 +15,24 @@ import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.TypeInsnNode;
 import org.spongepowered.asm.mixin.Mixins;
-import org.spongepowered.asm.mixin.extensibility.IMixinConfig;
 import org.spongepowered.asm.service.MixinService;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
+
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.Reader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
+import java.util.jar.Manifest;
 import java.util.stream.Stream;
 
 /**
@@ -229,22 +235,47 @@ final class RendererMixinGate {
         if (info == null) return null;
         ModFile file = info.getFile();
         List<String> packages = new ArrayList<>();
-        for (var config : Mixins.getConfigs()) {
-            IMixinConfig mixinConfig = config.getConfig();
-            String pkg = mixinConfig == null ? null : mixinConfig.getMixinPackage();
+        for (String config : mixinConfigs(file)) {
+            String pkg = mixinPackage(file, config);
             if (pkg == null || pkg.isEmpty()) continue;
             if (!pkg.endsWith(".")) pkg += ".";
-            String dir = pkg.substring(0, pkg.length() - 1).replace('.', '/');
-            if (!packages.contains(pkg) && isDirectory(file, dir)) packages.add(pkg);
+            if (!packages.contains(pkg)) packages.add(pkg);
         }
         return new Renderer(modId, file, List.copyOf(packages));
     }
 
-    private static boolean isDirectory(ModFile file, String path) {
-        try {
-            return Files.isDirectory(file.findResource(path));
-        } catch (RuntimeException e) {
-            return false;
+    /**
+     * Mixin config files of a mod: the manifest's MixinConfigs, plus registered configs whose file lives in the jar
+     * (selected configs leave Mixins.getConfigs(), so the manifest is the main source).
+     */
+    private static Set<String> mixinConfigs(ModFile file) {
+        Set<String> configs = new LinkedHashSet<>();
+        try (InputStream in = Files.newInputStream(file.findResource("META-INF/MANIFEST.MF"))) {
+            String value = new Manifest(in).getMainAttributes().getValue("MixinConfigs");
+            if (value != null) {
+                for (String name : value.split(",")) {
+                    if (!name.isBlank()) configs.add(name.trim());
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            LOGGER.debug("VULKANMOD_RENDERER_GATE no manifest in {}", file.getFileName(), e);
+        }
+        for (var config : Mixins.getConfigs()) {
+            String name = config.getName();
+            if (name != null && exists(file, name)) configs.add(name);
+        }
+        return configs;
+    }
+
+    private static String mixinPackage(ModFile file, String config) {
+        try (Reader reader = Files.newBufferedReader(file.findResource(config))) {
+            JsonElement root = JsonParser.parseReader(reader);
+            if (!root.isJsonObject()) return null;
+            JsonElement pkg = root.getAsJsonObject().get("package");
+            return pkg != null && pkg.isJsonPrimitive() ? pkg.getAsString() : null;
+        } catch (IOException | RuntimeException e) {
+            LOGGER.warn("VULKANMOD_RENDERER_GATE cannot read {} in {}", config, file.getFileName(), e);
+            return null;
         }
     }
 
@@ -253,6 +284,7 @@ final class RendererMixinGate {
         if (renderer == null) return;
         for (String pkg : renderer.mixinPackages()) {
             Path dir = renderer.file().findResource(pkg.substring(0, pkg.length() - 1).replace('.', '/'));
+            if (!Files.exists(dir)) continue;
             try (Stream<Path> walk = Files.walk(dir)) {
                 for (Path path : (Iterable<Path>) walk.filter(p -> p.toString().endsWith(".class"))::iterator) {
                     String relative = dir.relativize(path).toString().replace('\\', '/');

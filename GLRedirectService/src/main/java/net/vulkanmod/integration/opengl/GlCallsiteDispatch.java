@@ -18,7 +18,7 @@ public final class GlCallsiteDispatch {
     private static final Counters STATUS = new Counters();
     private static final Counters SCISSOR = new Counters();
 
-    private static final java.util.Map<String, Counters> SERVICE_COUNTERS = java.util.Map.ofEntries(
+    private static final java.util.Map<String, Counters> SERVICE_COUNTERS = java.util.Map.<String, Counters>ofEntries(
             java.util.Map.entry("glEnable", new Counters()),
             java.util.Map.entry("glDisable", new Counters()),
             java.util.Map.entry("glLogicOp", new Counters()),
@@ -56,6 +56,18 @@ public final class GlCallsiteDispatch {
             java.util.Map.entry("glBeginQuery", new Counters()),
             java.util.Map.entry("glBindAttribLocation", new Counters()),
             java.util.Map.entry("glBindBuffer", new Counters()),
+            java.util.Map.entry("glMemoryBarrier", new Counters()),
+            java.util.Map.entry("glDispatchCompute", new Counters()),
+            java.util.Map.entry("glBindImageTexture", new Counters()),
+            java.util.Map.entry("glGetProgramInterfacei", new Counters()),
+            java.util.Map.entry("glGetProgramResourceName", new Counters()),
+            java.util.Map.entry("glGetProgramResourceiv", new Counters()),
+            java.util.Map.entry("nglMultiDrawElementsIndirectCount", new Counters()),
+            java.util.Map.entry("nglMultiDrawElementsIndirectCountARB", new Counters()),
+            java.util.Map.entry("glGetTextureLevelParameteriv", new Counters()),
+            java.util.Map.entry("glGetTextureParameteriv", new Counters()),
+            java.util.Map.entry("glGetTextureLevelParameterivEXT", new Counters()),
+            java.util.Map.entry("glGetTextureParameterivEXT", new Counters()),
             java.util.Map.entry("glBindBufferBase", new Counters()),
             java.util.Map.entry("glBindBufferRange", new Counters()),
             java.util.Map.entry("glBindFragDataLocation", new Counters()),
@@ -2790,6 +2802,62 @@ public final class GlCallsiteDispatch {
 
     public static void glGetBufferSubData(int target, long offset, double[] data) {
         runService("glGetBufferSubData", () -> GlCoreFunctions.glGetBufferSubData(target, offset, data));
+    }
+
+    public static void glMemoryBarrier(int p0) {
+        runService("glMemoryBarrier", () -> GlCompute.barrier(p0));
+    }
+
+    public static void glDispatchCompute(int p0, int p1, int p2) {
+        runService("glDispatchCompute", () -> GlCompute.dispatch(p0, p1, p2));
+    }
+
+    public static void glBindImageTexture(int p0, int p1, int p2, boolean p3, int p4, int p5, int p6) {
+        runService("glBindImageTexture", () -> GlCompute.bindImage(p0, p1, p2, p3, p4, p5, p6));
+    }
+
+    public static int glGetProgramInterfacei(int p0, int p1, int p2) {
+        return callService("glGetProgramInterfacei", () -> GlResources.query(p0, p1, p2));
+    }
+
+    public static String glGetProgramResourceName(int p0, int p1, int p2, int p3) {
+        return callService("glGetProgramResourceName", () -> GlResources.name(p0, p1, p2, p3));
+    }
+
+    public static String glGetProgramResourceName(int p0, int p1, int p2) {
+        return callService("glGetProgramResourceName", () -> GlResources.name(p0, p1, p2));
+    }
+
+    public static void glGetProgramResourceiv(int p0, int p1, int p2, java.nio.IntBuffer p3, java.nio.IntBuffer p4, java.nio.IntBuffer p5) {
+        runService("glGetProgramResourceiv", () -> GlResources.properties(p0, p1, p2, p3, p4, p5));
+    }
+
+    public static void glGetProgramResourceiv(int p0, int p1, int p2, int[] p3, int[] p4, int[] p5) {
+        runService("glGetProgramResourceiv", () -> GlResources.properties(p0, p1, p2, p3, p4, p5));
+    }
+
+    public static void nglMultiDrawElementsIndirectCount(int a, int b, long c, long d, int e, int f) {
+        runService("nglMultiDrawElementsIndirectCount", () -> GlMultiDraw.elementsIndirectCount(a,b,c,d,e,f));
+    }
+
+    public static void nglMultiDrawElementsIndirectCountARB(int a, int b, long c, long d, int e, int f) {
+        runService("nglMultiDrawElementsIndirectCountARB", () -> GlMultiDraw.elementsIndirectCount(a,b,c,d,e,f));
+    }
+
+    public static void glGetTextureLevelParameteriv(int a, int b, int c, int[] d) {
+        runService("glGetTextureLevelParameteriv", () -> net.vulkanmod.gl.VkGlTexture.namedTextureLevel(a,0,b,c,d));
+    }
+
+    public static void glGetTextureParameteriv(int a, int b, int[] c) {
+        runService("glGetTextureParameteriv", () -> net.vulkanmod.gl.VkGlTexture.namedTextureParameter(a,0,b,c));
+    }
+
+    public static void glGetTextureLevelParameterivEXT(int a, int b, int c, int d, int[] e) {
+        runService("glGetTextureLevelParameterivEXT", () -> net.vulkanmod.gl.VkGlTexture.namedTextureLevel(a,b,c,d,e));
+    }
+
+    public static void glGetTextureParameterivEXT(int a, int b, int c, int[] d) {
+        runService("glGetTextureParameterivEXT", () -> net.vulkanmod.gl.VkGlTexture.namedTextureParameter(a,b,c,d));
     }
 
     public static void glBindBufferBase(int target, int index, int buffer) {

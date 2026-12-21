@@ -328,6 +328,8 @@ public abstract class DeviceManager {
             // GL 3.2 GL_DEPTH_CLAMP and GL 3.0 gl_ClipDistance.
             deviceFeatures.features().depthClamp(device.availableFeatures.features().depthClamp());
             deviceFeatures.features().shaderClipDistance(device.availableFeatures.features().shaderClipDistance());
+            deviceFeatures.features().shaderStorageImageExtendedFormats(
+                    device.availableFeatures.features().shaderStorageImageExtendedFormats());
             deviceFeatures.features().geometryShader(device.availableFeatures.features().geometryShader());
             deviceFeatures.features().tessellationShader(device.availableFeatures.features().tessellationShader());
             // Preserve independent per-attachment blend state whenever the

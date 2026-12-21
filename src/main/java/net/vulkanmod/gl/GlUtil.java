@@ -65,7 +65,7 @@ public abstract class GlUtil {
 
     public static int vulkanFormat(int glFormat, int type) {
         return switch (glFormat) {
-            case GL30.GL_R16F -> vulkanFormat(glFormat);
+            case GL30.GL_R16F, GL30.GL_R32F -> vulkanFormat(glFormat);
             case GL11.GL_RGBA, GL30.GL_RGBA8, GL11.GL_RGB, GL30.GL_RG, GL11.GL_LUMINANCE_ALPHA ->
                     switch (type) {
                         case GL11.GL_UNSIGNED_BYTE -> VK_FORMAT_R8G8B8A8_UNORM;
@@ -121,6 +121,7 @@ public abstract class GlUtil {
             case VK_FORMAT_R8G8_UNORM -> GL30.GL_RG;
             case VK_FORMAT_R8_UNORM -> GL11.GL_RED;
             case VK_FORMAT_R16_SFLOAT -> GL30.GL_R16F;
+            case VK_FORMAT_R32_SFLOAT -> GL30.GL_R32F;
             case VK_FORMAT_D16_UNORM -> GL14.GL_DEPTH_COMPONENT16;
             case VK_FORMAT_X8_D24_UNORM_PACK32 -> GL30.GL_DEPTH_COMPONENT24;
             case VK_FORMAT_D32_SFLOAT -> GL30.GL_DEPTH_COMPONENT32F;

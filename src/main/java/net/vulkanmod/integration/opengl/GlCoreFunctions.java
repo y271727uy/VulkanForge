@@ -1224,8 +1224,8 @@ public final class GlCoreFunctions {
     public static void glTextureSubImage2D(int texture, int level, int xoffset, int yoffset, int width, int height, int format, int type, long pixels) { unadvertised(); }
     public static void glGenerateTextureMipmap(int texture) { unadvertised(); }
     public static void glGetTextureImage(int texture, int level, int format, int type, int bufSize, long pixels) { unadvertised(); }
-    public static int glGetTextureLevelParameteri(int texture, int level, int pname) { unadvertised(); return 0; }
-    public static int glGetTextureParameteri(int texture, int pname) { unadvertised(); return 0; }
+    public static int glGetTextureLevelParameteri(int texture, int level, int pname) { int[] out=new int[1]; VkGlTexture.namedTextureLevel(texture,0,level,pname,out); return out[0]; }
+    public static int glGetTextureParameteri(int texture, int pname) { int[] out=new int[4]; VkGlTexture.namedTextureParameter(texture,0,pname,out); return out[0]; }
     public static void glBindTextureUnit(int unit, int texture) { unadvertised(); }
     public static int glGetInternalformati(int target, int internalformat, int pname) { unadvertised(); return 0; }
     public static void glGetInternalformativ(int target, int internalformat, int pname, IntBuffer params) { unadvertised(); }

@@ -127,12 +127,14 @@ public final class GlShaderProgramStore implements AutoCloseable {
         public GlProgramReflection.Result reflection() { return reflection; }
     }
     private static final class Shader {
-        final int id,type; String source="",log="",compiledSource; boolean compiled,deleted; int references;
+        final int id,type; GlComputeProgram compute; String source="",log="",compiledSource; boolean compiled,deleted; int references;
         Shader(int id,int type) { this.id=id;this.type=type; }
     }
     private static final class Program {
         final int id; final LinkedHashSet<Shader> attached=new LinkedHashSet<>();
-        String log="";boolean linked,deleted,linkAttempted,validated;Executable executable;
+        String log="";boolean linked,deleted,linkAttempted,validated;Executable executable; GlComputeProgram compute;
+        /** Uniform values of a compute program; kept apart from {@code executable}, which the draw path uses. */
+        Executable computeExecutable;
         GlProgramReflection.Result lastReflection;
         List<Input> lastInputs=List.of();
         int[] lastBlockBindings=new int[0];
@@ -167,12 +169,25 @@ public final class GlShaderProgramStore implements AutoCloseable {
     private Program program(int id) { live();Program p=programs.get(id);if(p==null) throw new ApiException(INVALID_VALUE,"unknown program "+id);return p; }
     private GlProgramCompiler compiler() { if(compiler==null) compiler=new GlProgramCompiler();return compiler; }
     public int createShader(int type) {
-        live();if(type!=0x8B31 && type!=0x8B30) throw new ApiException(INVALID_ENUM,"only vertex/fragment shaders supported");
+        live();if(type!=0x8B31 && type!=0x8B30 && type!=0x91B9) throw new ApiException(INVALID_ENUM,"unsupported shader stage");
         int id=GlObjectNames.allocate();shaders.put(id,new Shader(id,type));count("shaderCreated");return id;
     }
     public void shaderSource(int id,String source) { var s=shader(id);if(source==null) throw new ApiException(INVALID_VALUE,"null source");s.source=source;s.compiled=false;s.compiledSource=null;s.log=""; }
     public void compileShader(int id) {
         var s=shader(id);s.compiled=false;s.compiledSource=null;s.log="";count("shaderCompileAttempts");
+        if (s.type == 0x91B9) {
+            s.compute = null;
+            try {
+                s.compute = GlComputeProgram.compile(s.source);
+                s.compiledSource = s.source;
+                s.compiled = true;
+                count("shaderCompileSuccess");
+            } catch (IllegalArgumentException | net.vulkanmod.vulkan.shader.SPIRVUtils.ShaderCompilationException failure) {
+                s.log = failure.getMessage();
+                count("shaderCompileFailure");
+            }
+            return;
+        }
         try { var result=compiler().validate(s.type,s.source);s.compiledSource=result.source();s.log=result.log();s.compiled=true;count("shaderCompileSuccess");if(result.versionRaised())count("glsl150VersionFloorRetries"); }
         catch(GlUniformBlocks.Failure failure) { s.log=failure.getMessage();count("shaderCompileFailure"); }
     }
@@ -327,6 +342,19 @@ public final class GlShaderProgramStore implements AutoCloseable {
         try {
             for(var s:p.attached) {
                 if(!s.compiled)throw new GlProgramCompiler.Failure("attached shader not compiled: "+s.id);
+                if (s.type == 0x91B9) {
+                    if (p.attached.size()!=1) throw new GlProgramCompiler.Failure("compute must link alone");
+                    invalidateLocations(p);
+                    // Relinking resets uniform values, as in GL.
+                    var computeExecutable=new Executable(id,generation+1,s.compute.linked());generation++;
+                    p.compute=s.compute;
+                    p.executable=null;
+                    p.computeExecutable=computeExecutable;
+                    p.lastReflection=s.compute.linked().reflection();
+                    p.linked=true;
+                    count("programLinkSuccess");
+                    return;
+                }
                 if(s.type==0x8B31) { if(vs!=null)throw new GlProgramCompiler.Failure("multiple vertex shaders unsupported");vs=s; }
                 else { if(fs!=null)throw new GlProgramCompiler.Failure("multiple fragment shaders unsupported");fs=s; }
             }
@@ -337,7 +365,7 @@ public final class GlShaderProgramStore implements AutoCloseable {
             p.lastBlockBindings=linked.blockBindings().stream().mapToInt(Integer::intValue).toArray();
             Executable replacement=new Executable(id,generation+1,linked);
             invalidateLocations(p);
-            p.executable=replacement;generation++;p.log=linked.log();p.linked=true;count("programLinkSuccess");
+            p.compute=null;p.computeExecutable=null;p.executable=replacement;generation++;p.log=linked.log();p.linked=true;count("programLinkSuccess");
         } catch(GlUniformBlocks.Failure failure) { p.log=failure.getMessage();count("programLinkFailure"); }
     }
     private void invalidateLocations(Program p) { for(int id:p.locations.values())locations.remove(id);p.locations.clear(); }
@@ -367,29 +395,41 @@ public final class GlShaderProgramStore implements AutoCloseable {
     public void deleteProgram(int id) { if(id==0)return;var p=program(id);p.deleted=true;if(current!=id)retire(p); }
     private void retire(Program p) { invalidateLocations(p);programs.remove(p.id);net.vulkanmod.integration.opengl.GlDebugState.deleted(0x82E2, p.id);for(var s:p.attached) {s.references--;if(s.deleted&&s.references==0)removeShader(s.id);}p.attached.clear();count("programDeleted"); }
     public void useProgram(int id) {
-        live();if(id!=0) {var p=program(id);if(!p.linked||p.executable==null)throw new ApiException(INVALID_OPERATION,"program not successfully linked");}
+        live();if(id!=0) {var p=program(id);if(!p.linked || (p.executable==null && p.compute==null))throw new ApiException(INVALID_OPERATION,"program not successfully linked");}
         int old=current;current=id;if(old!=id&&old!=0) {var p=programs.get(old);if(p!=null&&p.deleted)retire(p);}
+    }
+    public GlComputeProgram computeProgram(int id) {
+        return program(id).compute;
+    }
+    /** Uniform values and sampler units of a linked compute program, or null. */
+    public Executable computeExecutable(int id) {
+        var p=program(id);return p.linked?p.computeExecutable:null;
+    }
+    private static Executable uniformExecutable(Program p){return p.executable!=null?p.executable:p.computeExecutable;}
+    public List<FragmentOutput> outputs(int id) {
+        var e=reflectionProgram(id).executable;
+        return e==null ? List.of() : e.fragmentOutputs();
     }
     public int currentProgram() { live();return current; }
     public int getUniformLocation(int program,CharSequence name) {
-        validateProgramObject(program);var p=program(program);if(!p.linked||p.executable==null)throw new ApiException(INVALID_OPERATION,"uniform lookup requires linked program");
+        validateProgramObject(program);var p=program(program);var executable=uniformExecutable(p);if(!p.linked||executable==null)throw new ApiException(INVALID_OPERATION,"uniform lookup requires linked program");
         if(name==null)throw new ApiException(INVALID_VALUE,"null uniform name");
         String key=name.toString();if(key.startsWith("gl_"))return -1;int element=0;int bracket=key.indexOf('[');
         if(bracket>=0){if(!key.endsWith("]"))return -1;String raw=key.substring(bracket+1,key.length()-1);if(!raw.matches("0|[1-9][0-9]*"))return -1;
             try{element=Integer.parseInt(raw);}catch(NumberFormatException ignored){return -1;}key=key.substring(0,bracket);}
-        var u=p.executable.uniforms.get(key);if(u==null||element>=u.count()||bracket>=0&&!u.array())return -1;
+        var u=executable.uniforms.get(key);if(u==null||element>=u.count()||bracket>=0&&!u.array())return -1;
         String baseKey=key;String lookup=baseKey+"["+element+"]";
         Integer existing=p.locations.get(lookup);if(existing!=null)return existing;
         long end=(long)nextLocation+u.count();if(end>Integer.MAX_VALUE)throw new ApiException(0x505,"uniform location namespace exhausted");
         int base=nextLocation;nextLocation+=u.count();
-        for(int i=0;i<u.count();i++){int id=base+i;p.locations.put(baseKey+"["+i+"]",id);locations.put(id,new Location(p.executable,u,i));}
+        for(int i=0;i<u.count();i++){int id=base+i;p.locations.put(baseKey+"["+i+"]",id);locations.put(id,new Location(executable,u,i));}
         return base+element;
     }
     private Program reflectionProgram(int id){validateProgramObject(id);var p=program(id);if(!p.linkAttempted)throw new ApiException(INVALID_OPERATION,"program has never been linked");return p;}
     private static List<GlProgramReflection.ActiveUniform> uniforms(Program p){return p.lastReflection==null?List.of():p.lastReflection.uniforms();}
     private static List<GlProgramReflection.Block> reflectedBlocks(Program p){return p.lastReflection==null?List.of():p.lastReflection.blocks();}
     public Executable executableForValidation(int id){validateProgramObject(id);var p=program(id);return p.linked?p.executable:null;}
-    public void recordValidation(int id,boolean valid,String diagnostic){validateProgramObject(id);var p=program(id);p.validated=valid&&p.linked&&p.executable!=null;p.log=diagnostic==null?"":diagnostic;if(!p.validated&&p.log.isEmpty())p.log="Program validation failed";}
+    public void recordValidation(int id,boolean valid,String diagnostic){validateProgramObject(id);var p=program(id);p.validated=valid&&p.linked&&(p.executable!=null||p.compute!=null);p.log=diagnostic==null?"":diagnostic;if(!p.validated&&p.log.isEmpty())p.log="Program validation failed";}
     public ActiveVariable activeAttrib(int id,int index){var p=reflectionProgram(id);if(index<0||index>=p.lastInputs.size())throw new ApiException(INVALID_VALUE,"active attribute index out of range");
         var a=p.lastInputs.get(index);return new ActiveVariable(a.name()+(a.array()?"[0]":""),a.count(),attributeType(a));}
     private static int attributeType(Input a){String type=a.type();int cols=a.columns(),rows=a.componentsPerColumn();if(type.startsWith("mat"))return matrixType(cols,rows);
@@ -418,7 +458,7 @@ public final class GlShaderProgramStore implements AutoCloseable {
         if(p.linked&&p.executable!=null&&index<p.executable.blockBindings.length)p.executable.blockBindings[index]=binding;}
     private Location location(int id) {
         live();if(id==-1)return null;var l=locations.get(id);
-        if(l==null||current==0||programs.get(current)==null||programs.get(current).executable!=l.executable)
+        if(l==null||current==0||programs.get(current)==null||uniformExecutable(programs.get(current))!=l.executable)
             throw new ApiException(INVALID_OPERATION,"stale or foreign uniform location");return l;
     }
     private static GlUniformData.Kind kind(GlProgramCompiler.Uniform u){
@@ -481,8 +521,8 @@ public final class GlShaderProgramStore implements AutoCloseable {
     }
     public void uniformMatrix(int id,int dimension,boolean transpose,FloatBuffer values){GlUniformMatrixFunctions.write(this,id,dimension,transpose,values);}
     private Location readLocation(int program,int id){validateProgramObject(program);var p=program(program);
-        if(!p.linked||p.executable==null)throw new ApiException(INVALID_OPERATION,"uniform read requires successful link");
-        var l=locations.get(id);if(l==null||l.executable!=p.executable)throw new ApiException(INVALID_OPERATION,"invalid uniform read location");return l;}
+        if(!p.linked||uniformExecutable(p)==null)throw new ApiException(INVALID_OPERATION,"uniform read requires successful link");
+        var l=locations.get(id);if(l==null||l.executable!=uniformExecutable(p))throw new ApiException(INVALID_OPERATION,"invalid uniform read location");return l;}
     private int[] readBits(Location l){var u=l.uniform;if(u.sampler()){int[] values=l.executable.samplerUnits.get(u.name());return new int[]{values[l.element]};}
         return GlUniformData.readBits(l.executable.data,u.offset(),u.stride(),l.element,storageColumns(u),rows(u),u.matrixStride(),u.rowMajor());}
     public float[] getUniformFloats(int program,int id){var l=readLocation(program,id);int[] bits=readBits(l);float[] values=new float[bits.length];for(int i=0;i<bits.length;i++)values[i]=GlUniformData.toFloat(bits[i],kind(l.uniform));return values;}

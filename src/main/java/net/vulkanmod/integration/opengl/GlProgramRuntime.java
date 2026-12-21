@@ -28,7 +28,7 @@ public final class GlProgramRuntime {
     private static long draws;
     private static final int MAX_SOURCE_BYTES = 16 * 1024 * 1024;
     private GlProgramRuntime() { }
-    private static GlShaderProgramStore store() {
+    static GlShaderProgramStore store() {
         if (store == null) store = new GlShaderProgramStore();
         return store;
     }
@@ -368,7 +368,19 @@ public final class GlProgramRuntime {
     private static boolean validShader(int shader){try{store().validateShaderObject(shader);return true;}catch(GlShaderProgramStore.ApiException e){VRenderSystem.getCompatState().errors().record(e.errorCode());return false;}}
     private static java.util.function.IntConsumer programErrors(){return VRenderSystem.getCompatState().errors()::record;}
     public static String checkedFullInfoLog(boolean program,int id){try{if(program){store().validateProgramObject(id);return store().getProgramInfoLog(id,Integer.MAX_VALUE);}store().validateShaderObject(id);return store().getShaderInfoLog(id,Integer.MAX_VALUE);}catch(GlShaderProgramStore.ApiException e){programErrors().accept(e.errorCode());return null;}}
-    public static void glValidateProgram(int program){programCall(()->{var executable=store().executableForValidation(program);var result=GlProgramPipelines.validate(store(),executable);store().recordValidation(program,result.valid(),result.log());});}
+    public static void glValidateProgram(int program) {
+        programCall(() -> {
+            var executable=store().executableForValidation(program);
+            var compute=store().computeProgram(program);
+            if (compute!=null) {
+                boolean valid=GlCompute.fitsDevice(compute);
+                store().recordValidation(program,valid,valid ? "" : "Compute layout exceeds device limits");
+                return;
+            }
+            var result=GlProgramPipelines.validate(store(),executable);
+            store().recordValidation(program,result.valid(),result.log());
+        });
+    }
     public static void nglShaderSource(int shader,int count,long strings,long lengths){GlShaderSources.source(()->validShader(shader),v->programMutation(()->store().shaderSource(shader,v)),programErrors(),count,strings,lengths);}
     public static void glShaderSource(int shader,CharSequence value){GlShaderSources.source(()->validShader(shader),v->programMutation(()->store().shaderSource(shader,v)),programErrors(),value);}
     public static void glShaderSource(int shader,CharSequence[] value){GlShaderSources.source(()->validShader(shader),v->programMutation(()->store().shaderSource(shader,v)),programErrors(),value);}
@@ -384,7 +396,7 @@ public final class GlProgramRuntime {
     public static void glGetProgramInfoLog(int id,IntBuffer length,ByteBuffer out){GlProgramLogs.log(()->checkedFullInfoLog(true,id),length,out,programErrors());}
     public static void glGetProgramInfoLog(int id,int[] length,ByteBuffer out){GlProgramLogs.log(()->checkedFullInfoLog(true,id),length,out,programErrors());}
     private static <T> T checkedQuery(java.util.function.Supplier<T> query){try{return query.get();}catch(GlShaderProgramStore.ApiException e){programErrors().accept(e.errorCode());return null;}catch(OutOfMemoryError failure){programErrors().accept(0x505);return null;}}
-    private static void requireLinkedName(int program){if(store().executableForValidation(program)==null)throw new GlShaderProgramStore.ApiException(0x502,"name query requires successfully linked program");}
+    private static void requireLinkedName(int program){if(store().executableForValidation(program)==null&&store().computeExecutable(program)==null)throw new GlShaderProgramStore.ApiException(0x502,"name query requires successfully linked program");}
     private static String linkedName(int program,ByteBuffer name){requireLinkedName(program);return queryName(program,name);}
     private static String linkedName(int program,long name){requireLinkedName(program);return queryName(program,name);}
     private static String blockName(int program,ByteBuffer name){store().getUniformBlockIndex(program,"");return queryName(program,name);}

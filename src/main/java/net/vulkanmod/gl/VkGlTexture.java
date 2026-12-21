@@ -130,6 +130,7 @@ public class VkGlTexture {
     }
 
     public static void glDeleteTextures(int i) {
+        net.vulkanmod.integration.opengl.GlCompute.deleted(i);
         VkGlTexture texture=map.get(i);
         if(texture==null)return;
         var state=VRenderSystem.getCompatState();
@@ -534,6 +535,7 @@ public class VkGlTexture {
                     .setMipLevels(maxLevel + 1)
                     .setFormat(vkFormat)
                     .addUsage(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
+                            | net.vulkanmod.integration.opengl.GlCompute.storageUsage(vkFormat)
                             | VK_IMAGE_USAGE_TRANSFER_SRC_BIT
                             | VK_IMAGE_USAGE_TRANSFER_DST_BIT)
                     .createVulkanImage();
@@ -1045,6 +1047,9 @@ public class VkGlTexture {
     public static boolean getTextureParameteriv(int target,int pname,int[] out,int integerKind) {
         if(!GlTextureObjectState.supportedTarget(target)){compatError(0x500);return false;}
         VkGlTexture t=editable(target);if(t==null)return false;
+        return parameterInts(t,pname,out,integerKind);
+    }
+    private static boolean parameterInts(VkGlTexture t,int pname,int[] out,int integerKind) {
         double[] values=t.objectState.parameter(pname);if(values==null)return false;
         if(out==null||out.length<values.length){compatError(0x501);return false;}
         var sampler=t.samplerParameters();
@@ -1106,6 +1111,31 @@ public class VkGlTexture {
         if(target==GlTextureObjectState.TEXTURE_BUFFER)return net.vulkanmod.integration.opengl.GlTexelBuffers.levelParameter(level,pname);
         if(proxyBase(target)!=0)return proxyLevelParameter(target,level,pname);
         VkGlTexture t=editable(target);if(t==null)return null;
+        return levelValue(t,target,level,pname);
+    }
+
+    public static void namedTextureParameter(int id,int target,int pname,int[] out) {
+        VkGlTexture t=namedForQuery(id,target);
+        if(t!=null) parameterInts(t,pname,out,0);
+    }
+
+    private static VkGlTexture namedForQuery(int id,int target) {
+        VkGlTexture t=getTexture(id);
+        if(t==null || t.objectState.target()==0 || (target!=0 && target!=t.objectState.target())) {
+            compatError(0x502);return null;
+        }
+        return t;
+    }
+
+    public static void namedTextureLevel(int id,int target,int level,int pname,int[] out) {
+        VkGlTexture t=namedForQuery(id,target);
+        if(t==null)return;
+        if(out==null || out.length==0){compatError(0x501);return;}
+        Integer result=levelValue(t,t.objectState.target(),level,pname);
+        if(result!=null)out[0]=result;
+    }
+
+    private static Integer levelValue(VkGlTexture t,int target,int level,int pname) {
         if(!GlTextureObjectState.levelTarget(target)){compatError(0x500);return null;}
         if(level<0||level>30){compatError(0x501);return null;}
         var l=t.objectState.level(target,level);
