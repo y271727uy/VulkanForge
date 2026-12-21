@@ -64,6 +64,7 @@ public class VulkanModForge {
                     modVersion()
             );
             ExtensionBootstrap.initialize(FMLPaths.CONFIGDIR.get());
+            net.vulkanmod.integration.shimmer.ShimmerCompat.init();
             MenuScreens.register(VulkanModMenus.EXAMPLE_MENU.get(), new MenuScreens.ScreenConstructor<net.vulkanmod.inventory.ExampleMenu, ExampleContainerScreen>() {
                 @Override
                 public ExampleContainerScreen create(net.vulkanmod.inventory.ExampleMenu menu, Inventory inventory, Component title) {

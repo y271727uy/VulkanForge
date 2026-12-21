@@ -127,6 +127,9 @@ public class MixinPlugin implements IMixinConfigPlugin {
                 || "net.vulkanmod.mixin.compatibility.EmbeddiumAddonOptionsMixin".equals(mixinClassName)) {
             return isModLoaded(EmbeddiumCompat.MOD_ID);
         }
+        if (mixinClassName.startsWith("net.vulkanmod.mixin.compatibility.shimmer.")) {
+            return isModLoaded("shimmer");
+        }
         if (mixinClassName.startsWith("net.vulkanmod.mixin.compatibility.sdmcore.")) {
             return isModLoaded("sdmcore");
         }

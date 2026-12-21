@@ -132,7 +132,7 @@ public final class StaticMixinAdjusterTest {
                 && index.point(cache, "m_194116_", "INVOKE", call.replace("onChunkLoaded", "m_171649_"))
                 && !index.point(cache, "drop", "INVOKE", call)
                 && !index.method(cache, "unrelated"), "method and anchor isolation");
-        var engine = new StaticMixinAdjuster(config, exclusions, List::of, null, true, index);
+        var engine = new StaticMixinAdjuster(config, exclusions, List::of, null, true, index, null);
         var handler = new MethodNode(0, "handler", HANDLER, null, null);
         var unrelated = fixture("replaceWithPacketData", false);
         check(engine.adjust(List.of(cache), SOURCE, handler, unrelated) == unrelated, "unrelated invocation skipped");

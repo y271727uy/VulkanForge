@@ -45,7 +45,7 @@ final class OverwriteGuard {
     static final String POINT = "VULKANMOD:VM_MERGED";
     private static final Logger LOG = LogManager.getLogger("VulkanModMixinCompat");
     /** Points whose checkPriority already allows merged targets, plus our own. */
-    private static final Set<String> ALLOWED = Set.of("HEAD", "RETURN", "TAIL", LiveSnapshots.RETURN, POINT);
+    private static final Set<String> ALLOWED = Set.of("HEAD", "RETURN", "TAIL", RepairPoints.RETURN, POINT);
     private static final String SHIFT = "Lorg/spongepowered/asm/mixin/injection/At$Shift;";
 
     private OverwriteGuard() {}

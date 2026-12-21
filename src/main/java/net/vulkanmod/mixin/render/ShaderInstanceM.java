@@ -87,6 +87,7 @@ public abstract class ShaderInstanceM implements ShaderMixed {
     @Shadow @Final private Map<String, Object> samplerMap;
     @Shadow @Final private List<String> samplerNames;
     @Shadow @Final private String name;
+    @Shadow @Final private int programId;
     @Shadow @Final private VertexFormat vertexFormat;
     @Shadow @Final private BlendMode blend;
 
@@ -118,7 +119,12 @@ public abstract class ShaderInstanceM implements ShaderMixed {
         this.vulkanmod$isLegacy = false;
 
         String shaderPath = shaderLocation.getPath();
-        boolean preferBundled = VULKANMOD$PREFER_BUNDLED_SHADERS.contains(shaderPath);
+        String[] modSources = this.vulkanmod$modifiedSources(resourceProvider, shaderLocation);
+        // A mod rewrote this core shader's source: the bundled replacement would drop its changes.
+        boolean preferBundled = modSources == null && VULKANMOD$PREFER_BUNDLED_SHADERS.contains(shaderPath);
+        if (modSources != null) {
+            VULKANMOD$LOGGER.info("Shader {} was modified by a mod; building it from its modified source", shaderLocation);
+        }
 
         if (preferBundled && this.vulkanmod$hasBundledPipeline(shaderPath)) {
             try {
@@ -132,7 +138,7 @@ public abstract class ShaderInstanceM implements ShaderMixed {
         }
 
         try {
-            this.vulkanmod$pipeline = this.vulkanmod$compileLegacyPipeline(resourceProvider, shaderLocation);
+            this.vulkanmod$pipeline = this.vulkanmod$compileLegacyPipeline(resourceProvider, shaderLocation, modSources);
             this.vulkanmod$isLegacy = this.vulkanmod$pipeline != null;
             if (this.vulkanmod$pipeline != null) {
                 return;
@@ -233,7 +239,8 @@ public abstract class ShaderInstanceM implements ShaderMixed {
     }
 
     @Unique
-    private GraphicsPipeline vulkanmod$compileLegacyPipeline(ResourceProvider resourceProvider, ResourceLocation shaderLocation) throws IOException {
+    private GraphicsPipeline vulkanmod$compileLegacyPipeline(ResourceProvider resourceProvider, ResourceLocation shaderLocation,
+                                                            @Nullable String[] modSources) throws IOException {
         JsonObject jsonObject;
         ResourceLocation configLocation = ResourceLocation.tryBuild(shaderLocation.getNamespace(), "shaders/core/" + shaderLocation.getPath() + ".json");
 
@@ -244,8 +251,8 @@ public abstract class ShaderInstanceM implements ShaderMixed {
         String vertexName = GsonHelper.getAsString(jsonObject, "vertex");
         String fragmentName = GsonHelper.getAsString(jsonObject, "fragment");
 
-        String vertexSource = this.vulkanmod$readShaderSource(resourceProvider, vertexName, ".vsh");
-        String fragmentSource = this.vulkanmod$readShaderSource(resourceProvider, fragmentName, ".fsh");
+        String vertexSource = modSources != null ? modSources[0] : this.vulkanmod$readShaderSource(resourceProvider, vertexName, ".vsh");
+        String fragmentSource = modSources != null ? modSources[1] : this.vulkanmod$readShaderSource(resourceProvider, fragmentName, ".fsh");
 
         GlslConverter converter = new GlslConverter().withVertexAttributes(vulkanmod$vertexInputNames(this.vertexFormat));
         converter.processLegacy(vertexSource, fragmentSource);
@@ -253,10 +260,51 @@ public abstract class ShaderInstanceM implements ShaderMixed {
         UBO ubo = converter.getUBO();
         if (ubo != null) this.vulkanmod$setUniformSuppliers(ubo, converter.getFragCoordTransformName());
 
+        java.util.List<UBO> ubos = new java.util.ArrayList<>();
+        if (ubo != null) ubos.add(ubo);
+        var blocks = converter.getUniformBlocks();
+        String[] blockNames = new String[blocks.size()];
+        int[] blockBindings = new int[blocks.size()];
+        for (int i = 0; i < blocks.size(); i++) {
+            var block = blocks.get(i);
+            blockNames[i] = block.name();
+            blockBindings[i] = block.glBinding() != null ? block.glBinding() : 0;
+            ubos.add(new net.vulkanmod.integration.opengl.ShaderInstanceUniformBlock(block.name(), block.binding(),
+                    block.stages(), block.size(), this.programId, i));
+        }
+        net.vulkanmod.gl.VkGlProgram.setUniformBlocks(this.programId, blockNames, blockBindings);
+
         Pipeline.Builder builder = new Pipeline.Builder(this.vertexFormat, this.name);
-        builder.setUniforms(ubo == null ? java.util.List.of() : Collections.singletonList(ubo), converter.getSamplerList());
+        builder.setUniforms(ubos, converter.getSamplerList());
         builder.compileShaders(this.name, converter.getVshConverted(), converter.getFshConverted());
         return builder.createGraphicsPipeline();
+    }
+
+    /**
+     * Both stages' sources as vanilla compiled them, if a mod changed either relative to the resources (see
+     * {@link net.vulkanmod.render.shader.ProgramSources}); null when unchanged or unknown.
+     */
+    @Unique
+    @Nullable
+    private String[] vulkanmod$modifiedSources(ResourceProvider resourceProvider, ResourceLocation shaderLocation) {
+        try {
+            ResourceLocation configLocation = ResourceLocation.tryBuild(shaderLocation.getNamespace(), "shaders/core/" + shaderLocation.getPath() + ".json");
+            JsonObject json;
+            try (Reader reader = resourceProvider.openAsReader(configLocation)) {
+                json = GsonHelper.parse(reader);
+            }
+            String vertexName = GsonHelper.getAsString(json, "vertex");
+            String fragmentName = GsonHelper.getAsString(json, "fragment");
+            String vertex = net.vulkanmod.render.shader.ProgramSources.get(com.mojang.blaze3d.shaders.Program.Type.VERTEX, vertexName);
+            String fragment = net.vulkanmod.render.shader.ProgramSources.get(com.mojang.blaze3d.shaders.Program.Type.FRAGMENT, fragmentName);
+            if (vertex == null || fragment == null) return null;
+            boolean changed = net.vulkanmod.render.shader.ProgramSources.modified(vertex, this.vulkanmod$readShaderSource(resourceProvider, vertexName, ".vsh"))
+                    || net.vulkanmod.render.shader.ProgramSources.modified(fragment, this.vulkanmod$readShaderSource(resourceProvider, fragmentName, ".fsh"));
+            return changed ? new String[]{vertex, fragment} : null;
+        } catch (IOException | RuntimeException e) {
+            VULKANMOD$LOGGER.debug("Could not compare compiled and resource sources of {}", shaderLocation, e);
+            return null;
+        }
     }
 
     /** Attribute names of a vertex format in Vulkan pipeline location order: its elements without padding. */

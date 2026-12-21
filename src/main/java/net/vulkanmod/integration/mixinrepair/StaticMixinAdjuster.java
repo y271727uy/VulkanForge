@@ -38,7 +38,6 @@ import java.util.function.Supplier;
  */
 final class StaticMixinAdjuster implements MixinAnnotationAdjuster {
     private static final Logger LOG = LogManager.getLogger("VulkanModMixinCompat");
-    private static final String CALLBACK = "Lorg/spongepowered/asm/mixin/injection/callback/CallbackInfo";
     private final Map<String, Map<Selector, Patch>> targets = new HashMap<>();
     private final MixinExclusions exclusions;
     private final Supplier<List<MixinExclusions.Source>> sources;
@@ -304,7 +303,7 @@ final class StaticMixinAdjuster implements MixinAnnotationAdjuster {
             hook(node, method, "");
             return node;
         }
-        var plan = consistent(method, m -> dynamic.wrapped(owner, m, type, index, ordinal));
+        var plan = ChangeMatch.consistent(method, m -> dynamic.wrapped(owner, m, type, index, ordinal));
         if (plan == null) return original;
         var result = new AdjustableModifyArgNode(new AnnotationNode("Lorg/spongepowered/asm/mixin/injection/ModifyArg;"));
         for (String key : List.of("method", "remap", "require", "expect", "allow", "constraints"))
@@ -333,14 +332,14 @@ final class StaticMixinAdjuster implements MixinAnnotationAdjuster {
             // Mixin parses slices before constructing its native LOAD/STORE discriminators.
             // A full-method slice keeps the native points (in a non-exported package) intact.
             var head = new AdjustableAtNode(new AnnotationNode(at.desc));
-            head.setValue(LiveSnapshots.LOCAL);
+            head.setValue(RepairPoints.LOCAL);
             head.setArgs(List.of("vmMethod=" + method));
             var slice = new AdjustableSliceNode(new AnnotationNode("Lorg/spongepowered/asm/mixin/injection/Slice;"));
             slice.setFrom(head);
             node.setSlice(slice);
             return true;
         }
-        var change = consistent(method, m -> dynamic.local(owner, m, type.getDescriptor(), ranked, ranked ? ordinal : index));
+        var change = ChangeMatch.consistent(method, m -> dynamic.local(owner, m, type.getDescriptor(), ranked, ranked ? ordinal : index));
         if (change == null) return false;
         node.set(ranked ? "ordinal" : "index", change.after());
         LOG.info("VULKANMOD_MIXIN_REPAIR mode=manual owner={} method={} local={}", owner, method, change);
@@ -386,69 +385,37 @@ final class StaticMixinAdjuster implements MixinAnnotationAdjuster {
     private static boolean callback(MethodNode handler, AdjustableInjectNode inject, AdjustableAtNode at, String descriptor) {
         // BEFORE shifts back one instruction. Only NONE and AFTER describe the boundaries of the call.
         var shift = at.getShift();
-        return callbackShape(handler, descriptor) && !inject.getCancellable() && inject.getLocals() == LocalCapture.NO_CAPTURE &&
+        return ChangeMatch.callbackShape(handler, descriptor) && !inject.getCancellable() && inject.getLocals() == LocalCapture.NO_CAPTURE &&
                 (shift == At.Shift.NONE || shift == At.Shift.AFTER);
-    }
-
-    static boolean callbackShape(MethodNode handler, String descriptor) {
-        String suffix = CALLBACK + (descriptor.endsWith(")V") ? ";)V" : "Returnable;)V");
-        String fullHandler = descriptor.substring(0, descriptor.indexOf(')')) + suffix;
-        return (handler.access & Opcodes.ACC_STATIC) == 0 &&
-                (handler.desc.equals(fullHandler) || handler.desc.equals("(" + suffix));
-    }
-
-    static <T> T consistent(String selectors, java.util.function.Function<String, T> resolve) {
-        T result = null;
-        for (String selector : selectors.split(",", -1)) {
-            T candidate = resolve.apply(selector);
-            if (candidate == null || result != null && !result.equals(candidate)) return null;
-            result = candidate;
-        }
-        return result;
-    }
-
-    enum Handler {
-        CALLBACK_INJECT, ARGUMENT, STATIC_WRAP, INSTANCE_WRAP;
-
-        boolean accepts(MethodNode handler, DynamicPatches.Change change) {
-            if (this == CALLBACK_INJECT)
-                return callbackShape(handler, change.method().substring(change.method().indexOf('(')));
-            if (change.kind() != DynamicPatches.Kind.ORDINAL) return false;
-            return switch (change.opcode()) {
-                case Opcodes.INVOKESTATIC -> this != INSTANCE_WRAP;
-                case Opcodes.INVOKEVIRTUAL, Opcodes.INVOKEINTERFACE -> this != STATIC_WRAP;
-                default -> false;
-            };
-        }
     }
 
     private boolean repair(String owner, String method, String call, MethodNode handler, AdjustableAnnotationNode node,
                            AdjustableAtNode at) {
         if (!simple(handler, at) || (call.isEmpty() && at.getOrdinal() < 0)) return false;
-        Handler kind;
+        ChangeMatch.Handler kind;
         if (node instanceof AdjustableInjectNode inject) {
             if (inject.getLocals() != LocalCapture.NO_CAPTURE ||
                     (handler.access & Opcodes.ACC_STATIC) != 0 || at.getShift() == At.Shift.BEFORE ||
                     at.getShift() == At.Shift.BY || (call.isEmpty() && at.getShift() != At.Shift.NONE)) return false;
-            kind = Handler.CALLBACK_INJECT;
+            kind = ChangeMatch.Handler.CALLBACK_INJECT;
         } else {
             if (call.isEmpty() || at.getOrdinal() < 0 || at.getShift() != At.Shift.NONE) return false;
             var target = MethodQualifier.parse(call);
             if (new InvocationShape(target, target, "INVOKESTATIC").accepts(node, handler))
-                kind = node instanceof AdjustableModifyArgNode ? Handler.ARGUMENT : Handler.STATIC_WRAP;
+                kind = node instanceof AdjustableModifyArgNode ? ChangeMatch.Handler.ARGUMENT : ChangeMatch.Handler.STATIC_WRAP;
             else if (node instanceof AdjustableWrapOperationNode &&
                     new InvocationShape(target, target, "INVOKEVIRTUAL").accepts(node, handler))
-                kind = Handler.INSTANCE_WRAP;
+                kind = ChangeMatch.Handler.INSTANCE_WRAP;
             else return false;
         }
         if (live) {
             // MixinSquared runs before MAIN. Defer the decision until Mixin resolves injection points.
-            at.setValue(call.isEmpty() ? LiveSnapshots.RETURN : LiveSnapshots.INVOKE);
+            at.setValue(call.isEmpty() ? RepairPoints.RETURN : RepairPoints.INVOKE);
             at.setArgs(List.of("vmMethod=" + method, "vmCall=" + call, "vmHandler=" + kind.name()));
             return true;
         }
         if (method.contains(",")) {
-            Integer next = consistent(method, m -> movedOrdinal(dynamic.changes(owner, m), call, at.getOrdinal(), kind, handler));
+            Integer next = ChangeMatch.consistent(method, m -> ChangeMatch.movedOrdinal(dynamic.changes(owner, m), call, at.getOrdinal(), kind, handler));
             if (next == null) return false;
             at.setOrdinal(next);
             return true;
@@ -476,14 +443,6 @@ final class StaticMixinAdjuster implements MixinAnnotationAdjuster {
             return true;
         }
         return false;
-    }
-
-    static Integer movedOrdinal(List<DynamicPatches.Change> changes, String call, int ordinal, Handler kind,
-                                MethodNode handler) {
-        for (var change : changes)
-            if (change.kind() == DynamicPatches.Kind.ORDINAL && change.target().equals(call) &&
-                    change.ordinal() == ordinal && kind.accepts(handler, change)) return change.newOrdinal();
-        return null;
     }
 
     private static void redirectToBridge(AdjustableInjectNode inject, AdjustableAtNode at, Patch patch) {

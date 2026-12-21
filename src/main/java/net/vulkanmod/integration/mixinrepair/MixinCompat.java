@@ -68,7 +68,7 @@ public final class MixinCompat {
         Set<String> demand = java.util.concurrent.ConcurrentHashMap.newKeySet();
         if (live || dynamic != null) CompatReport.install(sources);
         if (live || dynamic != null) LiveSnapshots.install(dynamic, new RedirectMappings(rules),
-                new MemberMappings(rules, exclusions, sources, impact), demand);
+                new MemberMappings(rules, exclusions, sources, impact), impact, demand);
         MixinAnnotationAdjusterRegistrar.register(
                 new StaticMixinAdjuster(rules, exclusions, sources, dynamic, live, impact, demand));
     }

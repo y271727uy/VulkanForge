@@ -348,6 +348,22 @@ public class VkGlBuffer {
         return true;
     }
 
+    /**
+     * Copies up to {@code size} bytes from uniform binding point {@code binding} and zero-fills the rest, recording
+     * no GL error: for blocks a mod declared in a core shader, which draw whether or not anything is bound yet.
+     */
+    public static void readUniformBinding(int binding, int size, long destination) {
+        long copied = 0;
+        UniformBinding bound = binding >= 0 && binding < uniformBindings.length ? uniformBindings[binding] : null;
+        if (bound != null && !bound.buffer.deleted && !bound.buffer.isMapped() && bound.buffer.data != null) {
+            long store = bound.buffer.size();
+            long available = Math.min(bound.wholeStore ? store - bound.offset : bound.size, store - bound.offset);
+            copied = Math.max(0, Math.min(size, available));
+            if (copied > 0) MemoryUtil.memCopy(MemoryUtil.memAddress0(bound.buffer.data) + bound.offset, destination, copied);
+        }
+        if (copied < size) MemoryUtil.memSet(destination + copied, 0, size - copied);
+    }
+
     /** Copies exactly the block's proven size from the binding at this instant. */
     public static boolean copyUniformBinding(int binding, int requiredSize, long destination) {
         if (!validateUniformBinding(binding, requiredSize)) return false;
@@ -1024,6 +1040,20 @@ public class VkGlBuffer {
     }
 
     public static VkGlBuffer getBuffer(int id) { return map.get(id); }
+
+    /**
+     * Copies {@code size} bytes at {@code offset} of buffer object {@code id}'s store to {@code destination}, for
+     * renderer code that reads a mod's GL buffer (no GL error, no write generation). False when the object is
+     * missing, deleted, mapped or too small.
+     */
+    public static boolean readStore(int id, long offset, long destination, long size) {
+        VkGlBuffer buffer = map.get(id);
+        if (buffer == null || buffer.deleted || buffer.isMapped() || buffer.data == null
+                || offset < 0 || size < 0 || offset + size > buffer.size()) return false;
+        MemoryUtil.memCopy(MemoryUtil.memAddress0(buffer.data) + offset, destination, size);
+        return true;
+    }
+
     public static VkGlBuffer getPixelUnpackBufferBound() { return pixelUnpackBufferBound; }
     public static VkGlBuffer getPixelPackBufferBound() { return pixelPackBufferBound; }
 

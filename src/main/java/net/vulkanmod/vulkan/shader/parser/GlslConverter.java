@@ -25,6 +25,10 @@ public class GlslConverter {
     private String vshConverted;
     private String fshConverted;
     private String fragCoordTransformName;
+    private List<UniformBlock> uniformBlocks = List.of();
+
+    /** A mod-declared named uniform block: its Vulkan descriptor binding, stage flags and std140 size. */
+    public record UniformBlock(String name, int binding, int stages, int size, Integer glBinding) { }
     private static final Pattern FRAGMENT_COORDINATE = Pattern.compile(
             "(?m)^[\\t ]*#\\s*(?:if|ifdef|ifndef|elif)\\b(?:\\\\\\r?\\n|[^\\r\\n])*|\"(?:\\\\.|[^\"\\\\])*\"|\\bgl_FragCoord\\b");
     private static final Pattern FRAGMENT_COORDINATE_DECLARATION = Pattern.compile(
@@ -82,6 +86,9 @@ public class GlslConverter {
         Map<String, Integer> constants = new HashMap<>();
         collectIntegerConstants(vertShader, constants);
         collectIntegerConstants(fragShader, constants);
+        UniformBlocks blocks = new UniformBlocks(constants, vertShader, fragShader);
+        vertShader = blocks.extract(vertShader, org.lwjgl.vulkan.VK10.VK_SHADER_STAGE_VERTEX_BIT);
+        fragShader = blocks.extract(fragShader, org.lwjgl.vulkan.VK10.VK_SHADER_STAGE_FRAGMENT_BIT);
         this.uniformParser = new UniformParser(samplerSlots, constants);
         this.inOutParser = new InputOutputParser(this, this.vertexAttributeNames);
 
@@ -116,6 +123,22 @@ public class GlslConverter {
 
         vshOut.insert(0, this.uniformParser.createSamplersCode());
         fshOut.insert(0, this.uniformParser.createSamplersCode());
+
+        // Named blocks take the bindings after UBO 0 and the samplers (1..n).
+        List<UniformBlock> declared = new java.util.ArrayList<>();
+        int binding = 1 + this.uniformParser.getSamplers().size();
+        String vsh = vshOut.toString(), fsh = fshOut.toString();
+        for (UniformBlocks.Block block : blocks.list()) {
+            String marker = UniformBlocks.MARKER + block.name();
+            String declaration = blocks.declaration(block, binding);
+            vsh = vsh.replace(marker, declaration);
+            fsh = fsh.replace(marker, declaration);
+            declared.add(new UniformBlock(block.name(), binding, blocks.stages.get(block.name()), block.size(), block.glBinding()));
+            binding++;
+        }
+        this.uniformBlocks = List.copyOf(declared);
+        vshOut = new StringBuilder(vsh);
+        fshOut = new StringBuilder(fsh);
 
         vshOut.insert(0, "#version 450\n\n");
         fshOut.insert(0, "#version 450\n\n");
@@ -215,6 +238,10 @@ public class GlslConverter {
 
     public UBO getUBO() {
         return this.uniformParser.getUbo();
+    }
+
+    public List<UniformBlock> getUniformBlocks() {
+        return this.uniformBlocks;
     }
 
     public List<ImageDescriptor> getSamplerList() {

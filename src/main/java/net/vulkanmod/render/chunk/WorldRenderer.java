@@ -776,6 +776,11 @@ public class WorldRenderer {
         return this.graphNeedsUpdate;
     }
 
+    /** Sections drawn this frame in traversal order (nearest first); null before a level is set. */
+    public net.vulkanmod.render.chunk.util.ResettableQueue<RenderSection> getVisibleSections() {
+        return this.sectionGraph == null ? null : this.sectionGraph.getSectionQueue();
+    }
+
     public int getVisibleSectionsCount() {
         return this.sectionGraph.getSectionQueue().size();
     }

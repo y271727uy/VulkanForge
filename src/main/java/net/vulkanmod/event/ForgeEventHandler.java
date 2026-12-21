@@ -1,4 +1,4 @@
-package net.vulkanmod;
+package net.vulkanmod.event;
 
 import net.minecraftforge.client.event.ScreenEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;

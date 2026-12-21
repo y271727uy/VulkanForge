@@ -157,15 +157,17 @@ final class CompatReport {
         synchronized (CompatReport.class) {
             var list = ENTRIES.get(target.name);
             if (list == null) return;
+            Map<String, List<MethodNode>> callers = null;
             for (var e : list) {
                 if (e.outcome != Outcome.PENDING || e.mixin.isEmpty()) continue;
-                e.outcome = outcome(target, e);
+                if (callers == null) callers = callers(target);
+                e.outcome = outcome(target, e, callers);
                 dirty = true;
             }
         }
     }
 
-    private static Outcome outcome(ClassNode target, Entry e) {
+    private static Outcome outcome(ClassNode target, Entry e, Map<String, List<MethodNode>> callers) {
         var handlers = new ArrayList<MethodNode>();
         for (var m : target.methods) {
             if (!sameHandler(e.handler, m.name)) continue;
@@ -179,8 +181,10 @@ final class CompatReport {
         var seen = new HashSet<MethodNode>(handlers);
         while (!frontier.isEmpty()) {
             var callee = frontier.poll();
-            for (var caller : target.methods) {
-                if (caller == callee || !calls(caller, target.name, callee)) continue;
+            var list = callers.get(callee.name + callee.desc);
+            if (list == null) continue;
+            for (var caller : list) {
+                if (caller == callee) continue;
                 if (!caller.name.contains("vulkanmod$")) return Outcome.VERIFIED;
                 if (seen.add(caller)) frontier.add(caller);
             }
@@ -188,17 +192,30 @@ final class CompatReport {
         return Outcome.UNMATCHED;
     }
 
-    private static boolean calls(MethodNode caller, String owner, MethodNode callee) {
-        for (var insn : caller.instructions) {
-            if (insn instanceof MethodInsnNode m && m.owner.equals(owner) && m.name.equals(callee.name)
-                    && m.desc.equals(callee.desc)) return true;
-            if (insn instanceof InvokeDynamicInsnNode indy) {
-                for (Object arg : indy.bsmArgs)
-                    if (arg instanceof Handle h && h.getOwner().equals(owner) && h.getName().equals(callee.name)
-                            && h.getDesc().equals(callee.desc)) return true;
+    /**
+     * "name+desc" of every method of the target -> the target's methods that call it, directly or through a method
+     * handle. Built once per verified class. Runs under the lock, so plain loops only (no lambdas: see flush).
+     */
+    private static Map<String, List<MethodNode>> callers(ClassNode target) {
+        Map<String, List<MethodNode>> index = new HashMap<>();
+        for (var caller : target.methods) {
+            for (var insn : caller.instructions) {
+                if (insn instanceof MethodInsnNode m) {
+                    if (m.owner.equals(target.name)) link(index, m.name + m.desc, caller);
+                } else if (insn instanceof InvokeDynamicInsnNode indy) {
+                    for (Object arg : indy.bsmArgs)
+                        if (arg instanceof Handle h && h.getOwner().equals(target.name))
+                            link(index, h.getName() + h.getDesc(), caller);
+                }
             }
         }
-        return false;
+        return index;
+    }
+
+    private static void link(Map<String, List<MethodNode>> index, String callee, MethodNode caller) {
+        var list = index.get(callee);
+        if (list == null) index.put(callee, list = new ArrayList<>());
+        if (list.isEmpty() || list.get(list.size() - 1) != caller) list.add(caller);
     }
 
     // ---- output ----

@@ -13,6 +13,8 @@ public class CompiledSection {
     boolean isCompletelyEmpty = false;
     final List<BlockEntity> blockEntities = Lists.newArrayList();
     @Nullable QuadSorter.SortState transparencyState;
+    /** {@link net.vulkanmod.render.chunk.build.SectionPointLights} layout. */
+    float[] pointLights = net.vulkanmod.render.chunk.build.SectionPointLights.NONE;
 
     public boolean hasTransparencyState() {
         return this.transparencyState != null;
@@ -20,5 +22,9 @@ public class CompiledSection {
 
     public List<BlockEntity> getBlockEntities() {
         return this.blockEntities;
+    }
+
+    public float[] getPointLights() {
+        return this.pointLights;
     }
 }

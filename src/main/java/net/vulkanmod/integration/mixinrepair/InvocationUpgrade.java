@@ -7,10 +7,69 @@ import org.objectweb.asm.commons.GeneratorAdapter;
 import org.objectweb.asm.commons.Method;
 import org.objectweb.asm.tree.*;
 import java.util.*;
+import java.util.function.Supplier;
+import net.vulkanmod.integration.mixinrepair.analysis.DynamicPatches;
+import net.vulkanmod.integration.mixinrepair.analysis.MethodUpgrader;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+import org.spongepowered.asm.mixin.injection.struct.InjectionPointData;
+import org.spongepowered.asm.util.Annotations;
 import static org.objectweb.asm.Opcodes.*;
 
 /** Adapter MethodUpgrader / ModifyArgsOffsetTransformer (MIT), using an old-signature view. */
 final class InvocationUpgrade {
+    private static final Logger LOG = LogManager.getLogger("VulkanModMixinCompat");
+
+    /**
+     * VM_UPGRADE: an injector whose call (or, with an empty call, whose wrapped return value) moved because VulkanMod
+     * changed the target method's signature use. Retargets the injector's point and installs any bridge it needs.
+     */
+    static void resolve(InjectionPointData data, ClassNode target, DynamicPatches manual, Supplier<ClassNode> baseline) {
+        String method = data.get("vmMethod", "");
+        String call = data.get("vmCall", "");
+        var handler = data.getMethod();
+        var parent = data.getParent();
+        boolean wrap = parent.desc.endsWith("/WrapOperation;");
+        boolean all = wrap || parent.desc.endsWith("/ModifyArgs;");
+        List<AnnotationNode> points = wrap ? Annotations.getValue(parent, "at", true) :
+                List.of(Annotations.<AnnotationNode>getValue(parent, "at"));
+        if (points.size() != 1) return;
+        AnnotationNode at = points.get(0);
+        int index = Annotations.getValue(parent, "index", -1);
+        if (call.isEmpty()) {
+            int ordinal = Annotations.getValue(parent, "ordinal", -1);
+            var plan = ChangeMatch.consistent(method, m -> MethodUpgrader.wrapped(
+                    baseline.get(), target, m, data.getMethodReturnType(), index, ordinal));
+            if (plan == null) return;
+            // InjectionInfo already selected ModifyVariable. Target its only direct load.
+            Annotations.setValue(at, "value", "LOAD");
+        } else {
+            var plan = ChangeMatch.consistent(method, m -> manual == null ?
+                    MethodUpgrader.upgrade(baseline.get(), target, m, call, handler.desc, index, all) :
+                    manual.upgrade(target, m, call, handler.desc, index, all));
+            if (plan == null) return;
+            if (all) {
+                if (!install(target, handler, plan, call, wrap)) return;
+            } else if (!plan.forward().isEmpty()) {
+                var slots = new ArrayList<Integer>();
+                int slot = (handler.access & ACC_STATIC) == 0 ? 1 : 0;
+                for (var type : plan.arguments()) {
+                    slots.add(slot);
+                    slot += type.getSize();
+                }
+                if (!ParameterBridge.install(target, handler, plan.arguments(),
+                        plan.forward().stream().map(slots::get).toList())) return;
+            }
+            if (!all) Annotations.setValue(parent, "index", plan.index());
+            Annotations.setValue(at, "value", "INVOKE");
+            Annotations.setValue(at, "target", plan.target());
+            Annotations.setValue(at, "remap", false);
+            Annotations.setValue(at, "args", List.of());
+        }
+        LOG.info("VULKANMOD_MIXIN_REPAIR upgrade owner={} method={} handler={}", target.name, method, handler.name);
+        CompatReport.event(target, data, "REPAIR upgrade method=" + method + (call.isEmpty() ? "" : " call=" + call));
+    }
+
     private static final Type OP = Type.getObjectType("com/llamalad7/mixinextras/injector/wrapoperation/Operation");
     private static final Type ARGS = Type.getObjectType("org/spongepowered/asm/mixin/injection/invoke/arg/Args");
     private static final Type OBJECT = Type.getType(Object.class);

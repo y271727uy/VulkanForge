@@ -28,7 +28,7 @@ final class MemberMappings {
     private final Map<Key, Member> redirects = new HashMap<>();
     private final Map<String, String> types = new HashMap<>();
     private final Map<String, Optional<ClassNode>> headers = new java.util.concurrent.ConcurrentHashMap<>();
-    final ImpactIndex impact;
+    private final ImpactIndex impact;
     private final StructureMappings structures;
     private final TypeAdapters adapters;
     private final SoftMethodParamsPatch parameters;

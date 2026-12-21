@@ -77,7 +77,7 @@ final class RedirectMappings {
 
     Plan match(ClassNode owner, String selectors, String original, RedirectSites sites) {
         if (rules.isEmpty() || selectors.isEmpty()) return null;
-        return StaticMixinAdjuster.consistent(selectors, selector -> {
+        return ChangeMatch.consistent(selectors, selector -> {
             String prefix = "L" + owner.name + ";";
             if (selector.startsWith(prefix)) selector = selector.substring(prefix.length());
             MethodNode method = null;

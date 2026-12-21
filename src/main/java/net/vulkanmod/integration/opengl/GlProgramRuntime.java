@@ -252,8 +252,20 @@ public final class GlProgramRuntime {
     private static boolean nativeFailureLogged;
 
     public static int glGetUniformLocation(int program, CharSequence name) { return locationValue(() -> store().getUniformLocation(program,name)); }
-    public static int glGetUniformBlockIndex(int program, CharSequence name) { return locationValue(() -> store().getUniformBlockIndex(program,name)); }
-    public static void glUniformBlockBinding(int program, int blockIndex, int binding) { programMutation(() -> store().uniformBlockBinding(program,blockIndex,binding)); }
+    public static int glGetUniformBlockIndex(int program, CharSequence name) {
+        if (net.vulkanmod.gl.VkGlProgram.ownsUniformBlocks(program)) return net.vulkanmod.gl.VkGlProgram.getUniformBlockIndex(program, name);
+        return locationValue(() -> store().getUniformBlockIndex(program,name));
+    }
+    public static void glUniformBlockBinding(int program, int blockIndex, int binding) {
+        if (net.vulkanmod.gl.VkGlProgram.ownsUniformBlocks(program)) {
+            if (binding >= net.vulkanmod.gl.GlBufferLimits.UNIFORM_BUFFER_BINDINGS
+                    || !net.vulkanmod.gl.VkGlProgram.uniformBlockBinding(program, blockIndex, binding)) {
+                VRenderSystem.getCompatState().errors().record(0x501);
+            }
+            return;
+        }
+        programMutation(() -> store().uniformBlockBinding(program,blockIndex,binding));
+    }
     private static int locationValue(java.util.function.IntSupplier query) {
         try{return query.getAsInt();}catch(GlShaderProgramStore.ApiException failure){VRenderSystem.getCompatState().errors().record(failure.errorCode());return -1;}
     }
@@ -414,8 +426,8 @@ public final class GlProgramRuntime {
     private static String queryName(int program,long name){store().validateProgramObject(program);if(name==0)throw new GlShaderProgramStore.ApiException(0x501,"null program name string");return MemoryUtil.memUTF8(name);}
     public static int glGetUniformLocation(int p,ByteBuffer n){return locationValue(()->store().getUniformLocation(p,linkedName(p,n)));}
     public static int nglGetUniformLocation(int p,long n){return locationValue(()->store().getUniformLocation(p,linkedName(p,n)));}
-    public static int glGetUniformBlockIndex(int p,ByteBuffer n){return locationValue(()->store().getUniformBlockIndex(p,blockName(p,n)));}
-    public static int nglGetUniformBlockIndex(int p,long n){return locationValue(()->store().getUniformBlockIndex(p,blockName(p,n)));}
+    public static int glGetUniformBlockIndex(int p,ByteBuffer n){if(net.vulkanmod.gl.VkGlProgram.ownsUniformBlocks(p))return n==null?-1:net.vulkanmod.gl.VkGlProgram.getUniformBlockIndex(p,MemoryUtil.memUTF8(MemoryUtil.memAddress(n)));return locationValue(()->store().getUniformBlockIndex(p,blockName(p,n)));}
+    public static int nglGetUniformBlockIndex(int p,long n){if(net.vulkanmod.gl.VkGlProgram.ownsUniformBlocks(p))return n==0?-1:net.vulkanmod.gl.VkGlProgram.getUniformBlockIndex(p,MemoryUtil.memUTF8(n));return locationValue(()->store().getUniformBlockIndex(p,blockName(p,n)));}
     public static int glGetAttribLocation(int p,ByteBuffer n){return locationValue(()->store().getAttribLocation(p,linkedName(p,n)));}
     public static int nglGetAttribLocation(int p,long n){return locationValue(()->store().getAttribLocation(p,linkedName(p,n)));}
     public static void glBindAttribLocation(int p,int i,ByteBuffer n){programMutation(()->{store().validateProgramObject(p);if(i<0||i>=GlShaderProgramStore.MAX_VERTEX_ATTRIBS)throw new GlShaderProgramStore.ApiException(0x501,"attribute index out of range");store().bindAttribLocation(p,i,queryName(p,n));});}

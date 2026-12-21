@@ -25,6 +25,53 @@ public class VkGlProgram {
         return map.get(id);
     }
 
+    /**
+     * Named uniform blocks of a ShaderInstance program (mod-declared, see GlslConverter), answering
+     * {@code glGetUniformBlockIndex}/{@code glUniformBlockBinding} on its id. Index = position in this array.
+     */
+    private String[] uniformBlockNames = new String[0];
+    private int[] uniformBlockBindings = new int[0];
+
+    public static boolean ownsUniformBlocks(int id) {
+        return map.containsKey(id);
+    }
+
+    /** Replaces the program's blocks; GL binding points start at the shader's {@code binding=} or 0. */
+    public static void setUniformBlocks(int id, String[] names, int[] initialBindings) {
+        VkGlProgram program = map.get(id);
+        if (program == null) return;
+        program.uniformBlockNames = names.clone();
+        if (names.length > 0) net.vulkanmod.Initializer.LOGGER.info("VULKANMOD_UBO_DEBUG blocks program={} names={}", id, java.util.Arrays.toString(names)); // TEMP
+        program.uniformBlockBindings = initialBindings.clone();
+    }
+
+    /** GL_INVALID_INDEX (-1) for an unknown name. */
+    public static int getUniformBlockIndex(int id, CharSequence name) {
+        VkGlProgram program = map.get(id);
+        if (program == null || name == null) return -1;
+        String text = name.toString();
+        for (int i = 0; i < program.uniformBlockNames.length; i++) {
+            if (program.uniformBlockNames[i].equals(text)) return i;
+        }
+        return -1;
+    }
+
+    /** False (GL_INVALID_VALUE) for an index the program does not have. */
+    public static boolean uniformBlockBinding(int id, int index, int binding) {
+        VkGlProgram program = map.get(id);
+        if (program == null || index < 0 || index >= program.uniformBlockBindings.length || binding < 0) return false;
+        program.uniformBlockBindings[index] = binding;
+        net.vulkanmod.Initializer.LOGGER.info("VULKANMOD_UBO_DEBUG bind program={} block={} glBinding={}", id, program.uniformBlockNames[index], binding); // TEMP
+        return true;
+    }
+
+    /** The GL binding point a block of this program reads, or -1. */
+    public static int uniformBlockBinding(int id, int index) {
+        VkGlProgram program = map.get(id);
+        if (program == null || index < 0 || index >= program.uniformBlockBindings.length) return -1;
+        return program.uniformBlockBindings[index];
+    }
+
     public static int genProgramId() {
         int id = GlObjectNames.allocate();
         map.put(id, new VkGlProgram(id));

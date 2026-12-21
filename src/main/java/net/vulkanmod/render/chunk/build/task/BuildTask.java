@@ -39,6 +39,7 @@ import java.util.EnumMap;
 public class BuildTask extends ChunkTask {
     @Nullable
     protected RenderRegion region;
+    private float[] pointLights = net.vulkanmod.render.chunk.build.SectionPointLights.NONE;
     @Nullable private final RenderChunk vanillaChunk;
 
     private final SceneSectionKey sceneKey;
@@ -83,6 +84,7 @@ public class BuildTask extends ChunkTask {
         compiledSection.blockEntities.addAll(compileResult.blockEntities);
         compiledSection.transparencyState = compileResult.transparencyState;
         compiledSection.isCompletelyEmpty = !compileResult.hasTerrainGeometry();
+        compiledSection.pointLights = this.pointLights;
         compileResult.compiledSection = compiledSection;
 
         if (this.cancelled.get()) {
@@ -143,6 +145,8 @@ public class BuildTask extends ChunkTask {
 
         BlockPos.MutableBlockPos blockPos = new BlockPos.MutableBlockPos();
         BlockEntityCollector collector = null;
+        var lightCollector = net.vulkanmod.render.chunk.build.SectionPointLights.collector();
+        var lightSink = lightCollector != null ? new net.vulkanmod.render.chunk.build.SectionPointLights.Sink() : null;
 
         for (int y = 0; y < 16; ++y) {
             for (int z = 0; z < 16; ++z) {
@@ -166,6 +170,9 @@ public class BuildTask extends ChunkTask {
                     }
 
                     FluidState fluidState = blockState.getFluidState();
+                    if (lightCollector != null) {
+                        lightCollector.collect(this.region, blockPos, blockState, fluidState, lightSink);
+                    }
                     if (terrainSurfaceCapture != null
                             && TerrainSurfaceSemantics.isCandidate(blockState, fluidState)
                             && terrainSurfaceCapture.shouldReplace(x, y, z)) {
@@ -185,6 +192,10 @@ public class BuildTask extends ChunkTask {
                     }
                 }
             }
+        }
+
+        if (lightSink != null) {
+            this.pointLights = lightSink.toArray();
         }
 
         if (collector != null) {

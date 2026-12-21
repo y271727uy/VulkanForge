@@ -72,7 +72,25 @@ public abstract class PipelineManager {
         return createPipeline("core", configName, vertexFormat);
     }
 
+    private static final java.util.List<GraphicsPipeline> extraPipelines = new java.util.ArrayList<>();
+
+    /**
+     * Creates a pipeline from a bundled config under {@code shaderRoot} like the built-in ones, letting the caller add
+     * bindings (e.g. a storage buffer) before it is built. Destroyed with the built-in pipelines.
+     */
+    public static GraphicsPipeline createExtraPipeline(String shaderRoot, String configName, VertexFormat vertexFormat,
+                                                       java.util.function.Consumer<Pipeline.Builder> configure) {
+        GraphicsPipeline pipeline = createPipeline(shaderRoot, configName, vertexFormat, configure);
+        extraPipelines.add(pipeline);
+        return pipeline;
+    }
+
     private static GraphicsPipeline createPipeline(String shaderRoot, String configName, VertexFormat vertexFormat) {
+        return createPipeline(shaderRoot, configName, vertexFormat, null);
+    }
+
+    private static GraphicsPipeline createPipeline(String shaderRoot, String configName, VertexFormat vertexFormat,
+                                                   java.util.function.Consumer<Pipeline.Builder> configure) {
         Pipeline.Builder pipelineBuilder = new Pipeline.Builder(vertexFormat, configName);
 
         final String path = ShaderLoadUtil.resolveShaderPath(shaderRoot);
@@ -80,6 +98,7 @@ public abstract class PipelineManager {
         pipelineBuilder.parseBindings(config);
 
         ShaderLoadUtil.loadShaders(pipelineBuilder, config, configName, path);
+        if (configure != null) configure.accept(pipelineBuilder);
 
         var pipeline = pipelineBuilder.createGraphicsPipeline();
 
@@ -168,6 +187,8 @@ public abstract class PipelineManager {
     }
 
     public static void destroyPipelines() {
+        for (GraphicsPipeline pipeline : extraPipelines) pipeline.cleanUp();
+        extraPipelines.clear();
         terrainShaderEarlyZ.cleanUp();
         terrainShader.cleanUp();
         fastBlitPipeline.cleanUp();
