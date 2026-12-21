@@ -41,6 +41,22 @@ public final class EmbeddiumCompat {
         return EmbeddiumSharedSettings.frameQueue(fallback);
     }
 
+    public static void setSharedBuilderThreads(int value) {
+        EmbeddiumSharedSettings.write(options -> options.performance.chunkBuilderThreads = value);
+    }
+
+    public static void setSharedBackFaceCulling(boolean value) {
+        EmbeddiumSharedSettings.write(options -> options.performance.useBlockFaceCulling = value);
+    }
+
+    public static void setSharedEntityCulling(boolean value) {
+        EmbeddiumSharedSettings.write(options -> options.performance.useEntityCulling = value);
+    }
+
+    public static void setSharedFrameQueue(int value) {
+        EmbeddiumSharedSettings.write(options -> options.advanced.cpuRenderAheadLimit = value);
+    }
+
     /** After mods are constructed (Embeddium has loaded its settings): one-time import of VulkanMod's values. */
     public static void onClientSetup() {
         if (isLoaded()) {
@@ -57,6 +73,8 @@ public final class EmbeddiumCompat {
     public static void registerOptionPages() {
         if (isLoaded()) {
             EmbeddiumOptionPages.register();
+            // The other way round: other mods' Embeddium pages as entries of VulkanMod's own screen.
+            net.vulkanmod.config.gui.ModSettingsRegistry.INSTANCE.addEntryProvider(EmbeddiumAddonPages::entries);
         }
     }
 }

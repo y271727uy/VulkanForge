@@ -9,6 +9,8 @@
   ],
   "client": [
     "screen.OptionsScreenM",
+    "compatibility.ChlorideSettingsScreensMixin",
+    "compatibility.ChlorideSettingsStyleMixin",
     "debug.GuiBatchProbeM"
   ],
   "injectors": {

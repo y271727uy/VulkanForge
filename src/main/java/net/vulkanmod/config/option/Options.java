@@ -1,5 +1,7 @@
 package net.vulkanmod.config.option;
 
+import net.vulkanmod.config.SharedRenderSettings;
+
 import com.mojang.blaze3d.platform.Window;
 import net.minecraft.client.*;
 import net.minecraft.network.chat.Component;
@@ -48,6 +50,16 @@ public abstract class Options {
         return new CyclingOption<>(name, new Component[]{value}, ignored -> {}, () -> value)
                 .setTranslator(component -> component)
                 .setUnavailable(Component.translatable("vulkanmod.options.unavailable.opengl"));
+    }
+
+    /** VulkanMod's own pages on its settings screen. Vulkan-only options are shown disabled under OpenGL. */
+    public static java.util.List<OptionPage> getOptionPages() {
+        return java.util.List.of(
+                new OptionPage(Component.translatable("vulkanmod.options.pages.video").getString(), getVideoOpts()),
+                new OptionPage(Component.translatable("vulkanmod.options.pages.renderer").getString(), getRendererOpts()),
+                new OptionPage(Component.translatable("vulkanmod.options.pages.graphics").getString(), getGraphicsOpts()),
+                new OptionPage(Component.translatable("vulkanmod.options.pages.optimizations").getString(), getOptimizationOpts()),
+                new OptionPage(Component.translatable("vulkanmod.options.pages.other").getString(), getOtherOpts()));
     }
 
     public static OptionBlock[] getVideoOpts() {
@@ -392,8 +404,8 @@ public abstract class Options {
                                 }))
                                 .setTooltip(Component.translatable("vulkanmod.options.advCulling.tooltip"))),
                         vulkanOnly(new SwitchOption(Component.translatable("vulkanmod.options.entityCulling"),
-                                         value -> config.entityCulling = value,
-                                         () -> config.entityCulling)
+                                         SharedRenderSettings::setEntityCulling,
+                                         SharedRenderSettings::entityCulling)
                                 .setTooltip(Component.translatable("vulkanmod.options.entityCulling.tooltip"))
                                 .markSharedWithEmbeddium()),
                         vulkanOnly(new SwitchOption(Component.translatable("vulkanmod.options.uniqueOpaqueLayer"),
@@ -406,10 +418,10 @@ public abstract class Options {
                                 .setTooltip(Component.translatable("vulkanmod.options.uniqueOpaqueLayer.tooltip"))),
                         vulkanOnly(new SwitchOption(Component.translatable("vulkanmod.options.backfaceCulling"),
                                          value -> {
-                                             config.backFaceCulling = value;
+                                             SharedRenderSettings.setBackFaceCulling(value);
                                              Minecraft.getInstance().levelRenderer.allChanged();
                                          },
-                                         () -> config.backFaceCulling)
+                                         SharedRenderSettings::backFaceCulling)
                                 .setTooltip(Component.translatable("vulkanmod.options.backfaceCulling.tooltip"))
                                 .markSharedWithEmbeddium()),
                         vulkanOnly(createIndirectDrawOption()),
@@ -432,10 +444,10 @@ public abstract class Options {
                         vulkanOnly(new RangeOption(Component.translatable("vulkanmod.options.builderThreads"),
                                         0, (Runtime.getRuntime().availableProcessors() - 1), 1,
                                         value -> {
-                                            config.builderThreads = value;
+                                            SharedRenderSettings.setBuilderThreads(value);
                                             WorldRenderer.getInstance().getTaskDispatcher().createThreads(value);
                                         },
-                                        () -> config.builderThreads)
+                                        SharedRenderSettings::builderThreads)
                                 .setTranslator(value -> {
                             if (value == 0)
                                 return Component.translatable("vulkanmod.options.builderThreads.auto");
@@ -445,9 +457,9 @@ public abstract class Options {
                         vulkanOnly(new RangeOption(Component.translatable("vulkanmod.options.frameQueue"),
                                         2, 5, 1,
                                         value -> {
-                                            config.frameQueueSize = value;
+                                            SharedRenderSettings.setFrameQueueSize(value);
                                             Renderer.scheduleSwapChainUpdate();
-                                        }, () -> config.frameQueueSize)
+                                        }, SharedRenderSettings::frameQueueSize)
                                 .setTooltip(Component.translatable("vulkanmod.options.frameQueue.tooltip"))
                                 .markSharedWithEmbeddium()),
                         vulkanOnly(new SwitchOption(Component.translatable("vulkanmod.options.textureAnimations"),

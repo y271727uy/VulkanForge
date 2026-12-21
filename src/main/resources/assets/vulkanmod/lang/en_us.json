@@ -79,6 +79,7 @@
   "vulkanmod.gpu.shader.failed": "Custom shader %s failed to compile: %s",
   "vulkanmod.options.unavailable.opengl": "Not available in OpenGL mode",
   "vulkanmod.options.unavailable.vulkan": "Not available in Vulkan mode",
+  "chloride.settings.design.vulkan": "VulkanMod",
   "vulkanmod.options.unavailable.value": "N/A",
   "vulkanmod.backend.embeddium.toast.title": "Restart to use Vulkan",
   "vulkanmod.backend.embeddium.toast": "Embeddium's settings were adjusted. This session runs on OpenGL; restart the game to use Vulkan."

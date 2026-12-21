@@ -61,6 +61,7 @@ public final class GlFormatTranslator {
     public static FormatRequest translate(int glInternalFormat) {
         return switch (glInternalFormat) {
             case GL30.GL_R8 -> request(Semantic.COLOR, VK_FORMAT_R8_UNORM);
+            case GL30.GL_R16F -> request(Semantic.COLOR, VK_FORMAT_R16_SFLOAT);
             case GL11.GL_RGBA, GL30.GL_RGBA8, GL11.GL_RGB, GL30.GL_RG, GL11.GL_LUMINANCE_ALPHA ->
                     request(Semantic.COLOR, VK_FORMAT_R8G8B8A8_UNORM);
             case GL11.GL_DEPTH_COMPONENT -> request(Semantic.DEPTH,

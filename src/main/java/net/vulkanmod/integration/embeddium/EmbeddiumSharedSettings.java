@@ -84,6 +84,20 @@ final class EmbeddiumSharedSettings {
                 : earlyInt("advanced", "cpu_render_ahead_limit", fallback);
     }
 
+    /** Changes a shared setting in Embeddium's settings and saves them (from VulkanMod's own settings screen). */
+    static void write(java.util.function.Consumer<SodiumGameOptions> change) {
+        SodiumGameOptions options = live();
+        if (options == null || options.isReadOnly()) {
+            return;
+        }
+        change.accept(options);
+        try {
+            options.writeChanges();
+        } catch (Exception e) {
+            Initializer.LOGGER.warn("Could not save a shared setting into Embeddium's settings", e);
+        }
+    }
+
     /**
      * The first time Embeddium is seen, carries VulkanMod's values for the shared settings over to Embeddium's
      * file, which is their only home from then on.

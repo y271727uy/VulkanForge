@@ -51,4 +51,27 @@ public final class SharedRenderSettings {
                 : config().frameQueueSize;
         return Math.max(MIN_FRAME_QUEUE, Math.min(MAX_FRAME_QUEUE, value));
     }
+
+    // Setters for VulkanMod's own screen. Embeddium's page edits its copy directly; with Embeddium installed its
+    // file is the source of truth, so a change made on VulkanMod's screen is written there as well.
+
+    public static void setBuilderThreads(int value) {
+        config().builderThreads = value;
+        if (fromEmbeddium()) EmbeddiumCompat.setSharedBuilderThreads(value);
+    }
+
+    public static void setBackFaceCulling(boolean value) {
+        config().backFaceCulling = value;
+        if (fromEmbeddium()) EmbeddiumCompat.setSharedBackFaceCulling(value);
+    }
+
+    public static void setEntityCulling(boolean value) {
+        config().entityCulling = value;
+        if (fromEmbeddium()) EmbeddiumCompat.setSharedEntityCulling(value);
+    }
+
+    public static void setFrameQueueSize(int value) {
+        config().frameQueueSize = value;
+        if (fromEmbeddium()) EmbeddiumCompat.setSharedFrameQueue(value);
+    }
 }

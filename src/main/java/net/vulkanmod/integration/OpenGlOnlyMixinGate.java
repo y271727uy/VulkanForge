@@ -17,37 +17,46 @@ public final class OpenGlOnlyMixinGate {
     }
 
     public static void register() {
+        RendererMixinGate renderer = new RendererMixinGate(OpenGlOnlyMixinGate::cancelByName);
+        MixinCancellerRegistrar.register((targets, mixin) -> {
+            if (cancelByName(mixin)) return true;
+            // Transition: the structural Embeddium/Oculus rules run beside the former name-based ones, and
+            // disagreements are logged, until the logs show the structural rules cover them.
+            boolean legacy = legacyRendererRule(mixin);
+            String reason = renderer.reason(targets, mixin);
+            renderer.compare(mixin, legacy, reason);
+            return legacy || reason != null;
+        });
+    }
+
+    /** Mods that are OpenGL-only as a whole: their mixins target vanilla code, so no structural rule sees them. */
+    static boolean cancelByName(String mixin) {
+        return cancelChlorideMixin(mixin)
+                || mixin.startsWith("com.moepus.flerovium.mixins.")
+                // Accelerated Rendering replaces MC buffers with GL compute/DSA/SSBO paths. Its own
+                // availability switch is forced off separately so reload listeners skip GL setup.
+                || mixin.startsWith("com.github.argon4w.acceleratedrendering.")
+                // Super Resolution (+opengl build) is a GL 4.x upscaling pipeline: GL compute
+                // (glDispatchCompute/glMemoryBarrier), its own GL helper context and presentation
+                // takeover. None of it exists on the GL 3.3 compat layer. Its startup is skipped
+                // separately (SuperResolutionStartupMixin) so the mod stays loaded but inert.
+                || mixin.startsWith("io.homo.superresolution.")
+                // Cancel rendering hooks, not ImmediatelyFast's plugin or Forge mod construction.
+                || mixin.startsWith("net.raphimc.immediatelyfast.injection.mixins.")
+                || mixin.startsWith("net.raphimc.immediatelyfast.forge.injection.mixins.");
+    }
+
+    /** Former name-based Embeddium/Oculus rules, now covered by RendererMixinGate; kept for comparison. */
+    private static boolean legacyRendererRule(String mixin) {
         // TODO: 光影待处理。接入 Vulkan 光影管线后再启用相应的 Oculus 渲染阶段。
-        MixinCancellerRegistrar.register((targets, mixin) ->
-                mixin.startsWith("net.irisshaders.iris.mixin.")
-                        || (mixin.startsWith("net.irisshaders.iris.compat.") && mixin.contains(".mixin."))
-                        || mixin.startsWith("net.irisshaders.batchedentityrendering.mixin.")
-                        || mixin.startsWith("top.leonx.irisflw.mixin.")
-                        || mixin.startsWith("top.leonx.irisflw.forge.mixin.")
-                        || cancelChlorideMixin(mixin)
-                        || mixin.startsWith("com.moepus.flerovium.mixins.")
-                        // Embeddium's adapters for other mods (e.g. Brandon's Core iterating block entities via
-                        // SodiumWorldRenderer.instance()) assume its world renderer, which is off under Vulkan.
-                        // Embeddium's config has no switch for them, so cancel the package here.
-                        || mixin.startsWith("me.jellysquid.mods.sodium.mixin.modcompat.")
-                        // Third-party mixins that target the mixins cancelled above (MixinSquared) would fail to
-                        // find their handler with defaultRequire 1, so they go with them.
-                        || mixin.startsWith("forge.fun.qu_an.minecraft.asyncparticles.client.mixin.compat.forge.flerovium.")
-                        // Other mods' Oculus/Iris compat mixins assume Oculus's mixins applied (e.g. casting
-                        // RenderType to its BlendingStateHolder duck interface, ShoulderSurfing's SheetsMixin).
-                        // With those cancelled, treat Oculus as absent for every such compat package.
-                        || isOculusCompatMixin(mixin)
-                        // Accelerated Rendering replaces MC buffers with GL compute/DSA/SSBO paths. Its own
-                        // availability switch is forced off separately so reload listeners skip GL setup.
-                        || mixin.startsWith("com.github.argon4w.acceleratedrendering.")
-                        // Super Resolution (+opengl build) is a GL 4.x upscaling pipeline: GL compute
-                        // (glDispatchCompute/glMemoryBarrier), its own GL helper context and presentation
-                        // takeover. None of it exists on the GL 3.3 compat layer. Its startup is skipped
-                        // separately (SuperResolutionStartupMixin) so the mod stays loaded but inert.
-                        || mixin.startsWith("io.homo.superresolution.")
-                        // Cancel rendering hooks, not ImmediatelyFast's plugin or Forge mod construction.
-                        || mixin.startsWith("net.raphimc.immediatelyfast.injection.mixins.")
-                        || mixin.startsWith("net.raphimc.immediatelyfast.forge.injection.mixins."));
+        return mixin.startsWith("net.irisshaders.iris.mixin.")
+                || (mixin.startsWith("net.irisshaders.iris.compat.") && mixin.contains(".mixin."))
+                || mixin.startsWith("net.irisshaders.batchedentityrendering.mixin.")
+                || mixin.startsWith("top.leonx.irisflw.mixin.")
+                || mixin.startsWith("top.leonx.irisflw.forge.mixin.")
+                || mixin.startsWith("me.jellysquid.mods.sodium.mixin.modcompat.")
+                || mixin.startsWith("forge.fun.qu_an.minecraft.asyncparticles.client.mixin.compat.forge.flerovium.")
+                || isOculusCompatMixin(mixin);
     }
 
     private static boolean cancelChlorideMixin(String mixin) {
@@ -58,14 +67,15 @@ public final class OpenGlOnlyMixinGate {
         if (mixin.equals("me.srrapero720.chloride.forge.mixins.ParticleEngineMixin")) return true;
         if (!mixin.startsWith("me.srrapero720.chloride.mixins.")) return false;
 
-        // Keep the SaltyConfigBuilder contract and option accessors together.
+        // Keep the SaltyConfigBuilder contract and option accessors together, and the design button on
+        // Embeddium's screen (ChlorideOptionLifecycleMixin opens the selected design under Vulkan).
         String options = "me.srrapero720.chloride.mixins.impl.sodium.";
         if (!mixin.startsWith(options)) return true;
         return switch (mixin.substring(options.length())) {
             case "ConfigBuilderMixin", "ModOptionsBuilderMixin", "SodiumConfigBuilderMixin",
                     "OptionGroupBuilderMixin", "OptionPageBuilderMixin", "StatefulOptionMixin",
                     "OptionAccessor", "OptionBuilderAccessor", "OptionGroupBuilderAccessor",
-                    "PageBuilderAccessor" -> false;
+                    "PageBuilderAccessor", "VideoSettingsScreenMixin" -> false;
             default -> true;
         };
     }

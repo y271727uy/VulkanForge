@@ -28,6 +28,7 @@
   "vulkanmod.gpu.shader.failed": "自定义着色器 %s 编译失败：%s",
   "vulkanmod.options.unavailable.opengl": "OpenGL 模式下此功能不可用",
   "vulkanmod.options.unavailable.vulkan": "Vulkan 模式下此功能不可用",
+  "chloride.settings.design.vulkan": "VulkanMod",
   "vulkanmod.options.unavailable.value": "不可用",
   "vulkanmod.options.unknown": "未知",
   "vulkanmod.options.pages.video": "视频",

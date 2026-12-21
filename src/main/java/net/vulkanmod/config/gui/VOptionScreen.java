@@ -8,18 +8,15 @@ import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FormattedCharSequence;
-import net.vulkanmod.Initializer;
 import net.vulkanmod.backend.BackendSelection;
-import net.vulkanmod.integration.oculus.OculusDisabledScreen;
-import net.minecraftforge.fml.ModList;
+import net.vulkanmod.integration.chloride.ChlorideCompat;
 import net.vulkanmod.config.UpdateChecker;
 import net.vulkanmod.config.gui.render.GuiRenderer;
+import net.vulkanmod.config.gui.widget.ModIconWidget;
 import net.vulkanmod.config.gui.widget.VAbstractWidget;
 import net.vulkanmod.config.gui.widget.VButtonWidget;
 import net.vulkanmod.config.option.OptionPage;
-import net.vulkanmod.config.option.Options;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.vulkanmod.vulkan.util.ColorUtil;
 
@@ -29,10 +26,11 @@ import java.util.List;
 public class VOptionScreen extends Screen {
     public final static int MARGIN = 20;
     public final static int RED = ColorUtil.ARGB.pack(0.3f, 0.0f, 0.0f, 0.8f);
-    final ResourceLocation ICON = ResourceLocation.fromNamespaceAndPath("vulkanmod", "vlogo_transparent.png");
 
     private final Screen parent;
 
+    /** The mods whose pages this screen shows, VulkanMod first (see ModSettingsRegistry). */
+    private final List<ModSettingsEntry> modSettingsEntries;
     private final List<OptionPage> optionPages;
 
     private int currentListIdx = 0;
@@ -47,6 +45,14 @@ public class VOptionScreen extends Screen {
     private VButtonWidget applyButton;
 
     private final List<VButtonWidget> pageButtons = Lists.newArrayList();
+    private final List<ModIconWidget> iconWidgets = Lists.newArrayList();
+
+    private static final int SIDEBAR_TOP = 4;
+    private static final int PAGE_BUTTON_WIDTH = 80;
+    private static final int PAGE_BUTTON_HEIGHT = 20;
+    private static final int MOD_HEADER_HEIGHT = 28;
+    private int sidebarScroll;
+    private int sidebarHeight;
     private final List<VButtonWidget> buttons = Lists.newArrayList();
 
     public VOptionScreen(Component title, Screen parent) {
@@ -54,46 +60,22 @@ public class VOptionScreen extends Screen {
         this.parent = parent;
 
         this.optionPages = new ArrayList<>();
+        this.modSettingsEntries = new ArrayList<>(ModSettingsRegistry.INSTANCE.getModEntries());
     }
 
-    private void addPages() {
+    private void initOptionsPages() {
         this.optionPages.clear();
 
-        OptionPage page = new OptionPage(
-                Component.translatable("vulkanmod.options.pages.video").getString(),
-                Options.getVideoOpts()
-        );
-        this.optionPages.add(page);
+        for (var modPageSet : this.modSettingsEntries) {
+            modPageSet.initPages();
 
-        page = new OptionPage(
-                Component.translatable("vulkanmod.options.pages.renderer").getString(),
-                Options.getRendererOpts()
-        );
-        this.optionPages.add(page);
-
-        page = new OptionPage(
-                Component.translatable("vulkanmod.options.pages.graphics").getString(),
-                Options.getGraphicsOpts()
-        );
-        this.optionPages.add(page);
-
-        // Vulkan-only options on these pages are shown disabled under OpenGL.
-        page = new OptionPage(
-                Component.translatable("vulkanmod.options.pages.optimizations").getString(),
-                Options.getOptimizationOpts()
-        );
-        this.optionPages.add(page);
-
-        page = new OptionPage(
-                Component.translatable("vulkanmod.options.pages.other").getString(),
-                Options.getOtherOpts()
-        );
-        this.optionPages.add(page);
+            this.optionPages.addAll(modPageSet.getPages());
+        }
     }
 
     @Override
     protected void init() {
-        this.addPages();
+        this.initOptionsPages();
 
         int top = 40;
         int bottom = 60;
@@ -131,22 +113,31 @@ public class VOptionScreen extends Screen {
         }
     }
 
-    private void addPageButtons(int x0, int y0, int width, int height, boolean verticalLayout) {
+    /** Mod headers and their page buttons, scrolled by {@link #sidebarScroll}. */
+    private void addPageButtons(int x0, int y0, int width) {
         int x = x0;
-        int y = y0;
-        for (int i = 0; i < this.optionPages.size(); ++i) {
-            var page = this.optionPages.get(i);
-            final int finalIdx = i;
-            VButtonWidget widget = new VButtonWidget(x, y, width, height, Component.nullToEmpty(page.name), button -> this.setOptionList(finalIdx));
-            this.buttons.add(widget);
-            this.pageButtons.add(widget);
-            this.addWidget(widget);
+        int y = y0 - this.sidebarScroll;
+        int j = 0;
+        for (var modEntry : this.modSettingsEntries) {
+            var pages = modEntry.getPages();
+            if (pages.isEmpty()) continue;
 
-            if (verticalLayout)
-                y += height + 1;
-            else
-                x += width + 1;
+            ModIconWidget iconWidget = new ModIconWidget(modEntry.modName, modEntry.getIcon(), x, y, width, MOD_HEADER_HEIGHT);
+            this.iconWidgets.add(iconWidget);
+            y += MOD_HEADER_HEIGHT;
+
+            for (OptionPage page : pages) {
+                final int finalIdx = j;
+                VButtonWidget widget = new VButtonWidget(x, y, width, PAGE_BUTTON_HEIGHT, Component.nullToEmpty(page.name), button -> this.setOptionList(finalIdx));
+                this.buttons.add(widget);
+                this.pageButtons.add(widget);
+                this.addWidget(widget);
+
+                y += PAGE_BUTTON_HEIGHT + 1;
+                j++;
+            }
         }
+        this.sidebarHeight = y + this.sidebarScroll - y0;
 
         this.pageButtons.get(this.currentListIdx).setSelected(true);
     }
@@ -154,9 +145,10 @@ public class VOptionScreen extends Screen {
     private void buildPage() {
         this.buttons.clear();
         this.pageButtons.clear();
+        this.iconWidgets.clear();
         this.clearWidgets();
 
-        this.addPageButtons(MARGIN, 40, 80, 22, true);
+        this.addPageButtons(MARGIN, SIDEBAR_TOP, PAGE_BUTTON_WIDTH);
 
         VOptionList currentList = this.optionPages.get(this.currentListIdx).getOptionList();
         this.addWidget(currentList);
@@ -206,11 +198,15 @@ public class VOptionScreen extends Screen {
         this.addWidget(this.doneButton);
         this.addWidget(this.supportButton);
 
-        if (BackendSelection.isVulkan() && ModList.get().isLoaded("oculus")) {
-            var oculusButton = new VButtonWidget(MARGIN, 6, 80, buttonHeight, Component.literal("Oculus"),
-                    button -> this.minecraft.setScreen(new OculusDisabledScreen(this)));
-            this.buttons.add(oculusButton);
-            this.addWidget(oculusButton);
+        // Right of the logo, which sits above the page buttons: lined up with the option list.
+        int topLeftX = MARGIN + 90;
+        // Chloride's settings designs: this screen is one of them; the button moves on to the next, as Chloride's does.
+        Component design = ChlorideCompat.designButtonLabel();
+        if (design != null) {
+            var designButton = new VButtonWidget(topLeftX, 6, minecraft.font.width(design) + 10, buttonHeight, design,
+                    button -> ChlorideCompat.nextDesign(this.parent));
+            this.buttons.add(designButton);
+            this.addWidget(designButton);
         }
 
         if (UpdateChecker.isUpdateAvailable()) {
@@ -260,6 +256,16 @@ public class VOptionScreen extends Screen {
             return currentList.mouseScrolled(mouseX, mouseY, scrollDelta);
         }
 
+        if (mouseX >= MARGIN && mouseX < MARGIN + PAGE_BUTTON_WIDTH) {
+            int max = Math.max(0, this.sidebarHeight - (this.height - SIDEBAR_TOP * 2));
+            int scroll = Math.max(0, Math.min(max, this.sidebarScroll - (int) (scrollDelta * 20)));
+            if (scroll != this.sidebarScroll) {
+                this.sidebarScroll = scroll;
+                this.buildPage();
+            }
+            return true;
+        }
+
         return super.mouseScrolled(mouseX, mouseY, scrollDelta);
     }
 
@@ -276,9 +282,6 @@ public class VOptionScreen extends Screen {
 
         this.renderBackground(guiGraphics);
 
-        int size = 36;
-        guiGraphics.blit(ICON, MARGIN + 40 - 18, 4, 0f, 0f, size, size, size, size);
-
         VOptionList currentList = this.optionPages.get(this.currentListIdx).getOptionList();
         currentList.updateState(mouseX, mouseY);
         currentList.renderWidget(mouseX, mouseY);
@@ -291,6 +294,9 @@ public class VOptionScreen extends Screen {
     }
 
     public void renderButtons(int mouseX, int mouseY) {
+        for (var widget : this.iconWidgets) {
+            widget.render(mouseX, mouseY);
+        }
         for (VButtonWidget button : buttons) {
             button.render(mouseX, mouseY);
         }
@@ -342,6 +348,15 @@ public class VOptionScreen extends Screen {
     }
 
     private void setOptionList(int i) {
+        OptionPage page = this.optionPages.get(i);
+        if (page.isExternal()) {
+            Screen screen = page.externalScreen(this);
+            if (screen != null) {
+                this.minecraft.setScreen(screen);
+            }
+            return;
+        }
+
         this.currentListIdx = i;
 
         this.buildPage();
@@ -356,6 +371,8 @@ public class VOptionScreen extends Screen {
             page.updateOptionStates();
         }
 
-        Initializer.CONFIG.write();
+        for (var modEntry : this.modSettingsEntries) {
+            modEntry.runOnApply();
+        }
     }
 }
