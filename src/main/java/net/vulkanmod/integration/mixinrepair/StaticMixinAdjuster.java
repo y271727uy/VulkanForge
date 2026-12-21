@@ -144,7 +144,7 @@ final class StaticMixinAdjuster implements MixinAnnotationAdjuster {
         if ((index == null && !analyze) || exclusions.excludes(mixin.replace('/', '.'), sources)) return annotation;
 
         if (analyze && impact != null) {
-            boolean matches = inScope(impact, owner, annotation);
+            boolean matches = inScope(impact, owner, annotation, false);
             if (!matches) analyze = false;
             // Mixin prepares a mixin before applying it, so this precedes the owner's preApply.
             if (analyze && demand != null) demand.add(owner.replace('.', '/'));
@@ -253,7 +253,7 @@ final class StaticMixinAdjuster implements MixinAnnotationAdjuster {
      */
     private boolean convertRedirect(String owner, AdjustableAnnotationNode annotation) {
         if (impact == null) return true; // Offline replay has no impact data; its snapshot pair bounds the scope.
-        boolean convert = inScope(impact.redirectScope(), owner, annotation);
+        boolean convert = inScope(impact.redirectScope(), owner, annotation, true);
         if (!convert) {
             LOG.debug("VULKANMOD_MIXIN_SKIP owner={} reason=redirect-outside-call-scope", owner);
             CompatReport.event("SKIP reason=redirect-outside-call-scope");
@@ -262,8 +262,8 @@ final class StaticMixinAdjuster implements MixinAnnotationAdjuster {
     }
 
     /** ImpactScope on the annotation as written, then once more with its refmap applied. */
-    private static boolean inScope(ImpactIndex index, String owner, AdjustableAnnotationNode annotation) {
-        if (ImpactScope.accepts(index, owner, annotation, java.util.function.UnaryOperator.identity())) return true;
+    private static boolean inScope(ImpactIndex index, String owner, AdjustableAnnotationNode annotation, boolean call) {
+        if (scope(index, owner, annotation, call)) return true;
         if (!(annotation instanceof MethodListAnnotationNode list) || list.getRemapper() == null ||
                 !annotation.<Boolean>get("remap").orElse(true)) return false;
         var clone = new AnnotationNode(annotation.desc);
@@ -272,7 +272,13 @@ final class StaticMixinAdjuster implements MixinAnnotationAdjuster {
         if (!(mapped instanceof MethodListAnnotationNode methods)) return false;
         methods.setRemapper(list.getRemapper());
         methods.applyRefmap();
-        return ImpactScope.accepts(index, owner, mapped, java.util.function.UnaryOperator.identity());
+        return scope(index, owner, mapped, call);
+    }
+
+    private static boolean scope(ImpactIndex index, String owner, AnnotationNode annotation, boolean call) {
+        var identity = java.util.function.UnaryOperator.<String>identity();
+        return call ? ImpactScope.coversCall(index, owner, annotation, identity)
+                : ImpactScope.accepts(index, owner, annotation, identity);
     }
 
     private static void hook(AdjustableAnnotationNode node, String method, String call) {

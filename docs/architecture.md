@@ -92,7 +92,7 @@ flowchart TD
 
 ## 3. Coremod 重定位裸 GL 调用
 
-项目通过 ModLauncher 的 `ITransformationService` 注册 ASM 转换器。候选扫描与后端判断分开执行。转换时读取 [GlRedirectLaunchState](../src/main/java/net/vulkanmod/integration/opengl/GlRedirectLaunchState.java) 发布的 `vulkanmod.glRedirect.*` 属性。状态尚未就绪时，当前类直接返回，之后不会重试。
+项目通过 ModLauncher 的 `ITransformationService` 注册 ASM 转换器。候选扫描与后端判断分开执行。扫描阶段就用 GlCallRewriter 判定每个引用 GL 的类：只有能整类改写的类才注册为转换目标，因为 ModLauncher 会对每个目标类完整解析并以 COMPUTE_FRAMES 重写，无论是否改动；不完整的类在扫描时输出 `VULKANMOD_GL_REDIRECT_MISSING`。类型迁移候选在扫描后按全部模组的类索引判定，同样只保留真正会改动的类。各 jar 的扫描结果缓存在 `.cache/vulkanmod/glredirect-scan.bin`，以文件身份和规则指纹为键，`-Dvulkanmod.glRedirect.scanCache=false` 可关闭。转换时读取 [GlRedirectLaunchState](../src/main/java/net/vulkanmod/integration/opengl/GlRedirectLaunchState.java) 发布的 `vulkanmod.glRedirect.*` 属性。状态尚未就绪时，当前类直接返回，之后不会重试。
 
 ```mermaid
 flowchart TD
@@ -113,7 +113,7 @@ flowchart TD
     Commit -->|运行时调用| Dispatch["GlCallsiteDispatch 等映射目标"]
 ```
 
-例如 [映射表](../GLRedirectService/src/service/resources/glredirect/vulkanmod_gl_redirect_mappings.json) 将 `GL11.glColor4f(FFFF)V` 指向同签名的 `GlCallsiteDispatch.glColor4f`。扫描还检查字段读取、LDC 方法句柄和 invokedynamic 引导参数。已由 LWJGL 覆写覆盖的调用可原样保留。
+例如映射表将 `GL11.glColor4f(FFFF)V` 指向同签名的 `GlCallsiteDispatch.glColor4f`。映射表和 `GlCallsiteDispatch` 都在构建时由 [tools/glcontracts](../tools/glcontracts/GlContractGenerator.java) 生成：[GlCoreFunctions](../src/main/java/net/vulkanmod/integration/opengl/GlCoreFunctions.java) 里的每个同名同描述符方法自动获得入口，并从所有 `GLxx`/`GLxxC` 类重定向；例外（额外重定向的扩展类、其他处理器、metadata 门控、手写入口）登记在 [gl-functions.contracts](../tools/glcontracts/gl-functions.contracts)，手写入口位于 [GlDispatchSupport](../src/main/java/net/vulkanmod/integration/opengl/GlDispatchSupport.java)。扫描还检查字段读取、LDC 方法句柄和 invokedynamic 引导参数。已由 LWJGL 覆写覆盖的调用可原样保留。
 
 整类提交只覆盖 [GlCallRewriter](../GLRedirectService/src/service/java/net/vulkanmod/glredirect/GlCallRewriter.java) 收集的修改。[GlRedirectTransformer](../GLRedirectService/src/service/java/net/vulkanmod/glredirect/GlRedirectTransformer.java) 先执行的类型迁移不会随 GL 修改一起回滚。
 

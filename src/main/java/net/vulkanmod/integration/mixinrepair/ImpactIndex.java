@@ -39,6 +39,10 @@ final class ImpactIndex {
     private volatile MultisetIndex<Key> index;
     /** "owner name(desc)" and "owner name#" of enabled @Overwrite sites. Written before index is published. */
     private volatile Set<String> overwrites = Set.of();
+    /** Owners of {@link #overwrites}, so callers can skip selector work for every other class. */
+    private volatile Set<String> overwrittenOwners = Set.of();
+    /** Every indexed owner. Each key's owner also has its owner-only key, so this answers {@link #owner} exactly. */
+    private volatile Set<String> owners = Set.of();
     int indexedKeys() { return index().indexedSize(); }
 
     static ImpactIndex read(JsonObject data, JsonObject rules) { return read(data, rules, (owner, mixin) -> true); }
@@ -80,7 +84,7 @@ final class ImpactIndex {
 
     private MultisetIndex<Key> build() {
         Set<Key> keys = new LinkedHashSet<>();
-        Set<String> overwritten = new HashSet<>();
+        Set<String> overwritten = new HashSet<>(), overwrittenBy = new HashSet<>(), indexed = new HashSet<>();
         Map<String, Boolean> decisions = new HashMap<>();
         Set<String> mixins = new HashSet<>(), kept = new HashSet<>();
         for (var s : sites) {
@@ -90,9 +94,11 @@ final class ImpactIndex {
             kept.add(mixin);
             String owner = s.owner.replace('.', '/');
             keys.add(new Key(owner, "", "", ""));
+            indexed.add(owner);
             if (s.method.isEmpty()) continue;
             String method = normalize(owner, s.method);
             if ("Overwrite".equals(s.injector)) {
+                overwrittenBy.add(owner);
                 overwritten.add(owner + " " + bare(method) + "#");
                 if (method.contains("(")) overwritten.add(owner + " " + method);
             }
@@ -110,6 +116,7 @@ final class ImpactIndex {
                 var rule = item.getAsJsonObject();
                 String owner = rule.get("target_class").getAsString().replace('.', '/');
                 keys.add(new Key(owner, "", "", ""));
+                indexed.add(owner);
                 if (rule.has("methods")) {
                     for (var method : rule.getAsJsonArray("methods"))
                         addName(keys, owner, bare(normalize(owner, method.getAsString())));
@@ -120,6 +127,8 @@ final class ImpactIndex {
             }
         }
         overwrites = Set.copyOf(overwritten);
+        overwrittenOwners = Set.copyOf(overwrittenBy);
+        owners = Set.copyOf(indexed);
         if (!redirectScope && decisions.containsValue(false)) LogManager.getLogger("VulkanModMixinCompat").info(
                 "VULKANMOD_MIXIN_IMPACT enabledMixins={}/{} keys={}", kept.size(), mixins.size(), keys.size());
         return MultisetIndex.build(keys, Key::features);
@@ -151,18 +160,26 @@ final class ImpactIndex {
     }
 
     boolean owner(String owner) {
-        return contains(new Key(owner.replace('.', '/'), "", "", ""));
+        index();
+        return owners.contains(owner.replace('.', '/'));
     }
 
     boolean method(String name, String selector) { return point(name, selector, "", ""); }
 
     boolean point(String name, String selector, String kind, String target) {
         String owner = name.replace('.', '/');
+        if (!owner(owner)) return false;
         String method = normalize(owner, selector);
         if (contains(new Key(owner, "*", "*", ""))) return true;
-        if (method.contains("*")) return owner(owner);
+        if (method.contains("*")) return true;
         if (matches(owner, method, kind, target)) return true;
         return method.contains("(") && matches(owner, bare(method) + "#", kind, target);
+    }
+
+    /** Whether an enabled VulkanMod mixin overwrites any method of this class. */
+    boolean overwrites(String name) {
+        index();
+        return overwrittenOwners.contains(name.replace('.', '/'));
     }
 
     /**

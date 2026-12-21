@@ -65,6 +65,8 @@ dependencies {
 
 tasks.named('processResources').configure {
     from(rootProject.file('src/main/resources/vulkanmod_mixin_compat.json')) { into 'glredirect' }
+    // Generated with GlCallsiteDispatch from tools/glcontracts, so the table and the entry points cannot drift apart.
+    from(rootProject.glContractsResources)
 }
 
 tasks.named('jar', Jar).configure {

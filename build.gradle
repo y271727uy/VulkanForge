@@ -519,6 +519,44 @@ tasks.named('compileJava').configure {
     outputs.files(mixinMembers, mixinRefmap)
 }
 
+// GL contracts: GlCoreFunctions plus the exception table generate GlCallsiteDispatch and the coremod's mapping table.
+// The generator reads LWJGL as class files and needs only ASM, so it never resolves the mod's dependency graph and
+// never downloads: both jars come from the local Gradle cache ForgeGradle already populated.
+def glContractsCachedJar = { String group, String artifact, String version ->
+    def directory = new File(gradle.gradleUserHomeDir, "caches/modules-2/files-2.1/${group}/${artifact}/${version}")
+    def jars = directory.isDirectory() ? fileTree(directory) { include "**/${artifact}-${version}.jar" }.files : [] as Set
+    if (jars.size() != 1) {
+        throw new GradleException("Expected exactly one cached ${group}:${artifact}:${version} jar under ${directory}; found ${jars.size()}. No download is attempted.")
+    }
+    return jars.iterator().next()
+}
+def glContractsAsm = files(glContractsCachedJar('org.ow2.asm', 'asm', '9.8'))
+def glContractsLwjgl = glContractsCachedJar('org.lwjgl', 'lwjgl-opengl', '3.3.1')
+def glContractsTool = tasks.register('compileGlContractsTool', JavaCompile) {
+    source = fileTree('tools/glcontracts') { include '*.java' }
+    classpath = glContractsAsm
+    options.compilerArgs += ['-proc:none']
+    destinationDirectory = layout.buildDirectory.dir('gl-contracts/tool')
+}
+def glContractsJava = layout.buildDirectory.dir('generated/gl-contracts/java')
+def glContractsResources = layout.buildDirectory.dir('generated/gl-contracts/resources')
+def generateGlContracts = tasks.register('generateGlContracts', JavaExec) {
+    dependsOn glContractsTool
+    classpath = files(glContractsTool.flatMap { it.destinationDirectory }) + glContractsAsm
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
+    mainClass = 'net.vulkanmod.tools.glcontracts.GlContractGenerator'
+    def contracts = file('tools/glcontracts/gl-functions.contracts')
+    def core = file('src/main/java/net/vulkanmod/integration/opengl/GlCoreFunctions.java')
+    def support = file('src/main/java/net/vulkanmod/integration/opengl/GlDispatchSupport.java')
+    inputs.files(glContractsLwjgl, contracts, core, support)
+    outputs.dirs(glContractsJava, glContractsResources)
+    args glContractsLwjgl, contracts, core, support, glContractsJava.get().asFile, glContractsResources.get().asFile
+    doFirst { delete glContractsJava, glContractsResources }
+}
+sourceSets.main.java.srcDir(files(glContractsJava).builtBy(generateGlContracts))
+// GLRedirectService packages the mapping table from here (glredirect/vulkanmod_gl_redirect_mappings.json).
+ext.glContractsResources = files(glContractsResources).builtBy(generateGlContracts)
+
 // Run after annotation processing, before resource packaging. The scanner itself stays outside the mod.
 def impactTool = tasks.register('compileMixinImpactTool', JavaCompile) {
     source = fileTree('tools/mixinimpact') { include '*.java' }

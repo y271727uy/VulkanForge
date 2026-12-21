@@ -25,6 +25,8 @@ final class ClassMigration {
 
     static ClassNode rewrite(MigrationRules rules, ClassNode input) {
         if (rules.relocations.containsKey(input.name) || GlCandidateScanner.mixinAnnotation(input) != null) return input;
+        // Most candidates only mention a marker without using a migrated member: answer that without copying.
+        if (rules.relocations.isEmpty() && !touches(rules, input)) return input;
         var copy = new ClassNode();
         input.accept(copy);
         var migration = new ClassMigration(rules, copy);
@@ -42,6 +44,51 @@ final class ClassMigration {
         for (var f : result.fields) if (!keys.add(f.name + ":" + f.desc))
             throw new IllegalArgumentException("Field collision after relocation " + f.name);
         return result;
+    }
+
+    /** True when some reference in the class would be adapted; same decisions as {@link #adapt}, no side effects. */
+    private static boolean touches(MigrationRules rules, ClassNode node) {
+        for (var method : node.methods) {
+            for (var n = method.instructions.getFirst(); n != null; n = n.getNext()) {
+                if (n instanceof FieldInsnNode f) {
+                    int opcode = f.getOpcode();
+                    if (adaptable(rules, node, f.owner, f.name, f.desc, opcode == GETSTATIC || opcode == PUTSTATIC,
+                            opcode == PUTSTATIC || opcode == PUTFIELD, false, false)) return true;
+                } else if (n instanceof MethodInsnNode m) {
+                    if (m.getOpcode() != INVOKESPECIAL && adaptable(rules, node, m.owner, m.name, m.desc,
+                            m.getOpcode() == INVOKESTATIC, false, m.itf, false)) return true;
+                } else if (n instanceof LdcInsnNode ldc) {
+                    if (touches(rules, node, ldc.cst)) return true;
+                } else if (n instanceof InvokeDynamicInsnNode indy) {
+                    if (touches(rules, node, indy.bsm)) return true;
+                    for (Object argument : indy.bsmArgs) if (touches(rules, node, argument)) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean touches(MigrationRules rules, ClassNode node, Object constant) {
+        if (constant instanceof Handle h) {
+            int tag = h.getTag();
+            return adaptable(rules, node, h.getOwner(), h.getName(), h.getDesc(),
+                    tag == H_GETSTATIC || tag == H_PUTSTATIC || tag == H_INVOKESTATIC,
+                    tag == H_PUTFIELD || tag == H_PUTSTATIC, h.isInterface(), tag == H_INVOKESPECIAL || tag == H_NEWINVOKESPECIAL);
+        }
+        if (constant instanceof ConstantDynamic c) {
+            if (touches(rules, node, c.getBootstrapMethod())) return true;
+            for (int i = 0; i < c.getBootstrapMethodArgumentCount(); i++) {
+                if (touches(rules, node, c.getBootstrapMethodArgument(i))) return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean adaptable(MigrationRules rules, ClassNode caller, String owner, String name, String desc,
+                                     boolean stat, boolean write, boolean itf, boolean special) {
+        if (special || owner.equals(caller.name)) return false;
+        if ((caller.access & ACC_INTERFACE) != 0 && (caller.version & 0xffff) < V1_8) return false;
+        return rules.replacement(owner, name, desc, stat, write, itf) != null;
     }
 
     private void rewrite(MethodNode method) {
@@ -90,7 +137,7 @@ final class ClassMigration {
         if (cached != null) return cached;
         boolean stat = tag == H_GETSTATIC || tag == H_PUTSTATIC || tag == H_INVOKESTATIC;
         boolean write = tag == H_PUTFIELD || tag == H_PUTSTATIC;
-        var next = rules.replacement(new Member(h.getOwner(), h.getName(), h.getDesc()), stat, write, h.isInterface());
+        var next = rules.replacement(h.getOwner(), h.getName(), h.getDesc(), stat, write, h.isInterface());
         if (next == null) return h;
         boolean field = tag <= H_PUTSTATIC;
         var params = new ArrayList<Type>();

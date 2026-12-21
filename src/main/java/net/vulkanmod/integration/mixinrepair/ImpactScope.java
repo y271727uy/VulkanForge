@@ -10,6 +10,19 @@ final class ImpactScope {
     private ImpactScope() {}
 
     static boolean accepts(ImpactIndex index, String owner, AnnotationNode annotation, UnaryOperator<String> mapper) {
+        return accepts(index, owner, annotation, mapper, false);
+    }
+
+    /**
+     * For converting a redirect: only the call site itself counts. A wrapper, slice or local capture changes
+     * nothing about it, and a redirect without an exact INVOKE, FIELD or NEW target is never converted.
+     */
+    static boolean coversCall(ImpactIndex index, String owner, AnnotationNode annotation, UnaryOperator<String> mapper) {
+        return accepts(index, owner, annotation, mapper, true);
+    }
+
+    private static boolean accepts(ImpactIndex index, String owner, AnnotationNode annotation,
+                                   UnaryOperator<String> mapper, boolean callSite) {
         if (annotation == null) return false;
         AnnotationNode original = CaptureRepair.WRAPPER.equals(annotation.desc) ||
                 annotation.desc.endsWith("/FactoryRedirectWrapper;") ? Annotations.getValue(annotation, "original") : null;
@@ -23,6 +36,16 @@ final class ImpactScope {
         for (String method : methods) {
             String selector = remap ? mapper.apply(method) : method;
             if (!index.method(owner, selector)) continue;
+            if (callSite) {
+                for (var at : points) {
+                    String kind = Annotations.getValue(at, "value", "");
+                    String target = Annotations.getValue(at, "target", "");
+                    if (!kind.equals("INVOKE") && !kind.equals("FIELD") && !kind.equals("NEW") || target.isEmpty()) continue;
+                    if (remap && Annotations.getValue(at, "remap", Boolean.TRUE)) target = mapper.apply(target);
+                    if (index.point(owner, selector, kind, target)) return true;
+                }
+                continue;
+            }
             if (original != null || points.isEmpty() || Annotations.getValue(annotation, "locals") != null ||
                     Annotations.getValue(annotation, "slice") != null) return true;
             for (var at : points) {

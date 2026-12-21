@@ -31,7 +31,6 @@ public final class GlRedirectRules {
     /** Dispatch target of rewritten capability flag reads: {@code capability(String)Z}. */
     public static final String CAPABILITY_METHOD = "capability";
     public static final String CAPABILITY_DESCRIPTOR = "(Ljava/lang/String;)Z";
-    private static final Pattern GL_FAMILY_MEMBER = Pattern.compile("org/lwjgl/opengl/GL[1-4][0-9]C?");
     public static final String MAPPINGS_RESOURCE = "/glredirect/vulkanmod_gl_redirect_mappings.json";
     public static final String EXCLUSIONS_RESOURCE = "/glredirect/vulkanmod_gl_redirect_exclusions.json";
 
@@ -54,6 +53,8 @@ public final class GlRedirectRules {
     private static final Pattern MOD_ID = Pattern.compile("[a-z][a-z0-9_]{1,63}");
 
     private final Set<String> mappings;
+    /** The same table as owner -> name -> descriptors, so a call-site lookup allocates nothing. */
+    private final Map<String, Map<String, Set<String>>> byOwner;
     /** Names of GL entry points with at least one mapped LWJGL signature (any GL owner). */
     private final Set<String> mappedGlNames;
     private final Set<String> glStateManagerNames;
@@ -65,10 +66,13 @@ public final class GlRedirectRules {
                             Set<String> sourceCovered) {
         this.mappings = mappings;
         Set<String> names = new HashSet<>();
+        Map<String, Map<String, Set<String>>> index = new java.util.HashMap<>();
         for (String key : mappings) {
             String[] parts = key.split("#", -1);
             if (parts[0].startsWith(GL_PREFIX)) names.add(parts[1]);
+            index.computeIfAbsent(parts[0], o -> new java.util.HashMap<>()).computeIfAbsent(parts[1], n -> new HashSet<>()).add(parts[2]);
         }
+        this.byOwner = index;
         this.mappedGlNames = Set.copyOf(names);
         this.glStateManagerNames = glStateManagerNames;
         this.exclusions = exclusions;
@@ -88,7 +92,7 @@ public final class GlRedirectRules {
 
     /** True when a GL call already reaches a VulkanMod implementation without any call-site rewrite. */
     public boolean isSourceCovered(String owner, String name, String descriptor) {
-        return sourceCovered.contains(key(owner, name, descriptor));
+        return !sourceCovered.isEmpty() && sourceCovered.contains(key(owner, name, descriptor));
     }
 
     public int sourceCoveredCount() {
@@ -175,8 +179,25 @@ public final class GlRedirectRules {
 
     public boolean isMapped(String owner, String name, String descriptor) {
         if (owner.equals(GL_FAMILY)) return false; // the family token is a table key, never a real call owner
-        return mappings.contains(key(owner, name, descriptor))
-                || (GL_FAMILY_MEMBER.matcher(owner).matches() && mappings.contains(key(GL_FAMILY, name, descriptor)));
+        return contains(owner, name, descriptor) || (isFamilyMember(owner) && contains(GL_FAMILY, name, descriptor));
+    }
+
+    private boolean contains(String owner, String name, String descriptor) {
+        Map<String, Set<String>> names = byOwner.get(owner);
+        if (names == null) return false;
+        Set<String> descriptors = names.get(name);
+        return descriptors != null && descriptors.contains(descriptor);
+    }
+
+    /** {@code org/lwjgl/opengl/GL[1-4][0-9]C?} without a regex: this runs for every GL call site. */
+    static boolean isFamilyMember(String owner) {
+        int base = GL_PREFIX.length();
+        int length = owner.length();
+        if ((length != base + 4 && length != base + 5) || !owner.startsWith(GL_PREFIX)) return false;
+        char major = owner.charAt(base + 2);
+        char minor = owner.charAt(base + 3);
+        return owner.charAt(base) == 'G' && owner.charAt(base + 1) == 'L' && major >= '1' && major <= '4'
+                && minor >= '0' && minor <= '9' && (length == base + 4 || owner.charAt(base + 4) == 'C');
     }
 
     /**

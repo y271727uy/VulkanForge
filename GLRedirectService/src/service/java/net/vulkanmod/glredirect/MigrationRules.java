@@ -30,7 +30,21 @@ final class MigrationRules {
     private final Map<Pair, Member> adapters = new HashMap<>();
     private final Set<String> markers = new HashSet<>();
     private final Map<String, Optional<ClassNode>> headers = new ConcurrentHashMap<>();
+    /** Answers of {@link #replacement}, negative ones included: it runs for every field and call instruction. */
+    private final Map<Query, Optional<Member>> replacements = new ConcurrentHashMap<>();
     private final List<Path> roots;
+    /** Which root serves each class, once the scan has listed them; null until then. */
+    private volatile Index index;
+
+    private record Query(String owner, String name, String desc, int flags) {
+    }
+
+    /**
+     * @param classes   internal class name -> position in {@code roots} of the first indexed root serving it
+     * @param unindexed positions of roots that were not listed (skipped or unreadable files), ascending
+     */
+    private record Index(Map<String, Integer> classes, int[] unindexed) {
+    }
 
     static MigrationRules bundled(List<Path> roots) throws IOException {
         try (var in = MigrationRules.class.getResourceAsStream("/glredirect/vulkanmod_mixin_compat.json")) {
@@ -102,6 +116,33 @@ final class MigrationRules {
         return false;
     }
 
+    /** Constant-pool substrings that make a class a migration candidate. */
+    Set<String> markers() {
+        return Collections.unmodifiableSet(markers);
+    }
+
+    List<Path> roots() {
+        return roots;
+    }
+
+    /**
+     * Replaces the per-lookup probe of every root with one map lookup. {@code classes} lists, per root position, the
+     * classes it serves; roots missing from it are still probed, in order, so the first root wins exactly as before.
+     */
+    void index(Map<Integer, List<String>> classes) {
+        Map<String, Integer> owners = new HashMap<>();
+        List<Integer> unindexed = new ArrayList<>();
+        for (int i = 0; i < roots.size(); i++) {
+            List<String> names = classes.get(i);
+            if (names == null) {
+                unindexed.add(i);
+                continue;
+            }
+            for (String name : names) owners.putIfAbsent(name, i);
+        }
+        index = new Index(owners, unindexed.stream().mapToInt(Integer::intValue).toArray());
+    }
+
     private Optional<ClassNode> header(String owner) {
         if (owner.startsWith("/") || owner.contains("..") || owner.contains("\\") || owner.contains(":"))
             return Optional.empty();
@@ -115,18 +156,32 @@ final class MigrationRules {
                 return Optional.empty();
             }
         }
-        for (Path root : roots) {
-            Path file = root.resolve(owner + ".class");
-            if (!Files.isRegularFile(file)) continue;
-            try (var in = Files.newInputStream(file)) {
-                var node = new ClassNode();
-                new ClassReader(in).accept(node, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
-                return owner.equals(node.name) ? Optional.of(node) : Optional.empty();
-            } catch (IOException ignored) {
-                return Optional.empty();
+        Index current = index;
+        if (current == null) {
+            for (Path root : roots) {
+                Path file = root.resolve(owner + ".class");
+                if (Files.isRegularFile(file)) return read(owner, file);
             }
+            return Optional.empty();
         }
-        return Optional.empty();
+        Integer hit = current.classes.get(owner);
+        int limit = hit == null ? Integer.MAX_VALUE : hit;
+        for (int position : current.unindexed) {
+            if (position >= limit) break;
+            Path file = roots.get(position).resolve(owner + ".class");
+            if (Files.isRegularFile(file)) return read(owner, file);
+        }
+        return hit == null ? Optional.empty() : read(owner, roots.get(hit).resolve(owner + ".class"));
+    }
+
+    private static Optional<ClassNode> read(String owner, Path file) {
+        try (var in = Files.newInputStream(file)) {
+            var node = new ClassNode();
+            new ClassReader(in).accept(node, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+            return owner.equals(node.name) ? Optional.of(node) : Optional.empty();
+        } catch (IOException ignored) {
+            return Optional.empty();
+        }
     }
 
     private Type migrated(Type type) {
@@ -144,6 +199,24 @@ final class MigrationRules {
         var hierarchy = new Hierarchy(name -> headers.computeIfAbsent(name, this::header).orElse(null));
         var declaration = hierarchy.resolve(owner, key.name, key.desc);
         return declaration == null ? -1 : declaration.access();
+    }
+
+    /**
+     * The member a reference should use instead, or null. Memoised: the answer depends only on the reference and on
+     * class headers, which do not change during a launch. A reference that cannot even be a configured member (a
+     * name such as Kotlin's {@code foo-impl}) has no replacement instead of failing the whole class.
+     */
+    Member replacement(String owner, String name, String desc, boolean stat, boolean write, boolean itf) {
+        int flags = (stat ? 1 : 0) | (write ? 2 : 0) | (itf ? 4 : 0);
+        return replacements.computeIfAbsent(new Query(owner, name, desc, flags), query -> {
+            Member source;
+            try {
+                source = new Member(owner, name, desc);
+            } catch (IllegalArgumentException notAMember) {
+                return Optional.empty();
+            }
+            return Optional.ofNullable(replacement(source, stat, write, itf));
+        }).orElse(null);
     }
 
     Member replacement(Member source, boolean stat, boolean write, boolean itf) {

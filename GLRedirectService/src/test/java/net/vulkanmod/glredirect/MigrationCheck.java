@@ -39,7 +39,7 @@ public final class MigrationCheck extends ClassLoader {
         } catch (IllegalArgumentException expected) {
             // Invalid configuration must not partially migrate a class.
         }
-        var scanner = new GlCandidateScanner(gl, rules::candidate);
+        var scanner = new GlCandidateScanner(gl, rules.markers());
         var scan = scanner.scan(root);
         if (!scan.typeCandidates().contains(NAME) || scan.candidates().contains(NAME))
             throw new AssertionError("ordinary class without GL");

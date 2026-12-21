@@ -52,7 +52,7 @@ final class OverwriteGuard {
 
     static AdjustableAnnotationNode apply(ImpactIndex impact, List<String> classes, String mixin, MethodNode handler,
                                           AdjustableAnnotationNode annotation) {
-        if (impact == null || annotation == null) return annotation;
+        if (impact == null || annotation == null || classes.stream().noneMatch(impact::overwrites)) return annotation;
         var clone = new AnnotationNode(annotation.desc);
         annotation.accept(clone);
         AnnotationNode injector = clone;

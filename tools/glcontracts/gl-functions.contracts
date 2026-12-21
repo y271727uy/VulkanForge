@@ -1,0 +1,100 @@
+# GL call-site contracts: exceptions only.
+#
+# Convention (no line needed): every public static method of GlCoreFunctions keeps the exact name and descriptor of
+# the LWJGL static it replaces. Each one gets a guarded entry point in GlCallsiteDispatch (render thread + Renderer
+# ready, failures recorded and rethrown) and is redirected from every GLxx/GLxxC class (the GL* family) and from
+# every opted-in owner below that declares the same signature.
+#
+# Directives (descriptors are JVM descriptors; '#' starts a comment):
+#   owner    <lwjgl class>              redirect this non-GLxx class too, wherever it declares a served signature
+#   source   <owner> <name(desc)>       redirect one non-LWJGL owner's method (e.g. GlStateManager) to the same entry
+#   handler  <name(desc)> <call>        entry point not served by GlCoreFunctions; <call> is a method name (arguments
+#                                       passed through as p0..pN) or a full call expression over p0..pN
+#   metadata <name(desc)> <expr>        immutable context metadata: <expr> over p0..pN true skips the Renderer check
+#   special  <name(desc)>               hand-written in GlDispatchSupport; the generator only maps it
+
+# --- extension classes whose calls are redirected ---
+owner org/lwjgl/opengl/GL
+owner org/lwjgl/opengl/GLUtil
+owner org/lwjgl/opengl/AMDDebugOutput
+owner org/lwjgl/opengl/ARBBaseInstance
+owner org/lwjgl/opengl/ARBBufferStorage
+owner org/lwjgl/opengl/ARBDebugOutput
+owner org/lwjgl/opengl/ARBDirectStateAccess
+owner org/lwjgl/opengl/ARBDrawIndirect
+owner org/lwjgl/opengl/ARBGLSPIRV
+owner org/lwjgl/opengl/ARBIndirectParameters
+owner org/lwjgl/opengl/ARBInstancedArrays
+owner org/lwjgl/opengl/ARBMultiDrawIndirect
+owner org/lwjgl/opengl/ARBTimerQuery
+owner org/lwjgl/opengl/ARBVertexArrayObject
+owner org/lwjgl/opengl/ARBVertexAttribBinding
+owner org/lwjgl/opengl/EXTDirectStateAccess
+owner org/lwjgl/opengl/EXTGPUShader4
+owner org/lwjgl/opengl/KHRDebug
+owner org/lwjgl/opengl/NVTextureBarrier
+
+# --- vanilla wrappers that bypass the GL* call sites ---
+source com/mojang/blaze3d/platform/GlStateManager glCreateShader(I)I
+source com/mojang/blaze3d/platform/GlStateManager glDeleteShader(I)V
+source com/mojang/blaze3d/platform/GlStateManager glCreateProgram()I
+source com/mojang/blaze3d/platform/GlStateManager glAttachShader(II)V
+
+# --- hand-written entries (own counters, swallowed faults, or no GL state at all) ---
+special glBindFramebuffer(II)V
+special glCheckFramebufferStatus(I)I
+special glScissor(IIII)V
+special getCapabilities()Lorg/lwjgl/opengl/GLCapabilities;
+special createCapabilities()Lorg/lwjgl/opengl/GLCapabilities;
+special getFunctionProvider()Lorg/lwjgl/system/FunctionProvider;
+special setupDebugMessageCallback(Ljava/io/PrintStream;)Lorg/lwjgl/system/Callback;
+
+# --- immutable context metadata, answerable before the Renderer exists ---
+metadata glGetString(I)Ljava/lang/String; true
+metadata nglGetString(I)J true
+metadata glGetStringi(II)Ljava/lang/String; true
+metadata nglGetStringi(II)J true
+metadata glGetInteger(I)I isContextMetadata(p0)
+metadata glGetIntegerv(ILjava/nio/IntBuffer;)V isContextMetadata(p0)
+metadata glGetIntegerv(I[I)V isContextMetadata(p0)
+metadata nglGetIntegerv(IJ)V isContextMetadata(p0)
+
+# --- served outside GlCoreFunctions ---
+handler glEnable(I)V GlCompatFunctions.enable
+handler glDisable(I)V GlCompatFunctions.disable
+handler glLogicOp(I)V net.vulkanmod.vulkan.VRenderSystem.logicOp
+handler glReadPixels(IIIIIILjava/nio/FloatBuffer;)V GlDepthReadback.readPixels
+
+handler glCreateShader(I)I GlProgramRuntime.glCreateShader
+handler glCompileShader(I)V GlProgramRuntime.glCompileShader
+handler glDeleteShader(I)V GlProgramRuntime.glDeleteShader
+handler glAttachShader(II)V GlProgramRuntime.glAttachShader
+handler glCreateProgram()I GlProgramRuntime.glCreateProgram
+handler glLinkProgram(I)V GlProgramRuntime.glLinkProgram
+handler glUseProgram(I)V GlProgramRuntime.glUseProgram
+handler glDeleteProgram(I)V GlProgramRuntime.glDeleteProgram
+
+handler glMemoryBarrier(I)V GlCompute.barrier
+handler glDispatchCompute(III)V GlCompute.dispatch
+handler glBindImageTexture(IIIZIII)V GlCompute.bindImage
+
+handler glGetProgramInterfacei(III)I GlResources.query
+handler glGetProgramResourceName(III)Ljava/lang/String; GlResources.name
+handler glGetProgramResourceName(IIII)Ljava/lang/String; GlResources.name
+handler glGetProgramResourceiv(IIILjava/nio/IntBuffer;Ljava/nio/IntBuffer;Ljava/nio/IntBuffer;)V GlResources.properties
+handler glGetProgramResourceiv(III[I[I[I)V GlResources.properties
+
+handler nglMultiDrawElementsIndirectCount(IIJJII)V GlMultiDraw.elementsIndirectCount
+handler nglMultiDrawElementsIndirectCountARB(IIJJII)V GlMultiDraw.elementsIndirectCount
+
+# Core DSA texture queries forward with level 0; the EXT forms carry their own target/level.
+handler glGetTextureParameteriv(II[I)V net.vulkanmod.gl.VkGlTexture.namedTextureParameter(p0, 0, p1, p2)
+handler glGetTextureLevelParameteriv(III[I)V net.vulkanmod.gl.VkGlTexture.namedTextureLevel(p0, 0, p1, p2, p3)
+handler glGetTextureParameterivEXT(III[I)V net.vulkanmod.gl.VkGlTexture.namedTextureParameter(p0, p1, p2, p3)
+handler glGetTextureLevelParameterivEXT(IIII[I)V net.vulkanmod.gl.VkGlTexture.namedTextureLevel(p0, p1, p2, p3, p4)
+
+handler glVertexAttribIPointerEXT(IIIIJ)V GlCoreFunctions.glVertexAttribIPointer
+
+handler glDebugMessageControl(III[IZ)V net.vulkanmod.vulkan.VRenderSystem.getCompatState().debug().output.control(p0, p1, p2, p3, p4, false)
+handler glDebugMessageControlARB(III[IZ)V net.vulkanmod.vulkan.VRenderSystem.getCompatState().debug().output.control(p0, p1, p2, p3, p4, true)
+handler glDebugMessageEnableAMD(II[IZ)V net.vulkanmod.vulkan.VRenderSystem.getCompatState().debug().output.amd(p0, p1, p2, p3)

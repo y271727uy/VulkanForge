@@ -6,6 +6,7 @@ import cpw.mods.modlauncher.api.IEnvironment;
 import cpw.mods.modlauncher.api.ITransformationService;
 import cpw.mods.modlauncher.api.ITransformer;
 import cpw.mods.niofs.union.UnionFileSystem;
+import net.minecraftforge.fml.loading.FMLPaths;
 import net.minecraftforge.fml.loading.LoadingModList;
 import net.minecraftforge.fml.loading.moddiscovery.ModFileInfo;
 import net.minecraftforge.forgespi.language.IModInfo;
@@ -16,11 +17,13 @@ import java.io.IOException;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 /**
  * Automatic GL call-site redirection for every installed mod. Unlike a Forge JS coremod, whose targets must be
@@ -30,6 +33,8 @@ import java.util.Set;
  */
 public final class GlRedirectTransformationService implements ITransformationService {
     public static final String DISABLED_FLAG = "vulkanmod.glRedirect.disabled";
+    /** Set to false to rescan every mod file on every launch. */
+    public static final String SCAN_CACHE_FLAG = "vulkanmod.glRedirect.scanCache";
     private static final Logger LOGGER = LogManager.getLogger("VulkanModGLRedirect");
     private static final Set<String> SKIPPED_MODS = Set.of("minecraft", "forge");
     private static final String OWN_MOD = "vulkanmod";
@@ -84,17 +89,31 @@ public final class GlRedirectTransformationService implements ITransformationSer
             }
         }
         GlCandidateScanner scanner = migration == null ? new GlCandidateScanner(rules)
-                : new GlCandidateScanner(rules, migration::candidate);
+                : new GlCandidateScanner(rules, migration.markers());
+        GlScanCache cache = null;
+        if (Boolean.parseBoolean(System.getProperty(SCAN_CACHE_FLAG, "true"))) {
+            try {
+                cache = GlScanCache.open(FMLPaths.GAMEDIR.get().resolve(".cache").resolve("vulkanmod").resolve("glredirect-scan.bin"),
+                        migration == null ? Set.of() : migration.markers());
+            } catch (RuntimeException e) {
+                LOGGER.warn("VULKANMOD_GL_REDIRECT_SCAN cache unavailable", e);
+            }
+        }
+        GlScanCache scanCache = cache;
         Set<String> typeCandidates = new LinkedHashSet<>();
+        Map<String, Integer> typeSources = new LinkedHashMap<>();
         Set<String> candidates = new LinkedHashSet<>();
+        List<GlCandidateScanner.Incomplete> incomplete = new ArrayList<>();
         Map<String, String> mixinExcluded = new LinkedHashMap<>();
         Map<String, Integer> excludedById = new LinkedHashMap<>();
+        Map<String, Integer> sources = new TreeMap<>();
         int files = 0;
         int classes = 0;
-        int zipIndexed = 0;
         // Files are scanned in parallel (each scan only reads its own jar); results are merged below in mod-list
         // order, so candidates, mixin exclusions and log lines come out exactly as with a sequential scan.
-        List<Scanned> scannedFiles = modList.getModFiles().parallelStream().map(info -> scanFile(scanner, rules, info)).toList();
+        List<ModFileInfo> modFiles = modList.getModFiles();
+        List<Scanned> scannedFiles = java.util.stream.IntStream.range(0, modFiles.size()).parallel()
+                .mapToObj(i -> scanFile(scanner, rules, scanCache, modFiles.get(i), i)).toList();
         for (Scanned scanned : scannedFiles) {
             if (scanned == null) continue;
             Set<String> ids = scanned.ids();
@@ -112,56 +131,166 @@ public final class GlRedirectTransformationService implements ITransformationSer
             }
             GlCandidateScanner.Result result = scanned.result();
             files++;
-            if (scanned.zipIndexed()) zipIndexed++;
+            sources.merge(scanned.source(), 1, Integer::sum);
             classes += result.classes();
             // Own classes are never targets, but own mixins still protect their GL injection points.
             if (!ids.contains(OWN_MOD) && blacklisted == null) {
                 candidates.addAll(result.candidates());
-                typeCandidates.addAll(result.typeCandidates());
+                incomplete.addAll(result.incomplete());
+                for (String type : result.typeCandidates()) {
+                    if (typeCandidates.add(type)) typeSources.put(type, scanned.position());
+                }
+                if (!result.candidates().isEmpty()) {
+                    LOGGER.debug("VULKANMOD_GL_REDIRECT_SCAN mods={} candidates={}", ids, result.candidates().size());
+                }
             }
             result.mixinExcluded().forEach(mixinExcluded::putIfAbsent);
             result.excluded().values().forEach(id -> excludedById.merge(id, 1, Integer::sum));
-            if (!result.candidates().isEmpty() && !ids.contains(OWN_MOD) && blacklisted == null) {
-                LOGGER.debug("VULKANMOD_GL_REDIRECT_SCAN mods={} candidates={}", ids, result.candidates().size());
-            }
         }
         for (Map.Entry<String, String> entry : mixinExcluded.entrySet()) {
             if (candidates.remove(entry.getKey())) {
                 LOGGER.info("VULKANMOD_GL_REDIRECT_SCAN mixin-excluded class={} mixin={}", entry.getKey(), entry.getValue());
             }
         }
-        LOGGER.info("VULKANMOD_GL_REDIRECT_SCAN files={} zip_indexed={} classes={} candidates={} mixin_excluded={} excluded={} mappings={} ms={}",
-                files, zipIndexed, classes, candidates.size(), mixinExcluded.size(), excludedById, rules.mappingCount(),
+        int reported = 0;
+        for (GlCandidateScanner.Incomplete entry : incomplete) {
+            if (mixinExcluded.containsKey(entry.className())) continue;
+            reported++;
+            GlRedirectStats.incomplete(entry.unmapped());
+            LOGGER.info("VULKANMOD_GL_REDIRECT class={} reason=incomplete unmapped={} unsupported_constant={} source=scan",
+                    entry.className(), entry.unmapped(), entry.unsupported());
+            // The compatibility backlog: implementing these signatures lets this class convert automatically.
+            LOGGER.info("VULKANMOD_GL_REDIRECT_MISSING class={} signatures={}", entry.className(), entry.missing());
+        }
+        if (scanCache != null) {
+            try {
+                scanCache.save();
+            } catch (IOException | RuntimeException e) {
+                LOGGER.warn("VULKANMOD_GL_REDIRECT_SCAN cache not saved", e);
+            }
+        }
+        LOGGER.info("VULKANMOD_GL_REDIRECT_SCAN files={} sources={} classes={} candidates={} incomplete={} mixin_excluded={} excluded={} mappings={} ms={}",
+                files, sources, classes, candidates.size(), reported, mixinExcluded.size(), excludedById, rules.mappingCount(),
                 (System.nanoTime() - start) / 1_000_000);
         GlRedirectStats.scanned(candidates.size());
         typeCandidates.removeAll(mixinExcluded.keySet());
-        LOGGER.info("VULKANMOD_TYPE_MIGRATION candidates={}", typeCandidates.size());
-        if (candidates.isEmpty() && typeCandidates.isEmpty()) return List.of();
-        return List.of(new GlRedirectTransformer(rules, candidates, migration, typeCandidates));
+        Set<String> typeTargets = migration == null || typeCandidates.isEmpty() ? Set.of()
+                : migrationTargets(migration, scannedFiles, typeCandidates, typeSources);
+        LOGGER.info("VULKANMOD_TYPE_MIGRATION candidates={} targets={}", typeCandidates.size(), typeTargets.size());
+        if (candidates.isEmpty() && typeTargets.isEmpty()) return List.of();
+        return List.of(new GlRedirectTransformer(rules, candidates, migration, typeTargets));
     }
 
+    /**
+     * Type candidates only mention a migrated name; the ones whose migration really changes something become targets.
+     * Deciding needs member headers from every mod, so the scan's file list first becomes a class index.
+     */
+    private static Set<String> migrationTargets(MigrationRules migration, List<Scanned> scannedFiles, Set<String> typeCandidates,
+                                                Map<String, Integer> typeSources) {
+        Map<Integer, List<String>> classes = new java.util.concurrent.ConcurrentHashMap<>();
+        scannedFiles.parallelStream().filter(s -> s != null && s.error() == null).forEach(scanned -> {
+            try {
+                classes.put(scanned.position(), scanned.plainJar() != null
+                        ? GlCandidateScanner.listJarClasses(scanned.plainJar(), scanned.filter())
+                        : walkClasses(scanned.root()));
+            } catch (IOException | RuntimeException e) {
+                // Left unindexed: lookups probe this root directly, as before.
+            }
+        });
+        migration.index(classes);
+        Set<String> targets = new LinkedHashSet<>();
+        for (String type : typeCandidates) {
+            Path root = migration.roots().get(typeSources.get(type));
+            try {
+                var node = new org.objectweb.asm.tree.ClassNode();
+                new org.objectweb.asm.ClassReader(Files.readAllBytes(root.resolve(type.replace('.', '/') + ".class"))).accept(node, 0);
+                if (ClassMigration.rewrite(migration, node) != node) targets.add(type);
+            } catch (IOException | RuntimeException e) {
+                LOGGER.warn("VULKANMOD_TYPE_MIGRATION skipped class={}", type, e);
+            }
+        }
+        return targets;
+    }
+
+    private static List<String> walkClasses(Path root) throws IOException {
+        try (var walk = Files.walk(root)) {
+            return walk.map(path -> root.relativize(path).toString().replace('\\', '/'))
+                    .filter(name -> name.endsWith(".class"))
+                    .map(name -> name.substring(0, name.length() - ".class".length()))
+                    .toList();
+        }
+    }
+
+    /**
+     * @param source   how the result was obtained: cache, zip, nested or walk
+     * @param position index in the mod-file list (and in the migration rules' roots)
+     */
     private record Scanned(Set<String> ids, GlRedirectRules.Exclusion blacklisted, GlCandidateScanner.Result result,
-                           boolean zipIndexed, Exception error) {
+                           String source, Exception error, int position, Path root, Path plainJar,
+                           java.util.function.BiPredicate<String, String> filter) {
     }
 
     /** @return null for skipped mods (minecraft, forge) */
-    private static Scanned scanFile(GlCandidateScanner scanner, GlRedirectRules rules, ModFileInfo info) {
+    private static Scanned scanFile(GlCandidateScanner scanner, GlRedirectRules rules, GlScanCache cache, ModFileInfo info, int position) {
         Set<String> ids = new LinkedHashSet<>();
         for (IModInfo mod : info.getMods()) ids.add(mod.getModId());
         if (ids.stream().anyMatch(SKIPPED_MODS::contains)) return null;
         GlRedirectRules.Exclusion blacklisted = rules.exclusionForMods(ids);
+        Path root = null;
+        Path plainJar = null;
+        java.util.function.BiPredicate<String, String> filter = null;
         try {
             SecureJar jar = info.getFile().getSecureJar();
-            Path plainJar = plainJarFile(info.getFile().getFilePath(), jar);
-            GlCandidateScanner.Result result = plainJar != null
-                    ? scanner.scanJar(plainJar, ((UnionFileSystem) jar.getRootPath().getFileSystem()).getFilesystemFilter())
-                    : null;
-            boolean zipIndexed = result != null;
-            if (result == null) result = scanner.scan(jar.getRootPath());
-            return new Scanned(ids, blacklisted, result, zipIndexed, null);
+            root = jar.getRootPath();
+            Path filePath = info.getFile().getFilePath();
+            plainJar = plainJarFile(filePath, jar);
+            Path nestedJar = plainJar == null ? nestedJarFile(filePath, jar) : null;
+            if (plainJar != null || nestedJar != null) filter = ((UnionFileSystem) root.getFileSystem()).getFilesystemFilter();
+            GlScanCache.Key key = cache == null ? null : cacheKey(plainJar, nestedJar);
+            GlCandidateScanner.Result result = key == null ? null : cache.get(key);
+            String source = "cache";
+            if (result == null && plainJar != null) {
+                result = scanner.scanJar(plainJar, filter);
+                source = "zip";
+            }
+            if (result == null && nestedJar != null) {
+                result = scanner.scanNestedJar(nestedJar, filter);
+                source = "nested";
+            }
+            if (result != null && key != null && !source.equals("cache")) cache.put(key, result);
+            if (result == null) {
+                result = scanner.scan(root);
+                source = "walk";
+            }
+            return new Scanned(ids, blacklisted, result, source, null, position, root, plainJar, filter);
         } catch (Exception e) {
-            return new Scanned(ids, blacklisted, null, false, e);
+            return new Scanned(ids, blacklisted, null, "error", e, position, root, plainJar, filter);
         }
+    }
+
+    /** Identity of a file's bytes: size and modification time on disk, size and CRC inside another jar. */
+    private static GlScanCache.Key cacheKey(Path plainJar, Path nestedJar) {
+        try {
+            if (plainJar != null) {
+                return new GlScanCache.Key(plainJar.toAbsolutePath().toString(), Files.size(plainJar),
+                        Files.getLastModifiedTime(plainJar).toMillis());
+            }
+            if (nestedJar != null && Files.getAttribute(nestedJar, "zip:crc") instanceof Long crc) {
+                return new GlScanCache.Key(nestedJar.toUri().toString(), Files.size(nestedJar), crc);
+            }
+        } catch (IOException | RuntimeException e) {
+            // no stable identity: scan without the cache
+        }
+        return null;
+    }
+
+    /** A jar stored inside another jar (jar-in-jar): its own SecureJar is exactly that nested file. */
+    private static Path nestedJarFile(Path filePath, SecureJar jar) {
+        if (filePath == null || filePath.getFileSystem() == FileSystems.getDefault()) return null;
+        if (!(jar.getRootPath().getFileSystem() instanceof UnionFileSystem union)) return null;
+        Path primary = union.getPrimaryPath();
+        if (primary == null || !primary.equals(filePath) || !Files.isRegularFile(filePath)) return null;
+        return filePath;
     }
 
     /**
