@@ -28,6 +28,14 @@ final class ImpactIndex {
     private final JsonObject rules;
     /** (dotted target, dotted mixin), as Mixin asks the plugin. Rejected pairs add no sites; rule groups stay. */
     private final BiPredicate<String, String> enabled;
+    /**
+     * Scope for converting third-party @Redirect into @WrapOperation. VulkanMod's own whole-method sites
+     * (@Overwrite, @WrapMethod: point "*") do not count: Mixin merges overwrites before any injector runs, so a
+     * redirect inside them sees the final body either way, and the conversion only adds boxing to every call.
+     * Wildcards from explicit compatibility rules still count.
+     */
+    private final boolean redirectScope;
+    private volatile ImpactIndex redirects;
     private volatile MultisetIndex<Key> index;
     /** "owner name(desc)" and "owner name#" of enabled @Overwrite sites. Written before index is published. */
     private volatile Set<String> overwrites = Set.of();
@@ -43,9 +51,22 @@ final class ImpactIndex {
     ImpactIndex(Collection<Site> sites, JsonObject rules) { this(sites, rules, (owner, mixin) -> true); }
 
     ImpactIndex(Collection<Site> sites, JsonObject rules, BiPredicate<String, String> enabled) {
+        this(sites, rules, enabled, false);
+    }
+
+    private ImpactIndex(Collection<Site> sites, JsonObject rules, BiPredicate<String, String> enabled, boolean redirectScope) {
         this.sites = sites;
         this.rules = rules;
         this.enabled = enabled;
+        this.redirectScope = redirectScope;
+    }
+
+    /** The same sites and rules, without VulkanMod's whole-method wildcards; see {@link #redirectScope}. */
+    ImpactIndex redirectScope() {
+        if (redirectScope) return this;
+        var view = redirects;
+        if (view == null) redirects = view = new ImpactIndex(sites, rules, enabled, true);
+        return view;
     }
 
     private MultisetIndex<Key> index() {
@@ -75,11 +96,12 @@ final class ImpactIndex {
                 overwritten.add(owner + " " + bare(method) + "#");
                 if (method.contains("(")) overwritten.add(owner + " " + method);
             }
+            String point = redirectScope && "*".equals(s.point) ? "" : s.point;
             // Only a declaration without a descriptor is allowed to match arbitrary overloads.
-            if (!method.contains("(")) add(keys, owner, method + "#", s.point, s.target);
+            if (!method.contains("(")) add(keys, owner, method + "#", point, s.target);
             // A bare third-party selector can refer to any indexed overload.
-            add(keys, owner, method, s.point, s.target);
-            if (method.contains("(")) add(keys, owner, bare(method), s.point, s.target);
+            add(keys, owner, method, point, s.target);
+            if (method.contains("(")) add(keys, owner, bare(method), point, s.target);
         }
         for (String group : List.of("anchor_mappings", "redirect_mappings", "member_mappings",
                 "structure_mappings", "parameter_mappings", "generated_mixins")) {
@@ -98,7 +120,7 @@ final class ImpactIndex {
             }
         }
         overwrites = Set.copyOf(overwritten);
-        if (decisions.containsValue(false)) LogManager.getLogger("VulkanModMixinCompat").info(
+        if (!redirectScope && decisions.containsValue(false)) LogManager.getLogger("VulkanModMixinCompat").info(
                 "VULKANMOD_MIXIN_IMPACT enabledMixins={}/{} keys={}", kept.size(), mixins.size(), keys.size());
         return MultisetIndex.build(keys, Key::features);
     }

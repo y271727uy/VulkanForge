@@ -13,6 +13,12 @@ import java.util.concurrent.atomic.AtomicLong;
 /** Java entry points used by the Forge GL call-site coremod. */
 public final class GlCallsiteDispatch {
     private static final Logger LOGGER = LogManager.getLogger("VulkanModGLRedirect");
+    static final String COUNTERS_FLAG = "vulkanmod.glRedirect.counters";
+    /**
+     * Per-function call counters are diagnostics only: off by default so a redirected GL call costs a thread check
+     * and a Renderer check, with no map lookup, atomics or allocation. A static final flag lets the JIT drop them.
+     */
+    private static final boolean COUNTERS = Boolean.getBoolean(COUNTERS_FLAG);
     // Only audited fixed functions are admitted. Call counts never grow a per-call diagnostic map.
     private static final Counters BIND = new Counters();
     private static final Counters STATUS = new Counters();
@@ -738,157 +744,327 @@ public final class GlCallsiteDispatch {
     }
 
     public static void glBindFramebuffer(int target, int framebuffer) {
-        BIND.entered.incrementAndGet();
-        if (canDispatch("glBindFramebuffer", BIND)) {
+        if (COUNTERS) BIND.entered.incrementAndGet();
+        if (canDispatch("glBindFramebuffer", false)) {
             try {
                 GlCompatFunctions.bindFramebuffer(target, framebuffer);
-                BIND.delegatedReturned.incrementAndGet();
             } catch (RuntimeException e) {
-                recordFault("glBindFramebuffer", BIND, e);
+                recordFault("glBindFramebuffer", e);
             }
         }
     }
 
     public static int glCheckFramebufferStatus(int target) {
-        STATUS.entered.incrementAndGet();
-        if (canDispatch("glCheckFramebufferStatus", STATUS)) {
+        if (COUNTERS) STATUS.entered.incrementAndGet();
+        if (canDispatch("glCheckFramebufferStatus", false)) {
             try {
-                int result = GlCompatFunctions.checkFramebufferStatus(target);
-                STATUS.delegatedReturned.incrementAndGet();
-                return result;
+                return GlCompatFunctions.checkFramebufferStatus(target);
             } catch (RuntimeException e) {
-                recordFault("glCheckFramebufferStatus", STATUS, e);
+                recordFault("glCheckFramebufferStatus", e);
             }
         }
         return 0;
     }
 
     public static void glScissor(int x, int y, int width, int height) {
-        SCISSOR.entered.incrementAndGet();
-        if (canDispatch("glScissor", SCISSOR)) {
+        if (COUNTERS) SCISSOR.entered.incrementAndGet();
+        if (canDispatch("glScissor", false)) {
             try {
                 GlCompatFunctions.scissor(x, y, width, height);
-                SCISSOR.delegatedReturned.incrementAndGet();
             } catch (RuntimeException e) {
-                recordFault("glScissor", SCISSOR, e);
+                recordFault("glScissor", e);
             }
         }
     }
 
     public static void glEnable(int cap) {
-        runService("glEnable", () -> GlCompatFunctions.enable(cap));
+        enter("glEnable");
+        try {
+            GlCompatFunctions.enable(cap);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glEnable", failure);
+            throw failure;
+        }
     }
 
     public static void glDisable(int cap) {
-        runService("glDisable", () -> GlCompatFunctions.disable(cap));
+        enter("glDisable");
+        try {
+            GlCompatFunctions.disable(cap);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDisable", failure);
+            throw failure;
+        }
     }
 
     public static void glLogicOp(int operation) {
-        runService("glLogicOp", () -> VRenderSystem.logicOp(operation));
+        enter("glLogicOp");
+        try {
+            VRenderSystem.logicOp(operation);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glLogicOp", failure);
+            throw failure;
+        }
     }
 
     public static int glCreateShader(int type) {
-        return callService("glCreateShader", () -> GlProgramRuntime.glCreateShader(type));
+        enter("glCreateShader");
+        try {
+            return GlProgramRuntime.glCreateShader(type);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glCreateShader", failure);
+            throw failure;
+        }
     }
 
     public static void nglShaderSource(int shader, int count, long strings, long lengths) {
-        runService("nglShaderSource", () -> GlCoreFunctions.nglShaderSource(shader, count, strings, lengths));
+        enter("nglShaderSource");
+        try {
+            GlCoreFunctions.nglShaderSource(shader, count, strings, lengths);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglShaderSource", failure);
+            throw failure;
+        }
     }
 
     public static void glCompileShader(int shader) {
-        runService("glCompileShader", () -> GlProgramRuntime.glCompileShader(shader));
+        enter("glCompileShader");
+        try {
+            GlProgramRuntime.glCompileShader(shader);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glCompileShader", failure);
+            throw failure;
+        }
     }
 
     public static int glGetShaderi(int shader, int pname) {
-        return callService("glGetShaderi", () -> GlCoreFunctions.glGetShaderi(shader, pname));
+        enter("glGetShaderi");
+        try {
+            return GlCoreFunctions.glGetShaderi(shader, pname);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetShaderi", failure);
+            throw failure;
+        }
     }
 
     public static String glGetShaderInfoLog(int shader, int maxLength) {
-        return callService("glGetShaderInfoLog", () -> GlCoreFunctions.glGetShaderInfoLog(shader, maxLength));
+        enter("glGetShaderInfoLog");
+        try {
+            return GlCoreFunctions.glGetShaderInfoLog(shader, maxLength);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetShaderInfoLog", failure);
+            throw failure;
+        }
     }
 
     public static void glDeleteShader(int shader) {
-        runService("glDeleteShader", () -> GlProgramRuntime.glDeleteShader(shader));
+        enter("glDeleteShader");
+        try {
+            GlProgramRuntime.glDeleteShader(shader);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDeleteShader", failure);
+            throw failure;
+        }
     }
 
     public static void glAttachShader(int program, int shader) {
-        runService("glAttachShader", () -> GlProgramRuntime.glAttachShader(program, shader));
+        enter("glAttachShader");
+        try {
+            GlProgramRuntime.glAttachShader(program, shader);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glAttachShader", failure);
+            throw failure;
+        }
     }
 
     public static int glCreateProgram() {
-        return callService("glCreateProgram", () -> GlProgramRuntime.glCreateProgram());
+        enter("glCreateProgram");
+        try {
+            return GlProgramRuntime.glCreateProgram();
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glCreateProgram", failure);
+            throw failure;
+        }
     }
 
     public static void glLinkProgram(int program) {
-        runService("glLinkProgram", () -> GlProgramRuntime.glLinkProgram(program));
+        enter("glLinkProgram");
+        try {
+            GlProgramRuntime.glLinkProgram(program);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glLinkProgram", failure);
+            throw failure;
+        }
     }
 
     public static int glGetProgrami(int program, int pname) {
-        return callService("glGetProgrami", () -> GlCoreFunctions.glGetProgrami(program, pname));
+        enter("glGetProgrami");
+        try {
+            return GlCoreFunctions.glGetProgrami(program, pname);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetProgrami", failure);
+            throw failure;
+        }
     }
 
     public static String glGetProgramInfoLog(int program, int maxLength) {
-        return callService("glGetProgramInfoLog", () -> GlCoreFunctions.glGetProgramInfoLog(program, maxLength));
+        enter("glGetProgramInfoLog");
+        try {
+            return GlCoreFunctions.glGetProgramInfoLog(program, maxLength);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetProgramInfoLog", failure);
+            throw failure;
+        }
     }
 
     public static void glUseProgram(int program) {
-        runService("glUseProgram", () -> GlProgramRuntime.glUseProgram(program));
+        enter("glUseProgram");
+        try {
+            GlProgramRuntime.glUseProgram(program);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUseProgram", failure);
+            throw failure;
+        }
     }
 
     public static void glDeleteProgram(int program) {
-        runService("glDeleteProgram", () -> GlProgramRuntime.glDeleteProgram(program));
+        enter("glDeleteProgram");
+        try {
+            GlProgramRuntime.glDeleteProgram(program);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDeleteProgram", failure);
+            throw failure;
+        }
     }
 
     public static int glGetUniformLocation(int program, CharSequence name) {
-        return callService("glGetUniformLocation", () -> GlCoreFunctions.glGetUniformLocation(program, name));
+        enter("glGetUniformLocation");
+        try {
+            return GlCoreFunctions.glGetUniformLocation(program, name);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetUniformLocation", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform1f(int location, float v0) {
-        runService("glUniform1f", () -> GlCoreFunctions.glUniform1f(location, v0));
+        enter("glUniform1f");
+        try {
+            GlCoreFunctions.glUniform1f(location, v0);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform1f", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform2f(int location, float v0, float v1) {
-        runService("glUniform2f", () -> GlCoreFunctions.glUniform2f(location, v0, v1));
+        enter("glUniform2f");
+        try {
+            GlCoreFunctions.glUniform2f(location, v0, v1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform2f", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform3f(int location, float v0, float v1, float v2) {
-        runService("glUniform3f", () -> GlCoreFunctions.glUniform3f(location, v0, v1, v2));
+        enter("glUniform3f");
+        try {
+            GlCoreFunctions.glUniform3f(location, v0, v1, v2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform3f", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform4f(int location, float v0, float v1, float v2, float v3) {
-        runService("glUniform4f", () -> GlCoreFunctions.glUniform4f(location, v0, v1, v2, v3));
+        enter("glUniform4f");
+        try {
+            GlCoreFunctions.glUniform4f(location, v0, v1, v2, v3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform4f", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform1i(int location, int v0) {
-        runService("glUniform1i", () -> GlCoreFunctions.glUniform1i(location, v0));
+        enter("glUniform1i");
+        try {
+            GlCoreFunctions.glUniform1i(location, v0);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform1i", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform2i(int location, int v0, int v1) {
-        runService("glUniform2i", () -> GlCoreFunctions.glUniform2i(location, v0, v1));
+        enter("glUniform2i");
+        try {
+            GlCoreFunctions.glUniform2i(location, v0, v1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform2i", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform3i(int location, int v0, int v1, int v2) {
-        runService("glUniform3i", () -> GlCoreFunctions.glUniform3i(location, v0, v1, v2));
+        enter("glUniform3i");
+        try {
+            GlCoreFunctions.glUniform3i(location, v0, v1, v2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform3i", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform4i(int location, int v0, int v1, int v2, int v3) {
-        runService("glUniform4i", () -> GlCoreFunctions.glUniform4i(location, v0, v1, v2, v3));
+        enter("glUniform4i");
+        try {
+            GlCoreFunctions.glUniform4i(location, v0, v1, v2, v3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform4i", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix2fv(int location, boolean transpose, java.nio.FloatBuffer values) {
-        runService("glUniformMatrix2fv", () -> GlCoreFunctions.glUniformMatrix2fv(location, transpose, values));
+        enter("glUniformMatrix2fv");
+        try {
+            GlCoreFunctions.glUniformMatrix2fv(location, transpose, values);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix2fv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix4fv(int location, boolean transpose, java.nio.FloatBuffer values) {
-        runService("glUniformMatrix4fv", () -> GlCoreFunctions.glUniformMatrix4fv(location, transpose, values));
+        enter("glUniformMatrix4fv");
+        try {
+            GlCoreFunctions.glUniformMatrix4fv(location, transpose, values);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix4fv", failure);
+            throw failure;
+        }
     }
 
     public static void glReadPixels(int x, int y, int width, int height, int format, int type, java.nio.FloatBuffer pixels) {
-        runService("glReadPixels", () -> GlDepthReadback.readPixels(x, y, width, height, format, type, pixels));
+        enter("glReadPixels");
+        try {
+            GlDepthReadback.readPixels(x, y, width, height, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glReadPixels", failure);
+            throw failure;
+        }
     }
 
     public static void glGetIntegerv(int pname, java.nio.IntBuffer values) {
-        queryInteger("glGetIntegerv", pname, () -> GlCoreFunctions.glGetIntegerv(pname, values));
+        enter("glGetIntegerv", isContextMetadata(pname));
+        try {
+            GlCoreFunctions.glGetIntegerv(pname, values);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetIntegerv", failure);
+            throw failure;
+        }
     }
 
     /**
@@ -899,14 +1075,11 @@ public final class GlCallsiteDispatch {
      * false and every function address 0, so even an unrewritten read cannot claim a feature.
      */
     public static org.lwjgl.opengl.GLCapabilities getCapabilities() {
-        Counters counters = SERVICE_COUNTERS.get("getCapabilities");
-        counters.entered.incrementAndGet();
+        if (COUNTERS) counters("getCapabilities").entered.incrementAndGet();
         try {
-            org.lwjgl.opengl.GLCapabilities empty = EmptyCapabilities.INSTANCE;
-            counters.delegatedReturned.incrementAndGet();
-            return empty;
+            return EmptyCapabilities.INSTANCE;
         } catch (RuntimeException | LinkageError failure) {
-            recordFault("getCapabilities", counters, failure);
+            recordFault("getCapabilities", failure);
             throw failure;
         }
     }
@@ -916,17 +1089,13 @@ public final class GlCallsiteDispatch {
      * {@link #getCapabilities()}, whose flags it reads through {@link #capability}.
      */
     public static org.lwjgl.opengl.GLCapabilities createCapabilities() {
-        Counters counters = SERVICE_COUNTERS.get("createCapabilities");
-        counters.entered.incrementAndGet();
-        counters.delegatedReturned.incrementAndGet();
+        if (COUNTERS) counters("createCapabilities").entered.incrementAndGet();
         return EmptyCapabilities.INSTANCE;
     }
 
     /** LWJGL's own provider (the semantic provider once installed); this class is never redirected itself. */
     public static org.lwjgl.system.FunctionProvider getFunctionProvider() {
-        Counters counters = SERVICE_COUNTERS.get("getFunctionProvider");
-        counters.entered.incrementAndGet();
-        counters.delegatedReturned.incrementAndGet();
+        if (COUNTERS) counters("getFunctionProvider").entered.incrementAndGet();
         return org.lwjgl.opengl.GL.getFunctionProvider();
     }
 
@@ -957,4259 +1126,10643 @@ public final class GlCallsiteDispatch {
 
     // BEGIN generated core functions (GlCoreFunctions)
     public static void nglUniform1fv(int p0, int p1, long p2) {
-        runService("nglUniform1fv", () -> GlCoreFunctions.nglUniform1fv(p0, p1, p2));
+        enter("nglUniform1fv");
+        try {
+            GlCoreFunctions.nglUniform1fv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniform1fv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform1fv(int p0, java.nio.FloatBuffer p1) {
-        runService("glUniform1fv", () -> GlCoreFunctions.glUniform1fv(p0, p1));
+        enter("glUniform1fv");
+        try {
+            GlCoreFunctions.glUniform1fv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform1fv", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniform2fv(int p0, int p1, long p2) {
-        runService("nglUniform2fv", () -> GlCoreFunctions.nglUniform2fv(p0, p1, p2));
+        enter("nglUniform2fv");
+        try {
+            GlCoreFunctions.nglUniform2fv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniform2fv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform2fv(int p0, java.nio.FloatBuffer p1) {
-        runService("glUniform2fv", () -> GlCoreFunctions.glUniform2fv(p0, p1));
+        enter("glUniform2fv");
+        try {
+            GlCoreFunctions.glUniform2fv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform2fv", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniform3fv(int p0, int p1, long p2) {
-        runService("nglUniform3fv", () -> GlCoreFunctions.nglUniform3fv(p0, p1, p2));
+        enter("nglUniform3fv");
+        try {
+            GlCoreFunctions.nglUniform3fv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniform3fv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform3fv(int p0, java.nio.FloatBuffer p1) {
-        runService("glUniform3fv", () -> GlCoreFunctions.glUniform3fv(p0, p1));
+        enter("glUniform3fv");
+        try {
+            GlCoreFunctions.glUniform3fv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform3fv", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniform4fv(int p0, int p1, long p2) {
-        runService("nglUniform4fv", () -> GlCoreFunctions.nglUniform4fv(p0, p1, p2));
+        enter("nglUniform4fv");
+        try {
+            GlCoreFunctions.nglUniform4fv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniform4fv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform4fv(int p0, java.nio.FloatBuffer p1) {
-        runService("glUniform4fv", () -> GlCoreFunctions.glUniform4fv(p0, p1));
+        enter("glUniform4fv");
+        try {
+            GlCoreFunctions.glUniform4fv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform4fv", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniform1iv(int p0, int p1, long p2) {
-        runService("nglUniform1iv", () -> GlCoreFunctions.nglUniform1iv(p0, p1, p2));
+        enter("nglUniform1iv");
+        try {
+            GlCoreFunctions.nglUniform1iv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniform1iv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform1iv(int p0, java.nio.IntBuffer p1) {
-        runService("glUniform1iv", () -> GlCoreFunctions.glUniform1iv(p0, p1));
+        enter("glUniform1iv");
+        try {
+            GlCoreFunctions.glUniform1iv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform1iv", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniform2iv(int p0, int p1, long p2) {
-        runService("nglUniform2iv", () -> GlCoreFunctions.nglUniform2iv(p0, p1, p2));
+        enter("nglUniform2iv");
+        try {
+            GlCoreFunctions.nglUniform2iv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniform2iv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform2iv(int p0, java.nio.IntBuffer p1) {
-        runService("glUniform2iv", () -> GlCoreFunctions.glUniform2iv(p0, p1));
+        enter("glUniform2iv");
+        try {
+            GlCoreFunctions.glUniform2iv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform2iv", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniform3iv(int p0, int p1, long p2) {
-        runService("nglUniform3iv", () -> GlCoreFunctions.nglUniform3iv(p0, p1, p2));
+        enter("nglUniform3iv");
+        try {
+            GlCoreFunctions.nglUniform3iv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniform3iv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform3iv(int p0, java.nio.IntBuffer p1) {
-        runService("glUniform3iv", () -> GlCoreFunctions.glUniform3iv(p0, p1));
+        enter("glUniform3iv");
+        try {
+            GlCoreFunctions.glUniform3iv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform3iv", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniform4iv(int p0, int p1, long p2) {
-        runService("nglUniform4iv", () -> GlCoreFunctions.nglUniform4iv(p0, p1, p2));
+        enter("nglUniform4iv");
+        try {
+            GlCoreFunctions.nglUniform4iv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniform4iv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform4iv(int p0, java.nio.IntBuffer p1) {
-        runService("glUniform4iv", () -> GlCoreFunctions.glUniform4iv(p0, p1));
+        enter("glUniform4iv");
+        try {
+            GlCoreFunctions.glUniform4iv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform4iv", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniformMatrix2fv(int p0, int p1, boolean p2, long p3) {
-        runService("nglUniformMatrix2fv", () -> GlCoreFunctions.nglUniformMatrix2fv(p0, p1, p2, p3));
+        enter("nglUniformMatrix2fv");
+        try {
+            GlCoreFunctions.nglUniformMatrix2fv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniformMatrix2fv", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniformMatrix3fv(int p0, int p1, boolean p2, long p3) {
-        runService("nglUniformMatrix3fv", () -> GlCoreFunctions.nglUniformMatrix3fv(p0, p1, p2, p3));
+        enter("nglUniformMatrix3fv");
+        try {
+            GlCoreFunctions.nglUniformMatrix3fv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniformMatrix3fv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix3fv(int p0, boolean p1, java.nio.FloatBuffer p2) {
-        runService("glUniformMatrix3fv", () -> GlCoreFunctions.glUniformMatrix3fv(p0, p1, p2));
+        enter("glUniformMatrix3fv");
+        try {
+            GlCoreFunctions.glUniformMatrix3fv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix3fv", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniformMatrix4fv(int p0, int p1, boolean p2, long p3) {
-        runService("nglUniformMatrix4fv", () -> GlCoreFunctions.nglUniformMatrix4fv(p0, p1, p2, p3));
+        enter("nglUniformMatrix4fv");
+        try {
+            GlCoreFunctions.nglUniformMatrix4fv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniformMatrix4fv", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetUniformfv(int p0, int p1, long p2) {
-        runService("nglGetUniformfv", () -> GlCoreFunctions.nglGetUniformfv(p0, p1, p2));
+        enter("nglGetUniformfv");
+        try {
+            GlCoreFunctions.nglGetUniformfv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetUniformfv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetUniformfv(int p0, int p1, java.nio.FloatBuffer p2) {
-        runService("glGetUniformfv", () -> GlCoreFunctions.glGetUniformfv(p0, p1, p2));
+        enter("glGetUniformfv");
+        try {
+            GlCoreFunctions.glGetUniformfv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetUniformfv", failure);
+            throw failure;
+        }
     }
 
     public static float glGetUniformf(int p0, int p1) {
-        return callService("glGetUniformf", () -> GlCoreFunctions.glGetUniformf(p0, p1));
+        enter("glGetUniformf");
+        try {
+            return GlCoreFunctions.glGetUniformf(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetUniformf", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetUniformiv(int p0, int p1, long p2) {
-        runService("nglGetUniformiv", () -> GlCoreFunctions.nglGetUniformiv(p0, p1, p2));
+        enter("nglGetUniformiv");
+        try {
+            GlCoreFunctions.nglGetUniformiv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetUniformiv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetUniformiv(int p0, int p1, java.nio.IntBuffer p2) {
-        runService("glGetUniformiv", () -> GlCoreFunctions.glGetUniformiv(p0, p1, p2));
+        enter("glGetUniformiv");
+        try {
+            GlCoreFunctions.glGetUniformiv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetUniformiv", failure);
+            throw failure;
+        }
     }
 
     public static int glGetUniformi(int p0, int p1) {
-        return callService("glGetUniformi", () -> GlCoreFunctions.glGetUniformi(p0, p1));
+        enter("glGetUniformi");
+        try {
+            return GlCoreFunctions.glGetUniformi(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetUniformi", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform1fv(int p0, float[] p1) {
-        runService("glUniform1fv", () -> GlCoreFunctions.glUniform1fv(p0, p1));
+        enter("glUniform1fv");
+        try {
+            GlCoreFunctions.glUniform1fv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform1fv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform2fv(int p0, float[] p1) {
-        runService("glUniform2fv", () -> GlCoreFunctions.glUniform2fv(p0, p1));
+        enter("glUniform2fv");
+        try {
+            GlCoreFunctions.glUniform2fv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform2fv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform3fv(int p0, float[] p1) {
-        runService("glUniform3fv", () -> GlCoreFunctions.glUniform3fv(p0, p1));
+        enter("glUniform3fv");
+        try {
+            GlCoreFunctions.glUniform3fv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform3fv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform4fv(int p0, float[] p1) {
-        runService("glUniform4fv", () -> GlCoreFunctions.glUniform4fv(p0, p1));
+        enter("glUniform4fv");
+        try {
+            GlCoreFunctions.glUniform4fv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform4fv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform1iv(int p0, int[] p1) {
-        runService("glUniform1iv", () -> GlCoreFunctions.glUniform1iv(p0, p1));
+        enter("glUniform1iv");
+        try {
+            GlCoreFunctions.glUniform1iv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform1iv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform2iv(int p0, int[] p1) {
-        runService("glUniform2iv", () -> GlCoreFunctions.glUniform2iv(p0, p1));
+        enter("glUniform2iv");
+        try {
+            GlCoreFunctions.glUniform2iv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform2iv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform3iv(int p0, int[] p1) {
-        runService("glUniform3iv", () -> GlCoreFunctions.glUniform3iv(p0, p1));
+        enter("glUniform3iv");
+        try {
+            GlCoreFunctions.glUniform3iv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform3iv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform4iv(int p0, int[] p1) {
-        runService("glUniform4iv", () -> GlCoreFunctions.glUniform4iv(p0, p1));
+        enter("glUniform4iv");
+        try {
+            GlCoreFunctions.glUniform4iv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform4iv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix2fv(int p0, boolean p1, float[] p2) {
-        runService("glUniformMatrix2fv", () -> GlCoreFunctions.glUniformMatrix2fv(p0, p1, p2));
+        enter("glUniformMatrix2fv");
+        try {
+            GlCoreFunctions.glUniformMatrix2fv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix2fv", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniform1dv(int p0, int p1, long p2) {
-        runService("nglUniform1dv", () -> GlCoreFunctions.nglUniform1dv(p0, p1, p2));
+        enter("nglUniform1dv");
+        try {
+            GlCoreFunctions.nglUniform1dv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniform1dv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform1dv(int p0, java.nio.DoubleBuffer p1) {
-        runService("glUniform1dv", () -> GlCoreFunctions.glUniform1dv(p0, p1));
+        enter("glUniform1dv");
+        try {
+            GlCoreFunctions.glUniform1dv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform1dv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform1dv(int p0, double[] p1) {
-        runService("glUniform1dv", () -> GlCoreFunctions.glUniform1dv(p0, p1));
+        enter("glUniform1dv");
+        try {
+            GlCoreFunctions.glUniform1dv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform1dv", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniform2dv(int p0, int p1, long p2) {
-        runService("nglUniform2dv", () -> GlCoreFunctions.nglUniform2dv(p0, p1, p2));
+        enter("nglUniform2dv");
+        try {
+            GlCoreFunctions.nglUniform2dv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniform2dv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform2dv(int p0, java.nio.DoubleBuffer p1) {
-        runService("glUniform2dv", () -> GlCoreFunctions.glUniform2dv(p0, p1));
+        enter("glUniform2dv");
+        try {
+            GlCoreFunctions.glUniform2dv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform2dv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform2dv(int p0, double[] p1) {
-        runService("glUniform2dv", () -> GlCoreFunctions.glUniform2dv(p0, p1));
+        enter("glUniform2dv");
+        try {
+            GlCoreFunctions.glUniform2dv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform2dv", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniform3dv(int p0, int p1, long p2) {
-        runService("nglUniform3dv", () -> GlCoreFunctions.nglUniform3dv(p0, p1, p2));
+        enter("nglUniform3dv");
+        try {
+            GlCoreFunctions.nglUniform3dv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniform3dv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform3dv(int p0, java.nio.DoubleBuffer p1) {
-        runService("glUniform3dv", () -> GlCoreFunctions.glUniform3dv(p0, p1));
+        enter("glUniform3dv");
+        try {
+            GlCoreFunctions.glUniform3dv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform3dv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform3dv(int p0, double[] p1) {
-        runService("glUniform3dv", () -> GlCoreFunctions.glUniform3dv(p0, p1));
+        enter("glUniform3dv");
+        try {
+            GlCoreFunctions.glUniform3dv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform3dv", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniform4dv(int p0, int p1, long p2) {
-        runService("nglUniform4dv", () -> GlCoreFunctions.nglUniform4dv(p0, p1, p2));
+        enter("nglUniform4dv");
+        try {
+            GlCoreFunctions.nglUniform4dv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniform4dv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform4dv(int p0, java.nio.DoubleBuffer p1) {
-        runService("glUniform4dv", () -> GlCoreFunctions.glUniform4dv(p0, p1));
+        enter("glUniform4dv");
+        try {
+            GlCoreFunctions.glUniform4dv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform4dv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform4dv(int p0, double[] p1) {
-        runService("glUniform4dv", () -> GlCoreFunctions.glUniform4dv(p0, p1));
+        enter("glUniform4dv");
+        try {
+            GlCoreFunctions.glUniform4dv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform4dv", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniformMatrix2dv(int p0, int p1, boolean p2, long p3) {
-        runService("nglUniformMatrix2dv", () -> GlCoreFunctions.nglUniformMatrix2dv(p0, p1, p2, p3));
+        enter("nglUniformMatrix2dv");
+        try {
+            GlCoreFunctions.nglUniformMatrix2dv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniformMatrix2dv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix2dv(int p0, boolean p1, java.nio.DoubleBuffer p2) {
-        runService("glUniformMatrix2dv", () -> GlCoreFunctions.glUniformMatrix2dv(p0, p1, p2));
+        enter("glUniformMatrix2dv");
+        try {
+            GlCoreFunctions.glUniformMatrix2dv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix2dv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix2dv(int p0, boolean p1, double[] p2) {
-        runService("glUniformMatrix2dv", () -> GlCoreFunctions.glUniformMatrix2dv(p0, p1, p2));
+        enter("glUniformMatrix2dv");
+        try {
+            GlCoreFunctions.glUniformMatrix2dv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix2dv", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniformMatrix3dv(int p0, int p1, boolean p2, long p3) {
-        runService("nglUniformMatrix3dv", () -> GlCoreFunctions.nglUniformMatrix3dv(p0, p1, p2, p3));
+        enter("nglUniformMatrix3dv");
+        try {
+            GlCoreFunctions.nglUniformMatrix3dv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniformMatrix3dv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix3dv(int p0, boolean p1, java.nio.DoubleBuffer p2) {
-        runService("glUniformMatrix3dv", () -> GlCoreFunctions.glUniformMatrix3dv(p0, p1, p2));
+        enter("glUniformMatrix3dv");
+        try {
+            GlCoreFunctions.glUniformMatrix3dv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix3dv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix3dv(int p0, boolean p1, double[] p2) {
-        runService("glUniformMatrix3dv", () -> GlCoreFunctions.glUniformMatrix3dv(p0, p1, p2));
+        enter("glUniformMatrix3dv");
+        try {
+            GlCoreFunctions.glUniformMatrix3dv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix3dv", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniformMatrix4dv(int p0, int p1, boolean p2, long p3) {
-        runService("nglUniformMatrix4dv", () -> GlCoreFunctions.nglUniformMatrix4dv(p0, p1, p2, p3));
+        enter("nglUniformMatrix4dv");
+        try {
+            GlCoreFunctions.nglUniformMatrix4dv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniformMatrix4dv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix4dv(int p0, boolean p1, java.nio.DoubleBuffer p2) {
-        runService("glUniformMatrix4dv", () -> GlCoreFunctions.glUniformMatrix4dv(p0, p1, p2));
+        enter("glUniformMatrix4dv");
+        try {
+            GlCoreFunctions.glUniformMatrix4dv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix4dv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix4dv(int p0, boolean p1, double[] p2) {
-        runService("glUniformMatrix4dv", () -> GlCoreFunctions.glUniformMatrix4dv(p0, p1, p2));
+        enter("glUniformMatrix4dv");
+        try {
+            GlCoreFunctions.glUniformMatrix4dv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix4dv", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniformMatrix2x3dv(int p0, int p1, boolean p2, long p3) {
-        runService("nglUniformMatrix2x3dv", () -> GlCoreFunctions.nglUniformMatrix2x3dv(p0, p1, p2, p3));
+        enter("nglUniformMatrix2x3dv");
+        try {
+            GlCoreFunctions.nglUniformMatrix2x3dv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniformMatrix2x3dv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix2x3dv(int p0, boolean p1, java.nio.DoubleBuffer p2) {
-        runService("glUniformMatrix2x3dv", () -> GlCoreFunctions.glUniformMatrix2x3dv(p0, p1, p2));
+        enter("glUniformMatrix2x3dv");
+        try {
+            GlCoreFunctions.glUniformMatrix2x3dv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix2x3dv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix2x3dv(int p0, boolean p1, double[] p2) {
-        runService("glUniformMatrix2x3dv", () -> GlCoreFunctions.glUniformMatrix2x3dv(p0, p1, p2));
+        enter("glUniformMatrix2x3dv");
+        try {
+            GlCoreFunctions.glUniformMatrix2x3dv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix2x3dv", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniformMatrix3x2dv(int p0, int p1, boolean p2, long p3) {
-        runService("nglUniformMatrix3x2dv", () -> GlCoreFunctions.nglUniformMatrix3x2dv(p0, p1, p2, p3));
+        enter("nglUniformMatrix3x2dv");
+        try {
+            GlCoreFunctions.nglUniformMatrix3x2dv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniformMatrix3x2dv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix3x2dv(int p0, boolean p1, java.nio.DoubleBuffer p2) {
-        runService("glUniformMatrix3x2dv", () -> GlCoreFunctions.glUniformMatrix3x2dv(p0, p1, p2));
+        enter("glUniformMatrix3x2dv");
+        try {
+            GlCoreFunctions.glUniformMatrix3x2dv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix3x2dv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix3x2dv(int p0, boolean p1, double[] p2) {
-        runService("glUniformMatrix3x2dv", () -> GlCoreFunctions.glUniformMatrix3x2dv(p0, p1, p2));
+        enter("glUniformMatrix3x2dv");
+        try {
+            GlCoreFunctions.glUniformMatrix3x2dv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix3x2dv", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniformMatrix2x4dv(int p0, int p1, boolean p2, long p3) {
-        runService("nglUniformMatrix2x4dv", () -> GlCoreFunctions.nglUniformMatrix2x4dv(p0, p1, p2, p3));
+        enter("nglUniformMatrix2x4dv");
+        try {
+            GlCoreFunctions.nglUniformMatrix2x4dv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniformMatrix2x4dv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix2x4dv(int p0, boolean p1, java.nio.DoubleBuffer p2) {
-        runService("glUniformMatrix2x4dv", () -> GlCoreFunctions.glUniformMatrix2x4dv(p0, p1, p2));
+        enter("glUniformMatrix2x4dv");
+        try {
+            GlCoreFunctions.glUniformMatrix2x4dv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix2x4dv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix2x4dv(int p0, boolean p1, double[] p2) {
-        runService("glUniformMatrix2x4dv", () -> GlCoreFunctions.glUniformMatrix2x4dv(p0, p1, p2));
+        enter("glUniformMatrix2x4dv");
+        try {
+            GlCoreFunctions.glUniformMatrix2x4dv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix2x4dv", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniformMatrix4x2dv(int p0, int p1, boolean p2, long p3) {
-        runService("nglUniformMatrix4x2dv", () -> GlCoreFunctions.nglUniformMatrix4x2dv(p0, p1, p2, p3));
+        enter("nglUniformMatrix4x2dv");
+        try {
+            GlCoreFunctions.nglUniformMatrix4x2dv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniformMatrix4x2dv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix4x2dv(int p0, boolean p1, java.nio.DoubleBuffer p2) {
-        runService("glUniformMatrix4x2dv", () -> GlCoreFunctions.glUniformMatrix4x2dv(p0, p1, p2));
+        enter("glUniformMatrix4x2dv");
+        try {
+            GlCoreFunctions.glUniformMatrix4x2dv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix4x2dv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix4x2dv(int p0, boolean p1, double[] p2) {
-        runService("glUniformMatrix4x2dv", () -> GlCoreFunctions.glUniformMatrix4x2dv(p0, p1, p2));
+        enter("glUniformMatrix4x2dv");
+        try {
+            GlCoreFunctions.glUniformMatrix4x2dv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix4x2dv", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniformMatrix3x4dv(int p0, int p1, boolean p2, long p3) {
-        runService("nglUniformMatrix3x4dv", () -> GlCoreFunctions.nglUniformMatrix3x4dv(p0, p1, p2, p3));
+        enter("nglUniformMatrix3x4dv");
+        try {
+            GlCoreFunctions.nglUniformMatrix3x4dv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniformMatrix3x4dv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix3x4dv(int p0, boolean p1, java.nio.DoubleBuffer p2) {
-        runService("glUniformMatrix3x4dv", () -> GlCoreFunctions.glUniformMatrix3x4dv(p0, p1, p2));
+        enter("glUniformMatrix3x4dv");
+        try {
+            GlCoreFunctions.glUniformMatrix3x4dv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix3x4dv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix3x4dv(int p0, boolean p1, double[] p2) {
-        runService("glUniformMatrix3x4dv", () -> GlCoreFunctions.glUniformMatrix3x4dv(p0, p1, p2));
+        enter("glUniformMatrix3x4dv");
+        try {
+            GlCoreFunctions.glUniformMatrix3x4dv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix3x4dv", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniformMatrix4x3dv(int p0, int p1, boolean p2, long p3) {
-        runService("nglUniformMatrix4x3dv", () -> GlCoreFunctions.nglUniformMatrix4x3dv(p0, p1, p2, p3));
+        enter("nglUniformMatrix4x3dv");
+        try {
+            GlCoreFunctions.nglUniformMatrix4x3dv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniformMatrix4x3dv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix4x3dv(int p0, boolean p1, java.nio.DoubleBuffer p2) {
-        runService("glUniformMatrix4x3dv", () -> GlCoreFunctions.glUniformMatrix4x3dv(p0, p1, p2));
+        enter("glUniformMatrix4x3dv");
+        try {
+            GlCoreFunctions.glUniformMatrix4x3dv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix4x3dv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix4x3dv(int p0, boolean p1, double[] p2) {
-        runService("glUniformMatrix4x3dv", () -> GlCoreFunctions.glUniformMatrix4x3dv(p0, p1, p2));
+        enter("glUniformMatrix4x3dv");
+        try {
+            GlCoreFunctions.glUniformMatrix4x3dv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix4x3dv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix3fv(int p0, boolean p1, float[] p2) {
-        runService("glUniformMatrix3fv", () -> GlCoreFunctions.glUniformMatrix3fv(p0, p1, p2));
+        enter("glUniformMatrix3fv");
+        try {
+            GlCoreFunctions.glUniformMatrix3fv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix3fv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix4fv(int p0, boolean p1, float[] p2) {
-        runService("glUniformMatrix4fv", () -> GlCoreFunctions.glUniformMatrix4fv(p0, p1, p2));
+        enter("glUniformMatrix4fv");
+        try {
+            GlCoreFunctions.glUniformMatrix4fv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix4fv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetUniformfv(int p0, int p1, float[] p2) {
-        runService("glGetUniformfv", () -> GlCoreFunctions.glGetUniformfv(p0, p1, p2));
+        enter("glGetUniformfv");
+        try {
+            GlCoreFunctions.glGetUniformfv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetUniformfv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetUniformiv(int p0, int p1, int[] p2) {
-        runService("glGetUniformiv", () -> GlCoreFunctions.glGetUniformiv(p0, p1, p2));
+        enter("glGetUniformiv");
+        try {
+            GlCoreFunctions.glGetUniformiv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetUniformiv", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniformMatrix2x3fv(int p0, int p1, boolean p2, long p3) {
-        runService("nglUniformMatrix2x3fv", () -> GlCoreFunctions.nglUniformMatrix2x3fv(p0, p1, p2, p3));
+        enter("nglUniformMatrix2x3fv");
+        try {
+            GlCoreFunctions.nglUniformMatrix2x3fv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniformMatrix2x3fv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix2x3fv(int p0, boolean p1, java.nio.FloatBuffer p2) {
-        runService("glUniformMatrix2x3fv", () -> GlCoreFunctions.glUniformMatrix2x3fv(p0, p1, p2));
+        enter("glUniformMatrix2x3fv");
+        try {
+            GlCoreFunctions.glUniformMatrix2x3fv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix2x3fv", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniformMatrix3x2fv(int p0, int p1, boolean p2, long p3) {
-        runService("nglUniformMatrix3x2fv", () -> GlCoreFunctions.nglUniformMatrix3x2fv(p0, p1, p2, p3));
+        enter("nglUniformMatrix3x2fv");
+        try {
+            GlCoreFunctions.nglUniformMatrix3x2fv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniformMatrix3x2fv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix3x2fv(int p0, boolean p1, java.nio.FloatBuffer p2) {
-        runService("glUniformMatrix3x2fv", () -> GlCoreFunctions.glUniformMatrix3x2fv(p0, p1, p2));
+        enter("glUniformMatrix3x2fv");
+        try {
+            GlCoreFunctions.glUniformMatrix3x2fv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix3x2fv", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniformMatrix2x4fv(int p0, int p1, boolean p2, long p3) {
-        runService("nglUniformMatrix2x4fv", () -> GlCoreFunctions.nglUniformMatrix2x4fv(p0, p1, p2, p3));
+        enter("nglUniformMatrix2x4fv");
+        try {
+            GlCoreFunctions.nglUniformMatrix2x4fv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniformMatrix2x4fv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix2x4fv(int p0, boolean p1, java.nio.FloatBuffer p2) {
-        runService("glUniformMatrix2x4fv", () -> GlCoreFunctions.glUniformMatrix2x4fv(p0, p1, p2));
+        enter("glUniformMatrix2x4fv");
+        try {
+            GlCoreFunctions.glUniformMatrix2x4fv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix2x4fv", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniformMatrix4x2fv(int p0, int p1, boolean p2, long p3) {
-        runService("nglUniformMatrix4x2fv", () -> GlCoreFunctions.nglUniformMatrix4x2fv(p0, p1, p2, p3));
+        enter("nglUniformMatrix4x2fv");
+        try {
+            GlCoreFunctions.nglUniformMatrix4x2fv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniformMatrix4x2fv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix4x2fv(int p0, boolean p1, java.nio.FloatBuffer p2) {
-        runService("glUniformMatrix4x2fv", () -> GlCoreFunctions.glUniformMatrix4x2fv(p0, p1, p2));
+        enter("glUniformMatrix4x2fv");
+        try {
+            GlCoreFunctions.glUniformMatrix4x2fv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix4x2fv", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniformMatrix3x4fv(int p0, int p1, boolean p2, long p3) {
-        runService("nglUniformMatrix3x4fv", () -> GlCoreFunctions.nglUniformMatrix3x4fv(p0, p1, p2, p3));
+        enter("nglUniformMatrix3x4fv");
+        try {
+            GlCoreFunctions.nglUniformMatrix3x4fv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniformMatrix3x4fv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix3x4fv(int p0, boolean p1, java.nio.FloatBuffer p2) {
-        runService("glUniformMatrix3x4fv", () -> GlCoreFunctions.glUniformMatrix3x4fv(p0, p1, p2));
+        enter("glUniformMatrix3x4fv");
+        try {
+            GlCoreFunctions.glUniformMatrix3x4fv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix3x4fv", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniformMatrix4x3fv(int p0, int p1, boolean p2, long p3) {
-        runService("nglUniformMatrix4x3fv", () -> GlCoreFunctions.nglUniformMatrix4x3fv(p0, p1, p2, p3));
+        enter("nglUniformMatrix4x3fv");
+        try {
+            GlCoreFunctions.nglUniformMatrix4x3fv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniformMatrix4x3fv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix4x3fv(int p0, boolean p1, java.nio.FloatBuffer p2) {
-        runService("glUniformMatrix4x3fv", () -> GlCoreFunctions.glUniformMatrix4x3fv(p0, p1, p2));
+        enter("glUniformMatrix4x3fv");
+        try {
+            GlCoreFunctions.glUniformMatrix4x3fv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix4x3fv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix2x3fv(int p0, boolean p1, float[] p2) {
-        runService("glUniformMatrix2x3fv", () -> GlCoreFunctions.glUniformMatrix2x3fv(p0, p1, p2));
+        enter("glUniformMatrix2x3fv");
+        try {
+            GlCoreFunctions.glUniformMatrix2x3fv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix2x3fv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix3x2fv(int p0, boolean p1, float[] p2) {
-        runService("glUniformMatrix3x2fv", () -> GlCoreFunctions.glUniformMatrix3x2fv(p0, p1, p2));
+        enter("glUniformMatrix3x2fv");
+        try {
+            GlCoreFunctions.glUniformMatrix3x2fv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix3x2fv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix2x4fv(int p0, boolean p1, float[] p2) {
-        runService("glUniformMatrix2x4fv", () -> GlCoreFunctions.glUniformMatrix2x4fv(p0, p1, p2));
+        enter("glUniformMatrix2x4fv");
+        try {
+            GlCoreFunctions.glUniformMatrix2x4fv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix2x4fv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix4x2fv(int p0, boolean p1, float[] p2) {
-        runService("glUniformMatrix4x2fv", () -> GlCoreFunctions.glUniformMatrix4x2fv(p0, p1, p2));
+        enter("glUniformMatrix4x2fv");
+        try {
+            GlCoreFunctions.glUniformMatrix4x2fv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix4x2fv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix3x4fv(int p0, boolean p1, float[] p2) {
-        runService("glUniformMatrix3x4fv", () -> GlCoreFunctions.glUniformMatrix3x4fv(p0, p1, p2));
+        enter("glUniformMatrix3x4fv");
+        try {
+            GlCoreFunctions.glUniformMatrix3x4fv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix3x4fv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformMatrix4x3fv(int p0, boolean p1, float[] p2) {
-        runService("glUniformMatrix4x3fv", () -> GlCoreFunctions.glUniformMatrix4x3fv(p0, p1, p2));
+        enter("glUniformMatrix4x3fv");
+        try {
+            GlCoreFunctions.glUniformMatrix4x3fv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformMatrix4x3fv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform1ui(int p0, int p1) {
-        runService("glUniform1ui", () -> GlCoreFunctions.glUniform1ui(p0, p1));
+        enter("glUniform1ui");
+        try {
+            GlCoreFunctions.glUniform1ui(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform1ui", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform2ui(int p0, int p1, int p2) {
-        runService("glUniform2ui", () -> GlCoreFunctions.glUniform2ui(p0, p1, p2));
+        enter("glUniform2ui");
+        try {
+            GlCoreFunctions.glUniform2ui(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform2ui", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform3ui(int p0, int p1, int p2, int p3) {
-        runService("glUniform3ui", () -> GlCoreFunctions.glUniform3ui(p0, p1, p2, p3));
+        enter("glUniform3ui");
+        try {
+            GlCoreFunctions.glUniform3ui(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform3ui", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform4ui(int p0, int p1, int p2, int p3, int p4) {
-        runService("glUniform4ui", () -> GlCoreFunctions.glUniform4ui(p0, p1, p2, p3, p4));
+        enter("glUniform4ui");
+        try {
+            GlCoreFunctions.glUniform4ui(p0, p1, p2, p3, p4);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform4ui", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniform1uiv(int p0, int p1, long p2) {
-        runService("nglUniform1uiv", () -> GlCoreFunctions.nglUniform1uiv(p0, p1, p2));
+        enter("nglUniform1uiv");
+        try {
+            GlCoreFunctions.nglUniform1uiv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniform1uiv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform1uiv(int p0, java.nio.IntBuffer p1) {
-        runService("glUniform1uiv", () -> GlCoreFunctions.glUniform1uiv(p0, p1));
+        enter("glUniform1uiv");
+        try {
+            GlCoreFunctions.glUniform1uiv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform1uiv", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniform2uiv(int p0, int p1, long p2) {
-        runService("nglUniform2uiv", () -> GlCoreFunctions.nglUniform2uiv(p0, p1, p2));
+        enter("nglUniform2uiv");
+        try {
+            GlCoreFunctions.nglUniform2uiv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniform2uiv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform2uiv(int p0, java.nio.IntBuffer p1) {
-        runService("glUniform2uiv", () -> GlCoreFunctions.glUniform2uiv(p0, p1));
+        enter("glUniform2uiv");
+        try {
+            GlCoreFunctions.glUniform2uiv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform2uiv", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniform3uiv(int p0, int p1, long p2) {
-        runService("nglUniform3uiv", () -> GlCoreFunctions.nglUniform3uiv(p0, p1, p2));
+        enter("nglUniform3uiv");
+        try {
+            GlCoreFunctions.nglUniform3uiv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniform3uiv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform3uiv(int p0, java.nio.IntBuffer p1) {
-        runService("glUniform3uiv", () -> GlCoreFunctions.glUniform3uiv(p0, p1));
+        enter("glUniform3uiv");
+        try {
+            GlCoreFunctions.glUniform3uiv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform3uiv", failure);
+            throw failure;
+        }
     }
 
     public static void nglUniform4uiv(int p0, int p1, long p2) {
-        runService("nglUniform4uiv", () -> GlCoreFunctions.nglUniform4uiv(p0, p1, p2));
+        enter("nglUniform4uiv");
+        try {
+            GlCoreFunctions.nglUniform4uiv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglUniform4uiv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform4uiv(int p0, java.nio.IntBuffer p1) {
-        runService("glUniform4uiv", () -> GlCoreFunctions.glUniform4uiv(p0, p1));
+        enter("glUniform4uiv");
+        try {
+            GlCoreFunctions.glUniform4uiv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform4uiv", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetUniformuiv(int p0, int p1, long p2) {
-        runService("nglGetUniformuiv", () -> GlCoreFunctions.nglGetUniformuiv(p0, p1, p2));
+        enter("nglGetUniformuiv");
+        try {
+            GlCoreFunctions.nglGetUniformuiv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetUniformuiv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetUniformuiv(int p0, int p1, java.nio.IntBuffer p2) {
-        runService("glGetUniformuiv", () -> GlCoreFunctions.glGetUniformuiv(p0, p1, p2));
+        enter("glGetUniformuiv");
+        try {
+            GlCoreFunctions.glGetUniformuiv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetUniformuiv", failure);
+            throw failure;
+        }
     }
 
     public static int glGetUniformui(int p0, int p1) {
-        return callService("glGetUniformui", () -> GlCoreFunctions.glGetUniformui(p0, p1));
+        enter("glGetUniformui");
+        try {
+            return GlCoreFunctions.glGetUniformui(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetUniformui", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform1uiv(int p0, int[] p1) {
-        runService("glUniform1uiv", () -> GlCoreFunctions.glUniform1uiv(p0, p1));
+        enter("glUniform1uiv");
+        try {
+            GlCoreFunctions.glUniform1uiv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform1uiv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform2uiv(int p0, int[] p1) {
-        runService("glUniform2uiv", () -> GlCoreFunctions.glUniform2uiv(p0, p1));
+        enter("glUniform2uiv");
+        try {
+            GlCoreFunctions.glUniform2uiv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform2uiv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform3uiv(int p0, int[] p1) {
-        runService("glUniform3uiv", () -> GlCoreFunctions.glUniform3uiv(p0, p1));
+        enter("glUniform3uiv");
+        try {
+            GlCoreFunctions.glUniform3uiv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform3uiv", failure);
+            throw failure;
+        }
     }
 
     public static void glUniform4uiv(int p0, int[] p1) {
-        runService("glUniform4uiv", () -> GlCoreFunctions.glUniform4uiv(p0, p1));
+        enter("glUniform4uiv");
+        try {
+            GlCoreFunctions.glUniform4uiv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniform4uiv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetUniformuiv(int p0, int p1, int[] p2) {
-        runService("glGetUniformuiv", () -> GlCoreFunctions.glGetUniformuiv(p0, p1, p2));
+        enter("glGetUniformuiv");
+        try {
+            GlCoreFunctions.glGetUniformuiv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetUniformuiv", failure);
+            throw failure;
+        }
     }
 
     public static void glShaderSource(int p0, org.lwjgl.PointerBuffer p1, java.nio.IntBuffer p2) {
-        runService("glShaderSource", () -> GlCoreFunctions.glShaderSource(p0, p1, p2));
+        enter("glShaderSource");
+        try {
+            GlCoreFunctions.glShaderSource(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glShaderSource", failure);
+            throw failure;
+        }
     }
 
     public static void glShaderSource(int p0, CharSequence[] p1) {
-        runService("glShaderSource", () -> GlCoreFunctions.glShaderSource(p0, p1));
+        enter("glShaderSource");
+        try {
+            GlCoreFunctions.glShaderSource(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glShaderSource", failure);
+            throw failure;
+        }
     }
 
     public static void glShaderSource(int p0, CharSequence p1) {
-        runService("glShaderSource", () -> GlCoreFunctions.glShaderSource(p0, p1));
+        enter("glShaderSource");
+        try {
+            GlCoreFunctions.glShaderSource(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glShaderSource", failure);
+            throw failure;
+        }
     }
 
     public static void glValidateProgram(int p0) {
-        runService("glValidateProgram", () -> GlCoreFunctions.glValidateProgram(p0));
+        enter("glValidateProgram");
+        try {
+            GlCoreFunctions.glValidateProgram(p0);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glValidateProgram", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetShaderInfoLog(int p0, int p1, long p2, long p3) {
-        runService("nglGetShaderInfoLog", () -> GlCoreFunctions.nglGetShaderInfoLog(p0, p1, p2, p3));
+        enter("nglGetShaderInfoLog");
+        try {
+            GlCoreFunctions.nglGetShaderInfoLog(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetShaderInfoLog", failure);
+            throw failure;
+        }
     }
 
     public static void glGetShaderInfoLog(int p0, java.nio.IntBuffer p1, java.nio.ByteBuffer p2) {
-        runService("glGetShaderInfoLog", () -> GlCoreFunctions.glGetShaderInfoLog(p0, p1, p2));
+        enter("glGetShaderInfoLog");
+        try {
+            GlCoreFunctions.glGetShaderInfoLog(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetShaderInfoLog", failure);
+            throw failure;
+        }
     }
 
     public static String glGetShaderInfoLog(int p0) {
-        return callService("glGetShaderInfoLog", () -> GlCoreFunctions.glGetShaderInfoLog(p0));
+        enter("glGetShaderInfoLog");
+        try {
+            return GlCoreFunctions.glGetShaderInfoLog(p0);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetShaderInfoLog", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetProgramInfoLog(int p0, int p1, long p2, long p3) {
-        runService("nglGetProgramInfoLog", () -> GlCoreFunctions.nglGetProgramInfoLog(p0, p1, p2, p3));
+        enter("nglGetProgramInfoLog");
+        try {
+            GlCoreFunctions.nglGetProgramInfoLog(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetProgramInfoLog", failure);
+            throw failure;
+        }
     }
 
     public static void glGetProgramInfoLog(int p0, java.nio.IntBuffer p1, java.nio.ByteBuffer p2) {
-        runService("glGetProgramInfoLog", () -> GlCoreFunctions.glGetProgramInfoLog(p0, p1, p2));
+        enter("glGetProgramInfoLog");
+        try {
+            GlCoreFunctions.glGetProgramInfoLog(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetProgramInfoLog", failure);
+            throw failure;
+        }
     }
 
     public static String glGetProgramInfoLog(int p0) {
-        return callService("glGetProgramInfoLog", () -> GlCoreFunctions.glGetProgramInfoLog(p0));
+        enter("glGetProgramInfoLog");
+        try {
+            return GlCoreFunctions.glGetProgramInfoLog(p0);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetProgramInfoLog", failure);
+            throw failure;
+        }
     }
 
     public static int nglGetUniformLocation(int p0, long p1) {
-        return callService("nglGetUniformLocation", () -> GlCoreFunctions.nglGetUniformLocation(p0, p1));
+        enter("nglGetUniformLocation");
+        try {
+            return GlCoreFunctions.nglGetUniformLocation(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetUniformLocation", failure);
+            throw failure;
+        }
     }
 
     public static int glGetUniformLocation(int p0, java.nio.ByteBuffer p1) {
-        return callService("glGetUniformLocation", () -> GlCoreFunctions.glGetUniformLocation(p0, p1));
+        enter("glGetUniformLocation");
+        try {
+            return GlCoreFunctions.glGetUniformLocation(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetUniformLocation", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetActiveUniform(int p0, int p1, int p2, long p3, long p4, long p5, long p6) {
-        runService("nglGetActiveUniform", () -> GlCoreFunctions.nglGetActiveUniform(p0, p1, p2, p3, p4, p5, p6));
+        enter("nglGetActiveUniform");
+        try {
+            GlCoreFunctions.nglGetActiveUniform(p0, p1, p2, p3, p4, p5, p6);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetActiveUniform", failure);
+            throw failure;
+        }
     }
 
     public static void glGetActiveUniform(int p0, int p1, java.nio.IntBuffer p2, java.nio.IntBuffer p3, java.nio.IntBuffer p4, java.nio.ByteBuffer p5) {
-        runService("glGetActiveUniform", () -> GlCoreFunctions.glGetActiveUniform(p0, p1, p2, p3, p4, p5));
+        enter("glGetActiveUniform");
+        try {
+            GlCoreFunctions.glGetActiveUniform(p0, p1, p2, p3, p4, p5);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetActiveUniform", failure);
+            throw failure;
+        }
     }
 
     public static String glGetActiveUniform(int p0, int p1, int p2, java.nio.IntBuffer p3, java.nio.IntBuffer p4) {
-        return callService("glGetActiveUniform", () -> GlCoreFunctions.glGetActiveUniform(p0, p1, p2, p3, p4));
+        enter("glGetActiveUniform");
+        try {
+            return GlCoreFunctions.glGetActiveUniform(p0, p1, p2, p3, p4);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetActiveUniform", failure);
+            throw failure;
+        }
     }
 
     public static String glGetActiveUniform(int p0, int p1, java.nio.IntBuffer p2, java.nio.IntBuffer p3) {
-        return callService("glGetActiveUniform", () -> GlCoreFunctions.glGetActiveUniform(p0, p1, p2, p3));
+        enter("glGetActiveUniform");
+        try {
+            return GlCoreFunctions.glGetActiveUniform(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetActiveUniform", failure);
+            throw failure;
+        }
     }
 
     public static void nglBindAttribLocation(int p0, int p1, long p2) {
-        runService("nglBindAttribLocation", () -> GlCoreFunctions.nglBindAttribLocation(p0, p1, p2));
+        enter("nglBindAttribLocation");
+        try {
+            GlCoreFunctions.nglBindAttribLocation(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglBindAttribLocation", failure);
+            throw failure;
+        }
     }
 
     public static void glBindAttribLocation(int p0, int p1, java.nio.ByteBuffer p2) {
-        runService("glBindAttribLocation", () -> GlCoreFunctions.glBindAttribLocation(p0, p1, p2));
+        enter("glBindAttribLocation");
+        try {
+            GlCoreFunctions.glBindAttribLocation(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBindAttribLocation", failure);
+            throw failure;
+        }
     }
 
     public static void glBindAttribLocation(int p0, int p1, CharSequence p2) {
-        runService("glBindAttribLocation", () -> GlCoreFunctions.glBindAttribLocation(p0, p1, p2));
+        enter("glBindAttribLocation");
+        try {
+            GlCoreFunctions.glBindAttribLocation(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBindAttribLocation", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetActiveAttrib(int p0, int p1, int p2, long p3, long p4, long p5, long p6) {
-        runService("nglGetActiveAttrib", () -> GlCoreFunctions.nglGetActiveAttrib(p0, p1, p2, p3, p4, p5, p6));
+        enter("nglGetActiveAttrib");
+        try {
+            GlCoreFunctions.nglGetActiveAttrib(p0, p1, p2, p3, p4, p5, p6);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetActiveAttrib", failure);
+            throw failure;
+        }
     }
 
     public static void glGetActiveAttrib(int p0, int p1, java.nio.IntBuffer p2, java.nio.IntBuffer p3, java.nio.IntBuffer p4, java.nio.ByteBuffer p5) {
-        runService("glGetActiveAttrib", () -> GlCoreFunctions.glGetActiveAttrib(p0, p1, p2, p3, p4, p5));
+        enter("glGetActiveAttrib");
+        try {
+            GlCoreFunctions.glGetActiveAttrib(p0, p1, p2, p3, p4, p5);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetActiveAttrib", failure);
+            throw failure;
+        }
     }
 
     public static String glGetActiveAttrib(int p0, int p1, int p2, java.nio.IntBuffer p3, java.nio.IntBuffer p4) {
-        return callService("glGetActiveAttrib", () -> GlCoreFunctions.glGetActiveAttrib(p0, p1, p2, p3, p4));
+        enter("glGetActiveAttrib");
+        try {
+            return GlCoreFunctions.glGetActiveAttrib(p0, p1, p2, p3, p4);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetActiveAttrib", failure);
+            throw failure;
+        }
     }
 
     public static String glGetActiveAttrib(int p0, int p1, java.nio.IntBuffer p2, java.nio.IntBuffer p3) {
-        return callService("glGetActiveAttrib", () -> GlCoreFunctions.glGetActiveAttrib(p0, p1, p2, p3));
+        enter("glGetActiveAttrib");
+        try {
+            return GlCoreFunctions.glGetActiveAttrib(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetActiveAttrib", failure);
+            throw failure;
+        }
     }
 
     public static int nglGetAttribLocation(int p0, long p1) {
-        return callService("nglGetAttribLocation", () -> GlCoreFunctions.nglGetAttribLocation(p0, p1));
+        enter("nglGetAttribLocation");
+        try {
+            return GlCoreFunctions.nglGetAttribLocation(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetAttribLocation", failure);
+            throw failure;
+        }
     }
 
     public static int glGetAttribLocation(int p0, java.nio.ByteBuffer p1) {
-        return callService("glGetAttribLocation", () -> GlCoreFunctions.glGetAttribLocation(p0, p1));
+        enter("glGetAttribLocation");
+        try {
+            return GlCoreFunctions.glGetAttribLocation(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetAttribLocation", failure);
+            throw failure;
+        }
     }
 
     public static int glGetAttribLocation(int p0, CharSequence p1) {
-        return callService("glGetAttribLocation", () -> GlCoreFunctions.glGetAttribLocation(p0, p1));
+        enter("glGetAttribLocation");
+        try {
+            return GlCoreFunctions.glGetAttribLocation(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetAttribLocation", failure);
+            throw failure;
+        }
     }
 
     public static void glShaderSource(int p0, org.lwjgl.PointerBuffer p1, int[] p2) {
-        runService("glShaderSource", () -> GlCoreFunctions.glShaderSource(p0, p1, p2));
+        enter("glShaderSource");
+        try {
+            GlCoreFunctions.glShaderSource(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glShaderSource", failure);
+            throw failure;
+        }
     }
 
     public static void glGetShaderInfoLog(int p0, int[] p1, java.nio.ByteBuffer p2) {
-        runService("glGetShaderInfoLog", () -> GlCoreFunctions.glGetShaderInfoLog(p0, p1, p2));
+        enter("glGetShaderInfoLog");
+        try {
+            GlCoreFunctions.glGetShaderInfoLog(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetShaderInfoLog", failure);
+            throw failure;
+        }
     }
 
     public static void glGetProgramInfoLog(int p0, int[] p1, java.nio.ByteBuffer p2) {
-        runService("glGetProgramInfoLog", () -> GlCoreFunctions.glGetProgramInfoLog(p0, p1, p2));
+        enter("glGetProgramInfoLog");
+        try {
+            GlCoreFunctions.glGetProgramInfoLog(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetProgramInfoLog", failure);
+            throw failure;
+        }
     }
 
     public static void glGetActiveUniform(int p0, int p1, int[] p2, int[] p3, int[] p4, java.nio.ByteBuffer p5) {
-        runService("glGetActiveUniform", () -> GlCoreFunctions.glGetActiveUniform(p0, p1, p2, p3, p4, p5));
+        enter("glGetActiveUniform");
+        try {
+            GlCoreFunctions.glGetActiveUniform(p0, p1, p2, p3, p4, p5);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetActiveUniform", failure);
+            throw failure;
+        }
     }
 
     public static void glGetActiveAttrib(int p0, int p1, int[] p2, int[] p3, int[] p4, java.nio.ByteBuffer p5) {
-        runService("glGetActiveAttrib", () -> GlCoreFunctions.glGetActiveAttrib(p0, p1, p2, p3, p4, p5));
+        enter("glGetActiveAttrib");
+        try {
+            GlCoreFunctions.glGetActiveAttrib(p0, p1, p2, p3, p4, p5);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetActiveAttrib", failure);
+            throw failure;
+        }
     }
 
     public static int glGetUniformIndices(int program, CharSequence name) {
-        return callService("glGetUniformIndices", () -> GlCoreFunctions.glGetUniformIndices(program, name));
+        enter("glGetUniformIndices");
+        try {
+            return GlCoreFunctions.glGetUniformIndices(program, name);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetUniformIndices", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetUniformIndices(int p0, int p1, long p2, long p3) {
-        runService("nglGetUniformIndices", () -> GlCoreFunctions.nglGetUniformIndices(p0, p1, p2, p3));
+        enter("nglGetUniformIndices");
+        try {
+            GlCoreFunctions.nglGetUniformIndices(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetUniformIndices", failure);
+            throw failure;
+        }
     }
 
     public static void glGetUniformIndices(int p0, org.lwjgl.PointerBuffer p1, java.nio.IntBuffer p2) {
-        runService("glGetUniformIndices", () -> GlCoreFunctions.glGetUniformIndices(p0, p1, p2));
+        enter("glGetUniformIndices");
+        try {
+            GlCoreFunctions.glGetUniformIndices(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetUniformIndices", failure);
+            throw failure;
+        }
     }
 
     public static void glGetUniformIndices(int p0, CharSequence[] p1, java.nio.IntBuffer p2) {
-        runService("glGetUniformIndices", () -> GlCoreFunctions.glGetUniformIndices(p0, p1, p2));
+        enter("glGetUniformIndices");
+        try {
+            GlCoreFunctions.glGetUniformIndices(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetUniformIndices", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetActiveUniformsiv(int p0, int p1, long p2, int p3, long p4) {
-        runService("nglGetActiveUniformsiv", () -> GlCoreFunctions.nglGetActiveUniformsiv(p0, p1, p2, p3, p4));
+        enter("nglGetActiveUniformsiv");
+        try {
+            GlCoreFunctions.nglGetActiveUniformsiv(p0, p1, p2, p3, p4);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetActiveUniformsiv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetActiveUniformsiv(int p0, java.nio.IntBuffer p1, int p2, java.nio.IntBuffer p3) {
-        runService("glGetActiveUniformsiv", () -> GlCoreFunctions.glGetActiveUniformsiv(p0, p1, p2, p3));
+        enter("glGetActiveUniformsiv");
+        try {
+            GlCoreFunctions.glGetActiveUniformsiv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetActiveUniformsiv", failure);
+            throw failure;
+        }
     }
 
     public static int glGetActiveUniformsi(int p0, int p1, int p2) {
-        return callService("glGetActiveUniformsi", () -> GlCoreFunctions.glGetActiveUniformsi(p0, p1, p2));
+        enter("glGetActiveUniformsi");
+        try {
+            return GlCoreFunctions.glGetActiveUniformsi(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetActiveUniformsi", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetActiveUniformName(int p0, int p1, int p2, long p3, long p4) {
-        runService("nglGetActiveUniformName", () -> GlCoreFunctions.nglGetActiveUniformName(p0, p1, p2, p3, p4));
+        enter("nglGetActiveUniformName");
+        try {
+            GlCoreFunctions.nglGetActiveUniformName(p0, p1, p2, p3, p4);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetActiveUniformName", failure);
+            throw failure;
+        }
     }
 
     public static void glGetActiveUniformName(int p0, int p1, java.nio.IntBuffer p2, java.nio.ByteBuffer p3) {
-        runService("glGetActiveUniformName", () -> GlCoreFunctions.glGetActiveUniformName(p0, p1, p2, p3));
+        enter("glGetActiveUniformName");
+        try {
+            GlCoreFunctions.glGetActiveUniformName(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetActiveUniformName", failure);
+            throw failure;
+        }
     }
 
     public static String glGetActiveUniformName(int p0, int p1, int p2) {
-        return callService("glGetActiveUniformName", () -> GlCoreFunctions.glGetActiveUniformName(p0, p1, p2));
+        enter("glGetActiveUniformName");
+        try {
+            return GlCoreFunctions.glGetActiveUniformName(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetActiveUniformName", failure);
+            throw failure;
+        }
     }
 
     public static String glGetActiveUniformName(int p0, int p1) {
-        return callService("glGetActiveUniformName", () -> GlCoreFunctions.glGetActiveUniformName(p0, p1));
+        enter("glGetActiveUniformName");
+        try {
+            return GlCoreFunctions.glGetActiveUniformName(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetActiveUniformName", failure);
+            throw failure;
+        }
     }
 
     public static int nglGetUniformBlockIndex(int p0, long p1) {
-        return callService("nglGetUniformBlockIndex", () -> GlCoreFunctions.nglGetUniformBlockIndex(p0, p1));
+        enter("nglGetUniformBlockIndex");
+        try {
+            return GlCoreFunctions.nglGetUniformBlockIndex(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetUniformBlockIndex", failure);
+            throw failure;
+        }
     }
 
     public static int glGetUniformBlockIndex(int p0, java.nio.ByteBuffer p1) {
-        return callService("glGetUniformBlockIndex", () -> GlCoreFunctions.glGetUniformBlockIndex(p0, p1));
+        enter("glGetUniformBlockIndex");
+        try {
+            return GlCoreFunctions.glGetUniformBlockIndex(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetUniformBlockIndex", failure);
+            throw failure;
+        }
     }
 
     public static int glGetUniformBlockIndex(int p0, CharSequence p1) {
-        return callService("glGetUniformBlockIndex", () -> GlCoreFunctions.glGetUniformBlockIndex(p0, p1));
+        enter("glGetUniformBlockIndex");
+        try {
+            return GlCoreFunctions.glGetUniformBlockIndex(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetUniformBlockIndex", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetActiveUniformBlockiv(int p0, int p1, int p2, long p3) {
-        runService("nglGetActiveUniformBlockiv", () -> GlCoreFunctions.nglGetActiveUniformBlockiv(p0, p1, p2, p3));
+        enter("nglGetActiveUniformBlockiv");
+        try {
+            GlCoreFunctions.nglGetActiveUniformBlockiv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetActiveUniformBlockiv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetActiveUniformBlockiv(int p0, int p1, int p2, java.nio.IntBuffer p3) {
-        runService("glGetActiveUniformBlockiv", () -> GlCoreFunctions.glGetActiveUniformBlockiv(p0, p1, p2, p3));
+        enter("glGetActiveUniformBlockiv");
+        try {
+            GlCoreFunctions.glGetActiveUniformBlockiv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetActiveUniformBlockiv", failure);
+            throw failure;
+        }
     }
 
     public static int glGetActiveUniformBlocki(int p0, int p1, int p2) {
-        return callService("glGetActiveUniformBlocki", () -> GlCoreFunctions.glGetActiveUniformBlocki(p0, p1, p2));
+        enter("glGetActiveUniformBlocki");
+        try {
+            return GlCoreFunctions.glGetActiveUniformBlocki(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetActiveUniformBlocki", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetActiveUniformBlockName(int p0, int p1, int p2, long p3, long p4) {
-        runService("nglGetActiveUniformBlockName", () -> GlCoreFunctions.nglGetActiveUniformBlockName(p0, p1, p2, p3, p4));
+        enter("nglGetActiveUniformBlockName");
+        try {
+            GlCoreFunctions.nglGetActiveUniformBlockName(p0, p1, p2, p3, p4);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetActiveUniformBlockName", failure);
+            throw failure;
+        }
     }
 
     public static void glGetActiveUniformBlockName(int p0, int p1, java.nio.IntBuffer p2, java.nio.ByteBuffer p3) {
-        runService("glGetActiveUniformBlockName", () -> GlCoreFunctions.glGetActiveUniformBlockName(p0, p1, p2, p3));
+        enter("glGetActiveUniformBlockName");
+        try {
+            GlCoreFunctions.glGetActiveUniformBlockName(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetActiveUniformBlockName", failure);
+            throw failure;
+        }
     }
 
     public static String glGetActiveUniformBlockName(int p0, int p1, int p2) {
-        return callService("glGetActiveUniformBlockName", () -> GlCoreFunctions.glGetActiveUniformBlockName(p0, p1, p2));
+        enter("glGetActiveUniformBlockName");
+        try {
+            return GlCoreFunctions.glGetActiveUniformBlockName(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetActiveUniformBlockName", failure);
+            throw failure;
+        }
     }
 
     public static String glGetActiveUniformBlockName(int p0, int p1) {
-        return callService("glGetActiveUniformBlockName", () -> GlCoreFunctions.glGetActiveUniformBlockName(p0, p1));
+        enter("glGetActiveUniformBlockName");
+        try {
+            return GlCoreFunctions.glGetActiveUniformBlockName(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetActiveUniformBlockName", failure);
+            throw failure;
+        }
     }
 
     public static void glUniformBlockBinding(int p0, int p1, int p2) {
-        runService("glUniformBlockBinding", () -> GlCoreFunctions.glUniformBlockBinding(p0, p1, p2));
+        enter("glUniformBlockBinding");
+        try {
+            GlCoreFunctions.glUniformBlockBinding(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUniformBlockBinding", failure);
+            throw failure;
+        }
     }
 
     public static void glGetUniformIndices(int p0, org.lwjgl.PointerBuffer p1, int[] p2) {
-        runService("glGetUniformIndices", () -> GlCoreFunctions.glGetUniformIndices(p0, p1, p2));
+        enter("glGetUniformIndices");
+        try {
+            GlCoreFunctions.glGetUniformIndices(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetUniformIndices", failure);
+            throw failure;
+        }
     }
 
     public static void glGetActiveUniformsiv(int p0, int[] p1, int p2, int[] p3) {
-        runService("glGetActiveUniformsiv", () -> GlCoreFunctions.glGetActiveUniformsiv(p0, p1, p2, p3));
+        enter("glGetActiveUniformsiv");
+        try {
+            GlCoreFunctions.glGetActiveUniformsiv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetActiveUniformsiv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetActiveUniformName(int p0, int p1, int[] p2, java.nio.ByteBuffer p3) {
-        runService("glGetActiveUniformName", () -> GlCoreFunctions.glGetActiveUniformName(p0, p1, p2, p3));
+        enter("glGetActiveUniformName");
+        try {
+            GlCoreFunctions.glGetActiveUniformName(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetActiveUniformName", failure);
+            throw failure;
+        }
     }
 
     public static void glGetActiveUniformBlockiv(int p0, int p1, int p2, int[] p3) {
-        runService("glGetActiveUniformBlockiv", () -> GlCoreFunctions.glGetActiveUniformBlockiv(p0, p1, p2, p3));
+        enter("glGetActiveUniformBlockiv");
+        try {
+            GlCoreFunctions.glGetActiveUniformBlockiv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetActiveUniformBlockiv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetActiveUniformBlockName(int p0, int p1, int[] p2, java.nio.ByteBuffer p3) {
-        runService("glGetActiveUniformBlockName", () -> GlCoreFunctions.glGetActiveUniformBlockName(p0, p1, p2, p3));
+        enter("glGetActiveUniformBlockName");
+        try {
+            GlCoreFunctions.glGetActiveUniformBlockName(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetActiveUniformBlockName", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetShaderiv(int shader, int pname, long params) {
-        runService("nglGetShaderiv", () -> GlCoreFunctions.nglGetShaderiv(shader, pname, params));
+        enter("nglGetShaderiv");
+        try {
+            GlCoreFunctions.nglGetShaderiv(shader, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetShaderiv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetShaderiv(int shader, int pname, java.nio.IntBuffer params) {
-        runService("glGetShaderiv", () -> GlCoreFunctions.glGetShaderiv(shader, pname, params));
+        enter("glGetShaderiv");
+        try {
+            GlCoreFunctions.glGetShaderiv(shader, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetShaderiv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetShaderiv(int shader, int pname, int[] params) {
-        runService("glGetShaderiv", () -> GlCoreFunctions.glGetShaderiv(shader, pname, params));
+        enter("glGetShaderiv");
+        try {
+            GlCoreFunctions.glGetShaderiv(shader, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetShaderiv", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetProgramiv(int program, int pname, long params) {
-        runService("nglGetProgramiv", () -> GlCoreFunctions.nglGetProgramiv(program, pname, params));
+        enter("nglGetProgramiv");
+        try {
+            GlCoreFunctions.nglGetProgramiv(program, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetProgramiv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetProgramiv(int program, int pname, java.nio.IntBuffer params) {
-        runService("glGetProgramiv", () -> GlCoreFunctions.glGetProgramiv(program, pname, params));
+        enter("glGetProgramiv");
+        try {
+            GlCoreFunctions.glGetProgramiv(program, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetProgramiv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetProgramiv(int program, int pname, int[] params) {
-        runService("glGetProgramiv", () -> GlCoreFunctions.glGetProgramiv(program, pname, params));
+        enter("glGetProgramiv");
+        try {
+            GlCoreFunctions.glGetProgramiv(program, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetProgramiv", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetAttachedShaders(int program, int maxCount, long count, long shaders) {
-        runService("nglGetAttachedShaders", () -> GlCoreFunctions.nglGetAttachedShaders(program, maxCount, count, shaders));
+        enter("nglGetAttachedShaders");
+        try {
+            GlCoreFunctions.nglGetAttachedShaders(program, maxCount, count, shaders);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetAttachedShaders", failure);
+            throw failure;
+        }
     }
 
     public static void glGetAttachedShaders(int program, java.nio.IntBuffer count, java.nio.IntBuffer shaders) {
-        runService("glGetAttachedShaders", () -> GlCoreFunctions.glGetAttachedShaders(program, count, shaders));
+        enter("glGetAttachedShaders");
+        try {
+            GlCoreFunctions.glGetAttachedShaders(program, count, shaders);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetAttachedShaders", failure);
+            throw failure;
+        }
     }
 
     public static void glGetAttachedShaders(int program, int[] count, int[] shaders) {
-        runService("glGetAttachedShaders", () -> GlCoreFunctions.glGetAttachedShaders(program, count, shaders));
+        enter("glGetAttachedShaders");
+        try {
+            GlCoreFunctions.glGetAttachedShaders(program, count, shaders);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetAttachedShaders", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetShaderSource(int shader, int maxLength, long length, long source) {
-        runService("nglGetShaderSource", () -> GlCoreFunctions.nglGetShaderSource(shader, maxLength, length, source));
+        enter("nglGetShaderSource");
+        try {
+            GlCoreFunctions.nglGetShaderSource(shader, maxLength, length, source);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetShaderSource", failure);
+            throw failure;
+        }
     }
 
     public static void glGetShaderSource(int shader, java.nio.IntBuffer length, java.nio.ByteBuffer source) {
-        runService("glGetShaderSource", () -> GlCoreFunctions.glGetShaderSource(shader, length, source));
+        enter("glGetShaderSource");
+        try {
+            GlCoreFunctions.glGetShaderSource(shader, length, source);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetShaderSource", failure);
+            throw failure;
+        }
     }
 
     public static void glGetShaderSource(int shader, int[] length, java.nio.ByteBuffer source) {
-        runService("glGetShaderSource", () -> GlCoreFunctions.glGetShaderSource(shader, length, source));
+        enter("glGetShaderSource");
+        try {
+            GlCoreFunctions.glGetShaderSource(shader, length, source);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetShaderSource", failure);
+            throw failure;
+        }
     }
 
     public static String glGetShaderSource(int shader, int maxLength) {
-        return callService("glGetShaderSource", () -> GlCoreFunctions.glGetShaderSource(shader, maxLength));
+        enter("glGetShaderSource");
+        try {
+            return GlCoreFunctions.glGetShaderSource(shader, maxLength);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetShaderSource", failure);
+            throw failure;
+        }
     }
 
     public static String glGetShaderSource(int shader) {
-        return callService("glGetShaderSource", () -> GlCoreFunctions.glGetShaderSource(shader));
+        enter("glGetShaderSource");
+        try {
+            return GlCoreFunctions.glGetShaderSource(shader);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetShaderSource", failure);
+            throw failure;
+        }
     }
 
     public static boolean glIsShader(int shader) {
-        return callService("glIsShader", () -> GlCoreFunctions.glIsShader(shader));
+        enter("glIsShader");
+        try {
+            return GlCoreFunctions.glIsShader(shader);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glIsShader", failure);
+            throw failure;
+        }
     }
 
     public static boolean glIsProgram(int program) {
-        return callService("glIsProgram", () -> GlCoreFunctions.glIsProgram(program));
+        enter("glIsProgram");
+        try {
+            return GlCoreFunctions.glIsProgram(program);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glIsProgram", failure);
+            throw failure;
+        }
     }
 
     public static void glDetachShader(int program, int shader) {
-        runService("glDetachShader", () -> GlCoreFunctions.glDetachShader(program, shader));
+        enter("glDetachShader");
+        try {
+            GlCoreFunctions.glDetachShader(program, shader);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDetachShader", failure);
+            throw failure;
+        }
     }
 
     public static void glViewport(int x, int y, int width, int height) {
-        runService("glViewport", () -> GlCoreFunctions.glViewport(x, y, width, height));
+        enter("glViewport");
+        try {
+            GlCoreFunctions.glViewport(x, y, width, height);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glViewport", failure);
+            throw failure;
+        }
     }
 
     public static void glLineWidth(float width) {
-        runService("glLineWidth", () -> GlCoreFunctions.glLineWidth(width));
+        enter("glLineWidth");
+        try {
+            GlCoreFunctions.glLineWidth(width);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glLineWidth", failure);
+            throw failure;
+        }
     }
 
     public static boolean glIsEnabled(int cap) {
-        return callService("glIsEnabled", () -> GlCoreFunctions.glIsEnabled(cap));
+        enter("glIsEnabled");
+        try {
+            return GlCoreFunctions.glIsEnabled(cap);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glIsEnabled", failure);
+            throw failure;
+        }
     }
 
     public static void glClear(int mask) {
-        runService("glClear", () -> GlCoreFunctions.glClear(mask));
+        enter("glClear");
+        try {
+            GlCoreFunctions.glClear(mask);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glClear", failure);
+            throw failure;
+        }
     }
 
     public static int glGetError() {
-        return callService("glGetError", () -> GlCoreFunctions.glGetError());
+        enter("glGetError");
+        try {
+            return GlCoreFunctions.glGetError();
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetError", failure);
+            throw failure;
+        }
     }
 
     public static void glClearColor(float red, float green, float blue, float alpha) {
-        runService("glClearColor", () -> GlCoreFunctions.glClearColor(red, green, blue, alpha));
+        enter("glClearColor");
+        try {
+            GlCoreFunctions.glClearColor(red, green, blue, alpha);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glClearColor", failure);
+            throw failure;
+        }
     }
 
     public static void glClearDepth(double depth) {
-        runService("glClearDepth", () -> GlCoreFunctions.glClearDepth(depth));
+        enter("glClearDepth");
+        try {
+            GlCoreFunctions.glClearDepth(depth);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glClearDepth", failure);
+            throw failure;
+        }
     }
 
     public static void glClearStencil(int stencil) {
-        runService("glClearStencil", () -> GlCoreFunctions.glClearStencil(stencil));
+        enter("glClearStencil");
+        try {
+            GlCoreFunctions.glClearStencil(stencil);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glClearStencil", failure);
+            throw failure;
+        }
     }
 
     public static void glDepthMask(boolean flag) {
-        runService("glDepthMask", () -> GlCoreFunctions.glDepthMask(flag));
+        enter("glDepthMask");
+        try {
+            GlCoreFunctions.glDepthMask(flag);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDepthMask", failure);
+            throw failure;
+        }
     }
 
     public static void glDepthFunc(int function) {
-        runService("glDepthFunc", () -> GlCoreFunctions.glDepthFunc(function));
+        enter("glDepthFunc");
+        try {
+            GlCoreFunctions.glDepthFunc(function);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDepthFunc", failure);
+            throw failure;
+        }
     }
 
     public static void glColorMask(boolean red, boolean green, boolean blue, boolean alpha) {
-        runService("glColorMask", () -> GlCoreFunctions.glColorMask(red, green, blue, alpha));
+        enter("glColorMask");
+        try {
+            GlCoreFunctions.glColorMask(red, green, blue, alpha);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glColorMask", failure);
+            throw failure;
+        }
     }
 
     public static void glCullFace(int face) {
-        runService("glCullFace", () -> GlCoreFunctions.glCullFace(face));
+        enter("glCullFace");
+        try {
+            GlCoreFunctions.glCullFace(face);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glCullFace", failure);
+            throw failure;
+        }
     }
 
     public static void glFrontFace(int face) {
-        runService("glFrontFace", () -> GlCoreFunctions.glFrontFace(face));
+        enter("glFrontFace");
+        try {
+            GlCoreFunctions.glFrontFace(face);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glFrontFace", failure);
+            throw failure;
+        }
     }
 
     public static void glPolygonOffset(float factor, float units) {
-        runService("glPolygonOffset", () -> GlCoreFunctions.glPolygonOffset(factor, units));
+        enter("glPolygonOffset");
+        try {
+            GlCoreFunctions.glPolygonOffset(factor, units);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glPolygonOffset", failure);
+            throw failure;
+        }
     }
 
     public static void glBlendFunc(int source, int destination) {
-        runService("glBlendFunc", () -> GlCoreFunctions.glBlendFunc(source, destination));
+        enter("glBlendFunc");
+        try {
+            GlCoreFunctions.glBlendFunc(source, destination);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBlendFunc", failure);
+            throw failure;
+        }
     }
 
     public static void glBlendFuncSeparate(int srcRgb, int dstRgb, int srcAlpha, int dstAlpha) {
-        runService("glBlendFuncSeparate", () -> GlCoreFunctions.glBlendFuncSeparate(srcRgb, dstRgb, srcAlpha, dstAlpha));
+        enter("glBlendFuncSeparate");
+        try {
+            GlCoreFunctions.glBlendFuncSeparate(srcRgb, dstRgb, srcAlpha, dstAlpha);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBlendFuncSeparate", failure);
+            throw failure;
+        }
     }
 
     public static void glBlendEquation(int mode) {
-        runService("glBlendEquation", () -> GlCoreFunctions.glBlendEquation(mode));
+        enter("glBlendEquation");
+        try {
+            GlCoreFunctions.glBlendEquation(mode);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBlendEquation", failure);
+            throw failure;
+        }
     }
 
     public static void glBlendEquationSeparate(int rgb, int alpha) {
-        runService("glBlendEquationSeparate", () -> GlCoreFunctions.glBlendEquationSeparate(rgb, alpha));
+        enter("glBlendEquationSeparate");
+        try {
+            GlCoreFunctions.glBlendEquationSeparate(rgb, alpha);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBlendEquationSeparate", failure);
+            throw failure;
+        }
     }
 
     public static void glStencilFunc(int function, int reference, int mask) {
-        runService("glStencilFunc", () -> GlCoreFunctions.glStencilFunc(function, reference, mask));
+        enter("glStencilFunc");
+        try {
+            GlCoreFunctions.glStencilFunc(function, reference, mask);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glStencilFunc", failure);
+            throw failure;
+        }
     }
 
     public static void glStencilMask(int mask) {
-        runService("glStencilMask", () -> GlCoreFunctions.glStencilMask(mask));
+        enter("glStencilMask");
+        try {
+            GlCoreFunctions.glStencilMask(mask);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glStencilMask", failure);
+            throw failure;
+        }
     }
 
     public static void glStencilOp(int fail, int depthFail, int pass) {
-        runService("glStencilOp", () -> GlCoreFunctions.glStencilOp(fail, depthFail, pass));
+        enter("glStencilOp");
+        try {
+            GlCoreFunctions.glStencilOp(fail, depthFail, pass);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glStencilOp", failure);
+            throw failure;
+        }
     }
 
     public static void glHint(int target, int mode) {
-        runService("glHint", () -> GlCoreFunctions.glHint(target, mode));
+        enter("glHint");
+        try {
+            GlCoreFunctions.glHint(target, mode);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glHint", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetBooleanv(int p0, long p1) {
-        runService("nglGetBooleanv", () -> GlCoreFunctions.nglGetBooleanv(p0, p1));
+        enter("nglGetBooleanv");
+        try {
+            GlCoreFunctions.nglGetBooleanv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetBooleanv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetBooleanv(int p0, java.nio.ByteBuffer p1) {
-        runService("glGetBooleanv", () -> GlCoreFunctions.glGetBooleanv(p0, p1));
+        enter("glGetBooleanv");
+        try {
+            GlCoreFunctions.glGetBooleanv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetBooleanv", failure);
+            throw failure;
+        }
     }
 
     public static boolean glGetBoolean(int p0) {
-        return callService("glGetBoolean", () -> GlCoreFunctions.glGetBoolean(p0));
+        enter("glGetBoolean");
+        try {
+            return GlCoreFunctions.glGetBoolean(p0);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetBoolean", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetFloatv(int p0, long p1) {
-        runService("nglGetFloatv", () -> GlCoreFunctions.nglGetFloatv(p0, p1));
+        enter("nglGetFloatv");
+        try {
+            GlCoreFunctions.nglGetFloatv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetFloatv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetFloatv(int p0, java.nio.FloatBuffer p1) {
-        runService("glGetFloatv", () -> GlCoreFunctions.glGetFloatv(p0, p1));
+        enter("glGetFloatv");
+        try {
+            GlCoreFunctions.glGetFloatv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetFloatv", failure);
+            throw failure;
+        }
     }
 
     public static float glGetFloat(int p0) {
-        return callService("glGetFloat", () -> GlCoreFunctions.glGetFloat(p0));
+        enter("glGetFloat");
+        try {
+            return GlCoreFunctions.glGetFloat(p0);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetFloat", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetIntegerv(int p0, long p1) {
-        queryInteger("nglGetIntegerv", p0, () -> GlCoreFunctions.nglGetIntegerv(p0, p1));
+        enter("nglGetIntegerv", isContextMetadata(p0));
+        try {
+            GlCoreFunctions.nglGetIntegerv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetIntegerv", failure);
+            throw failure;
+        }
     }
 
     public static int glGetInteger(int p0) {
-        return callService("glGetInteger", isContextMetadata(p0), () -> GlCoreFunctions.glGetInteger(p0));
+        enter("glGetInteger", isContextMetadata(p0));
+        try {
+            return GlCoreFunctions.glGetInteger(p0);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetInteger", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetDoublev(int p0, long p1) {
-        runService("nglGetDoublev", () -> GlCoreFunctions.nglGetDoublev(p0, p1));
+        enter("nglGetDoublev");
+        try {
+            GlCoreFunctions.nglGetDoublev(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetDoublev", failure);
+            throw failure;
+        }
     }
 
     public static void glGetDoublev(int p0, java.nio.DoubleBuffer p1) {
-        runService("glGetDoublev", () -> GlCoreFunctions.glGetDoublev(p0, p1));
+        enter("glGetDoublev");
+        try {
+            GlCoreFunctions.glGetDoublev(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetDoublev", failure);
+            throw failure;
+        }
     }
 
     public static double glGetDouble(int p0) {
-        return callService("glGetDouble", () -> GlCoreFunctions.glGetDouble(p0));
+        enter("glGetDouble");
+        try {
+            return GlCoreFunctions.glGetDouble(p0);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetDouble", failure);
+            throw failure;
+        }
     }
 
     public static void glGetFloatv(int p0, float[] p1) {
-        runService("glGetFloatv", () -> GlCoreFunctions.glGetFloatv(p0, p1));
+        enter("glGetFloatv");
+        try {
+            GlCoreFunctions.glGetFloatv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetFloatv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetIntegerv(int p0, int[] p1) {
-        queryInteger("glGetIntegerv", p0, () -> GlCoreFunctions.glGetIntegerv(p0, p1));
+        enter("glGetIntegerv", isContextMetadata(p0));
+        try {
+            GlCoreFunctions.glGetIntegerv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetIntegerv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetDoublev(int p0, double[] p1) {
-        runService("glGetDoublev", () -> GlCoreFunctions.glGetDoublev(p0, p1));
+        enter("glGetDoublev");
+        try {
+            GlCoreFunctions.glGetDoublev(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetDoublev", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetPointerv(int pname, long params) {
-        runService("nglGetPointerv", () -> GlCoreFunctions.nglGetPointerv(pname, params));
+        enter("nglGetPointerv");
+        try {
+            GlCoreFunctions.nglGetPointerv(pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetPointerv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetPointerv(int pname, org.lwjgl.PointerBuffer params) {
-        runService("glGetPointerv", () -> GlCoreFunctions.glGetPointerv(pname, params));
+        enter("glGetPointerv");
+        try {
+            GlCoreFunctions.glGetPointerv(pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetPointerv", failure);
+            throw failure;
+        }
     }
 
     public static long glGetPointer(int pname) {
-        return callService("glGetPointer", () -> GlCoreFunctions.glGetPointer(pname));
+        enter("glGetPointer");
+        try {
+            return GlCoreFunctions.glGetPointer(pname);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetPointer", failure);
+            throw failure;
+        }
     }
 
     public static long nglGetStringi(int p0, int p1) {
-        return callService("nglGetStringi", true, () -> GlCoreFunctions.nglGetStringi(p0, p1));
+        enter("nglGetStringi", true);
+        try {
+            return GlCoreFunctions.nglGetStringi(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetStringi", failure);
+            throw failure;
+        }
     }
 
     public static String glGetStringi(int p0, int p1) {
-        return callService("glGetStringi", true, () -> GlCoreFunctions.glGetStringi(p0, p1));
+        enter("glGetStringi", true);
+        try {
+            return GlCoreFunctions.glGetStringi(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetStringi", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetBooleani_v(int p0, int p1, long p2) {
-        runService("nglGetBooleani_v", () -> GlCoreFunctions.nglGetBooleani_v(p0, p1, p2));
+        enter("nglGetBooleani_v");
+        try {
+            GlCoreFunctions.nglGetBooleani_v(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetBooleani_v", failure);
+            throw failure;
+        }
     }
 
     public static void glGetBooleani_v(int p0, int p1, java.nio.ByteBuffer p2) {
-        runService("glGetBooleani_v", () -> GlCoreFunctions.glGetBooleani_v(p0, p1, p2));
+        enter("glGetBooleani_v");
+        try {
+            GlCoreFunctions.glGetBooleani_v(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetBooleani_v", failure);
+            throw failure;
+        }
     }
 
     public static boolean glGetBooleani(int p0, int p1) {
-        return callService("glGetBooleani", () -> GlCoreFunctions.glGetBooleani(p0, p1));
+        enter("glGetBooleani");
+        try {
+            return GlCoreFunctions.glGetBooleani(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetBooleani", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetIntegeri_v(int p0, int p1, long p2) {
-        runService("nglGetIntegeri_v", () -> GlCoreFunctions.nglGetIntegeri_v(p0, p1, p2));
+        enter("nglGetIntegeri_v");
+        try {
+            GlCoreFunctions.nglGetIntegeri_v(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetIntegeri_v", failure);
+            throw failure;
+        }
     }
 
     public static void glGetIntegeri_v(int p0, int p1, java.nio.IntBuffer p2) {
-        runService("glGetIntegeri_v", () -> GlCoreFunctions.glGetIntegeri_v(p0, p1, p2));
+        enter("glGetIntegeri_v");
+        try {
+            GlCoreFunctions.glGetIntegeri_v(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetIntegeri_v", failure);
+            throw failure;
+        }
     }
 
     public static int glGetIntegeri(int p0, int p1) {
-        return callService("glGetIntegeri", () -> GlCoreFunctions.glGetIntegeri(p0, p1));
+        enter("glGetIntegeri");
+        try {
+            return GlCoreFunctions.glGetIntegeri(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetIntegeri", failure);
+            throw failure;
+        }
     }
 
     public static void glGetIntegeri_v(int p0, int p1, int[] p2) {
-        runService("glGetIntegeri_v", () -> GlCoreFunctions.glGetIntegeri_v(p0, p1, p2));
+        enter("glGetIntegeri_v");
+        try {
+            GlCoreFunctions.glGetIntegeri_v(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetIntegeri_v", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetInteger64v(int p0, long p1) {
-        runService("nglGetInteger64v", () -> GlCoreFunctions.nglGetInteger64v(p0, p1));
+        enter("nglGetInteger64v");
+        try {
+            GlCoreFunctions.nglGetInteger64v(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetInteger64v", failure);
+            throw failure;
+        }
     }
 
     public static void glGetInteger64v(int p0, java.nio.LongBuffer p1) {
-        runService("glGetInteger64v", () -> GlCoreFunctions.glGetInteger64v(p0, p1));
+        enter("glGetInteger64v");
+        try {
+            GlCoreFunctions.glGetInteger64v(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetInteger64v", failure);
+            throw failure;
+        }
     }
 
     public static long glGetInteger64(int p0) {
-        return callService("glGetInteger64", () -> GlCoreFunctions.glGetInteger64(p0));
+        enter("glGetInteger64");
+        try {
+            return GlCoreFunctions.glGetInteger64(p0);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetInteger64", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetInteger64i_v(int p0, int p1, long p2) {
-        runService("nglGetInteger64i_v", () -> GlCoreFunctions.nglGetInteger64i_v(p0, p1, p2));
+        enter("nglGetInteger64i_v");
+        try {
+            GlCoreFunctions.nglGetInteger64i_v(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetInteger64i_v", failure);
+            throw failure;
+        }
     }
 
     public static void glGetInteger64i_v(int p0, int p1, java.nio.LongBuffer p2) {
-        runService("glGetInteger64i_v", () -> GlCoreFunctions.glGetInteger64i_v(p0, p1, p2));
+        enter("glGetInteger64i_v");
+        try {
+            GlCoreFunctions.glGetInteger64i_v(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetInteger64i_v", failure);
+            throw failure;
+        }
     }
 
     public static long glGetInteger64i(int p0, int p1) {
-        return callService("glGetInteger64i", () -> GlCoreFunctions.glGetInteger64i(p0, p1));
+        enter("glGetInteger64i");
+        try {
+            return GlCoreFunctions.glGetInteger64i(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetInteger64i", failure);
+            throw failure;
+        }
     }
 
     public static void glGetInteger64v(int p0, long[] p1) {
-        runService("glGetInteger64v", () -> GlCoreFunctions.glGetInteger64v(p0, p1));
+        enter("glGetInteger64v");
+        try {
+            GlCoreFunctions.glGetInteger64v(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetInteger64v", failure);
+            throw failure;
+        }
     }
 
     public static void glGetInteger64i_v(int p0, int p1, long[] p2) {
-        runService("glGetInteger64i_v", () -> GlCoreFunctions.glGetInteger64i_v(p0, p1, p2));
+        enter("glGetInteger64i_v");
+        try {
+            GlCoreFunctions.glGetInteger64i_v(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetInteger64i_v", failure);
+            throw failure;
+        }
     }
 
     public static void glBlendColor(float p0, float p1, float p2, float p3) {
-        runService("glBlendColor", () -> GlCoreFunctions.glBlendColor(p0, p1, p2, p3));
+        enter("glBlendColor");
+        try {
+            GlCoreFunctions.glBlendColor(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBlendColor", failure);
+            throw failure;
+        }
     }
 
     public static void glDepthRange(double p0, double p1) {
-        runService("glDepthRange", () -> GlCoreFunctions.glDepthRange(p0, p1));
+        enter("glDepthRange");
+        try {
+            GlCoreFunctions.glDepthRange(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDepthRange", failure);
+            throw failure;
+        }
     }
 
     public static void glPolygonMode(int p0, int p1) {
-        runService("glPolygonMode", () -> GlCoreFunctions.glPolygonMode(p0, p1));
+        enter("glPolygonMode");
+        try {
+            GlCoreFunctions.glPolygonMode(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glPolygonMode", failure);
+            throw failure;
+        }
     }
 
     public static void glPointSize(float p0) {
-        runService("glPointSize", () -> GlCoreFunctions.glPointSize(p0));
+        enter("glPointSize");
+        try {
+            GlCoreFunctions.glPointSize(p0);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glPointSize", failure);
+            throw failure;
+        }
     }
 
     public static void glSampleCoverage(float p0, boolean p1) {
-        runService("glSampleCoverage", () -> GlCoreFunctions.glSampleCoverage(p0, p1));
+        enter("glSampleCoverage");
+        try {
+            GlCoreFunctions.glSampleCoverage(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glSampleCoverage", failure);
+            throw failure;
+        }
     }
 
     public static void glSampleMaski(int p0, int p1) {
-        runService("glSampleMaski", () -> GlCoreFunctions.glSampleMaski(p0, p1));
+        enter("glSampleMaski");
+        try {
+            GlCoreFunctions.glSampleMaski(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glSampleMaski", failure);
+            throw failure;
+        }
     }
 
     public static void glProvokingVertex(int p0) {
-        runService("glProvokingVertex", () -> GlCoreFunctions.glProvokingVertex(p0));
+        enter("glProvokingVertex");
+        try {
+            GlCoreFunctions.glProvokingVertex(p0);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glProvokingVertex", failure);
+            throw failure;
+        }
     }
 
     public static void glPrimitiveRestartIndex(int p0) {
-        runService("glPrimitiveRestartIndex", () -> GlCoreFunctions.glPrimitiveRestartIndex(p0));
+        enter("glPrimitiveRestartIndex");
+        try {
+            GlCoreFunctions.glPrimitiveRestartIndex(p0);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glPrimitiveRestartIndex", failure);
+            throw failure;
+        }
     }
 
     public static void glClampColor(int p0, int p1) {
-        runService("glClampColor", () -> GlCoreFunctions.glClampColor(p0, p1));
+        enter("glClampColor");
+        try {
+            GlCoreFunctions.glClampColor(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glClampColor", failure);
+            throw failure;
+        }
     }
 
     public static void glActiveTexture(int texture) {
-        runService("glActiveTexture", () -> GlCoreFunctions.glActiveTexture(texture));
+        enter("glActiveTexture");
+        try {
+            GlCoreFunctions.glActiveTexture(texture);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glActiveTexture", failure);
+            throw failure;
+        }
     }
 
     public static void glBindTexture(int target, int texture) {
-        runService("glBindTexture", () -> GlCoreFunctions.glBindTexture(target, texture));
+        enter("glBindTexture");
+        try {
+            GlCoreFunctions.glBindTexture(target, texture);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBindTexture", failure);
+            throw failure;
+        }
     }
 
     public static void glTexBuffer(int target, int internalformat, int buffer) {
-        runService("glTexBuffer", () -> GlCoreFunctions.glTexBuffer(target, internalformat, buffer));
+        enter("glTexBuffer");
+        try {
+            GlCoreFunctions.glTexBuffer(target, internalformat, buffer);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexBuffer", failure);
+            throw failure;
+        }
     }
 
     public static int glGenTextures() {
-        return callService("glGenTextures", () -> GlCoreFunctions.glGenTextures());
+        enter("glGenTextures");
+        try {
+            return GlCoreFunctions.glGenTextures();
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGenTextures", failure);
+            throw failure;
+        }
     }
 
     public static void nglGenTextures(int count, long textures) {
-        runService("nglGenTextures", () -> GlCoreFunctions.nglGenTextures(count, textures));
+        enter("nglGenTextures");
+        try {
+            GlCoreFunctions.nglGenTextures(count, textures);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGenTextures", failure);
+            throw failure;
+        }
     }
 
     public static void glGenTextures(java.nio.IntBuffer textures) {
-        runService("glGenTextures", () -> GlCoreFunctions.glGenTextures(textures));
+        enter("glGenTextures");
+        try {
+            GlCoreFunctions.glGenTextures(textures);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGenTextures", failure);
+            throw failure;
+        }
     }
 
     public static void glGenTextures(int[] textures) {
-        runService("glGenTextures", () -> GlCoreFunctions.glGenTextures(textures));
+        enter("glGenTextures");
+        try {
+            GlCoreFunctions.glGenTextures(textures);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGenTextures", failure);
+            throw failure;
+        }
     }
 
     public static void glDeleteTextures(int texture) {
-        runService("glDeleteTextures", () -> GlCoreFunctions.glDeleteTextures(texture));
+        enter("glDeleteTextures");
+        try {
+            GlCoreFunctions.glDeleteTextures(texture);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDeleteTextures", failure);
+            throw failure;
+        }
     }
 
     public static void nglDeleteTextures(int count, long textures) {
-        runService("nglDeleteTextures", () -> GlCoreFunctions.nglDeleteTextures(count, textures));
+        enter("nglDeleteTextures");
+        try {
+            GlCoreFunctions.nglDeleteTextures(count, textures);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglDeleteTextures", failure);
+            throw failure;
+        }
     }
 
     public static void glDeleteTextures(java.nio.IntBuffer textures) {
-        runService("glDeleteTextures", () -> GlCoreFunctions.glDeleteTextures(textures));
+        enter("glDeleteTextures");
+        try {
+            GlCoreFunctions.glDeleteTextures(textures);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDeleteTextures", failure);
+            throw failure;
+        }
     }
 
     public static void glDeleteTextures(int[] textures) {
-        runService("glDeleteTextures", () -> GlCoreFunctions.glDeleteTextures(textures));
+        enter("glDeleteTextures");
+        try {
+            GlCoreFunctions.glDeleteTextures(textures);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDeleteTextures", failure);
+            throw failure;
+        }
     }
 
     public static boolean glIsTexture(int texture) {
-        return callService("glIsTexture", () -> GlCoreFunctions.glIsTexture(texture));
+        enter("glIsTexture");
+        try {
+            return GlCoreFunctions.glIsTexture(texture);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glIsTexture", failure);
+            throw failure;
+        }
     }
 
     public static void glPixelStorei(int pname, int param) {
-        runService("glPixelStorei", () -> GlCoreFunctions.glPixelStorei(pname, param));
+        enter("glPixelStorei");
+        try {
+            GlCoreFunctions.glPixelStorei(pname, param);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glPixelStorei", failure);
+            throw failure;
+        }
     }
 
     public static void glPixelStoref(int pname, float param) {
-        runService("glPixelStoref", () -> GlCoreFunctions.glPixelStoref(pname, param));
+        enter("glPixelStoref");
+        try {
+            GlCoreFunctions.glPixelStoref(pname, param);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glPixelStoref", failure);
+            throw failure;
+        }
     }
 
     public static void glGenerateMipmap(int target) {
-        runService("glGenerateMipmap", () -> GlCoreFunctions.glGenerateMipmap(target));
+        enter("glGenerateMipmap");
+        try {
+            GlCoreFunctions.glGenerateMipmap(target);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGenerateMipmap", failure);
+            throw failure;
+        }
     }
 
     public static void glTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, long pixels) {
-        runService("glTexImage1D", () -> GlCoreFunctions.glTexImage1D(target, level, internalFormat, width, border, format, type, pixels));
+        enter("glTexImage1D");
+        try {
+            GlCoreFunctions.glTexImage1D(target, level, internalFormat, width, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexImage1D", failure);
+            throw failure;
+        }
     }
 
     public static void nglTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, long pixels) {
-        runService("nglTexImage1D", () -> GlCoreFunctions.nglTexImage1D(target, level, internalFormat, width, border, format, type, pixels));
+        enter("nglTexImage1D");
+        try {
+            GlCoreFunctions.nglTexImage1D(target, level, internalFormat, width, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglTexImage1D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, long pixels) {
-        runService("glTexSubImage1D", () -> GlCoreFunctions.glTexSubImage1D(target, level, xOffset, width, format, type, pixels));
+        enter("glTexSubImage1D");
+        try {
+            GlCoreFunctions.glTexSubImage1D(target, level, xOffset, width, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexSubImage1D", failure);
+            throw failure;
+        }
     }
 
     public static void nglTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, long pixels) {
-        runService("nglTexSubImage1D", () -> GlCoreFunctions.nglTexSubImage1D(target, level, xOffset, width, format, type, pixels));
+        enter("nglTexSubImage1D");
+        try {
+            GlCoreFunctions.nglTexSubImage1D(target, level, xOffset, width, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglTexSubImage1D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, java.nio.ByteBuffer pixels) {
-        runService("glTexImage1D", () -> GlCoreFunctions.glTexImage1D(target, level, internalFormat, width, border, format, type, pixels));
+        enter("glTexImage1D");
+        try {
+            GlCoreFunctions.glTexImage1D(target, level, internalFormat, width, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexImage1D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, java.nio.ByteBuffer pixels) {
-        runService("glTexSubImage1D", () -> GlCoreFunctions.glTexSubImage1D(target, level, xOffset, width, format, type, pixels));
+        enter("glTexSubImage1D");
+        try {
+            GlCoreFunctions.glTexSubImage1D(target, level, xOffset, width, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexSubImage1D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, java.nio.ShortBuffer pixels) {
-        runService("glTexImage1D", () -> GlCoreFunctions.glTexImage1D(target, level, internalFormat, width, border, format, type, pixels));
+        enter("glTexImage1D");
+        try {
+            GlCoreFunctions.glTexImage1D(target, level, internalFormat, width, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexImage1D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, java.nio.ShortBuffer pixels) {
-        runService("glTexSubImage1D", () -> GlCoreFunctions.glTexSubImage1D(target, level, xOffset, width, format, type, pixels));
+        enter("glTexSubImage1D");
+        try {
+            GlCoreFunctions.glTexSubImage1D(target, level, xOffset, width, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexSubImage1D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, java.nio.IntBuffer pixels) {
-        runService("glTexImage1D", () -> GlCoreFunctions.glTexImage1D(target, level, internalFormat, width, border, format, type, pixels));
+        enter("glTexImage1D");
+        try {
+            GlCoreFunctions.glTexImage1D(target, level, internalFormat, width, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexImage1D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, java.nio.IntBuffer pixels) {
-        runService("glTexSubImage1D", () -> GlCoreFunctions.glTexSubImage1D(target, level, xOffset, width, format, type, pixels));
+        enter("glTexSubImage1D");
+        try {
+            GlCoreFunctions.glTexSubImage1D(target, level, xOffset, width, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexSubImage1D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, java.nio.FloatBuffer pixels) {
-        runService("glTexImage1D", () -> GlCoreFunctions.glTexImage1D(target, level, internalFormat, width, border, format, type, pixels));
+        enter("glTexImage1D");
+        try {
+            GlCoreFunctions.glTexImage1D(target, level, internalFormat, width, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexImage1D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, java.nio.FloatBuffer pixels) {
-        runService("glTexSubImage1D", () -> GlCoreFunctions.glTexSubImage1D(target, level, xOffset, width, format, type, pixels));
+        enter("glTexSubImage1D");
+        try {
+            GlCoreFunctions.glTexSubImage1D(target, level, xOffset, width, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexSubImage1D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, java.nio.DoubleBuffer pixels) {
-        runService("glTexImage1D", () -> GlCoreFunctions.glTexImage1D(target, level, internalFormat, width, border, format, type, pixels));
+        enter("glTexImage1D");
+        try {
+            GlCoreFunctions.glTexImage1D(target, level, internalFormat, width, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexImage1D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, java.nio.DoubleBuffer pixels) {
-        runService("glTexSubImage1D", () -> GlCoreFunctions.glTexSubImage1D(target, level, xOffset, width, format, type, pixels));
+        enter("glTexSubImage1D");
+        try {
+            GlCoreFunctions.glTexSubImage1D(target, level, xOffset, width, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexSubImage1D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, short[] pixels) {
-        runService("glTexImage1D", () -> GlCoreFunctions.glTexImage1D(target, level, internalFormat, width, border, format, type, pixels));
+        enter("glTexImage1D");
+        try {
+            GlCoreFunctions.glTexImage1D(target, level, internalFormat, width, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexImage1D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, short[] pixels) {
-        runService("glTexSubImage1D", () -> GlCoreFunctions.glTexSubImage1D(target, level, xOffset, width, format, type, pixels));
+        enter("glTexSubImage1D");
+        try {
+            GlCoreFunctions.glTexSubImage1D(target, level, xOffset, width, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexSubImage1D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, int[] pixels) {
-        runService("glTexImage1D", () -> GlCoreFunctions.glTexImage1D(target, level, internalFormat, width, border, format, type, pixels));
+        enter("glTexImage1D");
+        try {
+            GlCoreFunctions.glTexImage1D(target, level, internalFormat, width, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexImage1D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, int[] pixels) {
-        runService("glTexSubImage1D", () -> GlCoreFunctions.glTexSubImage1D(target, level, xOffset, width, format, type, pixels));
+        enter("glTexSubImage1D");
+        try {
+            GlCoreFunctions.glTexSubImage1D(target, level, xOffset, width, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexSubImage1D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, float[] pixels) {
-        runService("glTexImage1D", () -> GlCoreFunctions.glTexImage1D(target, level, internalFormat, width, border, format, type, pixels));
+        enter("glTexImage1D");
+        try {
+            GlCoreFunctions.glTexImage1D(target, level, internalFormat, width, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexImage1D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, float[] pixels) {
-        runService("glTexSubImage1D", () -> GlCoreFunctions.glTexSubImage1D(target, level, xOffset, width, format, type, pixels));
+        enter("glTexSubImage1D");
+        try {
+            GlCoreFunctions.glTexSubImage1D(target, level, xOffset, width, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexSubImage1D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, double[] pixels) {
-        runService("glTexImage1D", () -> GlCoreFunctions.glTexImage1D(target, level, internalFormat, width, border, format, type, pixels));
+        enter("glTexImage1D");
+        try {
+            GlCoreFunctions.glTexImage1D(target, level, internalFormat, width, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexImage1D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexSubImage1D(int target, int level, int xOffset, int width, int format, int type, double[] pixels) {
-        runService("glTexSubImage1D", () -> GlCoreFunctions.glTexSubImage1D(target, level, xOffset, width, format, type, pixels));
+        enter("glTexSubImage1D");
+        try {
+            GlCoreFunctions.glTexSubImage1D(target, level, xOffset, width, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexSubImage1D", failure);
+            throw failure;
+        }
     }
 
     public static void glCopyTexImage1D(int target, int level, int internalFormat, int x, int y, int width, int border) {
-        runService("glCopyTexImage1D", () -> GlCoreFunctions.glCopyTexImage1D(target, level, internalFormat, x, y, width, border));
+        enter("glCopyTexImage1D");
+        try {
+            GlCoreFunctions.glCopyTexImage1D(target, level, internalFormat, x, y, width, border);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glCopyTexImage1D", failure);
+            throw failure;
+        }
     }
 
     public static void glCopyTexSubImage1D(int target, int level, int xOffset, int x, int y, int width) {
-        runService("glCopyTexSubImage1D", () -> GlCoreFunctions.glCopyTexSubImage1D(target, level, xOffset, x, y, width));
+        enter("glCopyTexSubImage1D");
+        try {
+            GlCoreFunctions.glCopyTexSubImage1D(target, level, xOffset, x, y, width);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glCopyTexSubImage1D", failure);
+            throw failure;
+        }
     }
 
     public static void glCompressedTexImage1D(int target, int level, int internalFormat, int width, int border, int imageSize, long data) {
-        runService("glCompressedTexImage1D", () -> GlCoreFunctions.glCompressedTexImage1D(target, level, internalFormat, width, border, imageSize, data));
+        enter("glCompressedTexImage1D");
+        try {
+            GlCoreFunctions.glCompressedTexImage1D(target, level, internalFormat, width, border, imageSize, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glCompressedTexImage1D", failure);
+            throw failure;
+        }
     }
 
     public static void nglCompressedTexImage1D(int target, int level, int internalFormat, int width, int border, int imageSize, long data) {
-        runService("nglCompressedTexImage1D", () -> GlCoreFunctions.nglCompressedTexImage1D(target, level, internalFormat, width, border, imageSize, data));
+        enter("nglCompressedTexImage1D");
+        try {
+            GlCoreFunctions.nglCompressedTexImage1D(target, level, internalFormat, width, border, imageSize, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglCompressedTexImage1D", failure);
+            throw failure;
+        }
     }
 
     public static void glCompressedTexImage1D(int target, int level, int internalFormat, int width, int border, java.nio.ByteBuffer data) {
-        runService("glCompressedTexImage1D", () -> GlCoreFunctions.glCompressedTexImage1D(target, level, internalFormat, width, border, data));
+        enter("glCompressedTexImage1D");
+        try {
+            GlCoreFunctions.glCompressedTexImage1D(target, level, internalFormat, width, border, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glCompressedTexImage1D", failure);
+            throw failure;
+        }
     }
 
     public static void glCompressedTexSubImage1D(int target, int level, int xOffset, int width, int format, int imageSize, long data) {
-        runService("glCompressedTexSubImage1D", () -> GlCoreFunctions.glCompressedTexSubImage1D(target, level, xOffset, width, format, imageSize, data));
+        enter("glCompressedTexSubImage1D");
+        try {
+            GlCoreFunctions.glCompressedTexSubImage1D(target, level, xOffset, width, format, imageSize, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glCompressedTexSubImage1D", failure);
+            throw failure;
+        }
     }
 
     public static void nglCompressedTexSubImage1D(int target, int level, int xOffset, int width, int format, int imageSize, long data) {
-        runService("nglCompressedTexSubImage1D", () -> GlCoreFunctions.nglCompressedTexSubImage1D(target, level, xOffset, width, format, imageSize, data));
+        enter("nglCompressedTexSubImage1D");
+        try {
+            GlCoreFunctions.nglCompressedTexSubImage1D(target, level, xOffset, width, format, imageSize, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglCompressedTexSubImage1D", failure);
+            throw failure;
+        }
     }
 
     public static void glCompressedTexSubImage1D(int target, int level, int xOffset, int width, int format, java.nio.ByteBuffer data) {
-        runService("glCompressedTexSubImage1D", () -> GlCoreFunctions.glCompressedTexSubImage1D(target, level, xOffset, width, format, data));
+        enter("glCompressedTexSubImage1D");
+        try {
+            GlCoreFunctions.glCompressedTexSubImage1D(target, level, xOffset, width, format, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glCompressedTexSubImage1D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, long pixels) {
-        runService("glTexImage2D", () -> GlCoreFunctions.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels));
+        enter("glTexImage2D");
+        try {
+            GlCoreFunctions.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexImage2D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexSubImage2D(int target, int level, int xOffset, int yOffset, int width, int height, int format, int type, long pixels) {
-        runService("glTexSubImage2D", () -> GlCoreFunctions.glTexSubImage2D(target, level, xOffset, yOffset, width, height, format, type, pixels));
+        enter("glTexSubImage2D");
+        try {
+            GlCoreFunctions.glTexSubImage2D(target, level, xOffset, yOffset, width, height, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexSubImage2D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, java.nio.ByteBuffer pixels) {
-        runService("glTexImage2D", () -> GlCoreFunctions.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels));
+        enter("glTexImage2D");
+        try {
+            GlCoreFunctions.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexImage2D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexSubImage2D(int target, int level, int xOffset, int yOffset, int width, int height, int format, int type, java.nio.ByteBuffer pixels) {
-        runService("glTexSubImage2D", () -> GlCoreFunctions.glTexSubImage2D(target, level, xOffset, yOffset, width, height, format, type, pixels));
+        enter("glTexSubImage2D");
+        try {
+            GlCoreFunctions.glTexSubImage2D(target, level, xOffset, yOffset, width, height, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexSubImage2D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, java.nio.ShortBuffer pixels) {
-        runService("glTexImage2D", () -> GlCoreFunctions.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels));
+        enter("glTexImage2D");
+        try {
+            GlCoreFunctions.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexImage2D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexSubImage2D(int target, int level, int xOffset, int yOffset, int width, int height, int format, int type, java.nio.ShortBuffer pixels) {
-        runService("glTexSubImage2D", () -> GlCoreFunctions.glTexSubImage2D(target, level, xOffset, yOffset, width, height, format, type, pixels));
+        enter("glTexSubImage2D");
+        try {
+            GlCoreFunctions.glTexSubImage2D(target, level, xOffset, yOffset, width, height, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexSubImage2D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, java.nio.IntBuffer pixels) {
-        runService("glTexImage2D", () -> GlCoreFunctions.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels));
+        enter("glTexImage2D");
+        try {
+            GlCoreFunctions.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexImage2D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexSubImage2D(int target, int level, int xOffset, int yOffset, int width, int height, int format, int type, java.nio.IntBuffer pixels) {
-        runService("glTexSubImage2D", () -> GlCoreFunctions.glTexSubImage2D(target, level, xOffset, yOffset, width, height, format, type, pixels));
+        enter("glTexSubImage2D");
+        try {
+            GlCoreFunctions.glTexSubImage2D(target, level, xOffset, yOffset, width, height, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexSubImage2D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, java.nio.FloatBuffer pixels) {
-        runService("glTexImage2D", () -> GlCoreFunctions.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels));
+        enter("glTexImage2D");
+        try {
+            GlCoreFunctions.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexImage2D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexSubImage2D(int target, int level, int xOffset, int yOffset, int width, int height, int format, int type, java.nio.FloatBuffer pixels) {
-        runService("glTexSubImage2D", () -> GlCoreFunctions.glTexSubImage2D(target, level, xOffset, yOffset, width, height, format, type, pixels));
+        enter("glTexSubImage2D");
+        try {
+            GlCoreFunctions.glTexSubImage2D(target, level, xOffset, yOffset, width, height, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexSubImage2D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, java.nio.DoubleBuffer pixels) {
-        runService("glTexImage2D", () -> GlCoreFunctions.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels));
+        enter("glTexImage2D");
+        try {
+            GlCoreFunctions.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexImage2D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexSubImage2D(int target, int level, int xOffset, int yOffset, int width, int height, int format, int type, java.nio.DoubleBuffer pixels) {
-        runService("glTexSubImage2D", () -> GlCoreFunctions.glTexSubImage2D(target, level, xOffset, yOffset, width, height, format, type, pixels));
+        enter("glTexSubImage2D");
+        try {
+            GlCoreFunctions.glTexSubImage2D(target, level, xOffset, yOffset, width, height, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexSubImage2D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, short[] pixels) {
-        runService("glTexImage2D", () -> GlCoreFunctions.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels));
+        enter("glTexImage2D");
+        try {
+            GlCoreFunctions.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexImage2D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexSubImage2D(int target, int level, int xOffset, int yOffset, int width, int height, int format, int type, short[] pixels) {
-        runService("glTexSubImage2D", () -> GlCoreFunctions.glTexSubImage2D(target, level, xOffset, yOffset, width, height, format, type, pixels));
+        enter("glTexSubImage2D");
+        try {
+            GlCoreFunctions.glTexSubImage2D(target, level, xOffset, yOffset, width, height, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexSubImage2D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, int[] pixels) {
-        runService("glTexImage2D", () -> GlCoreFunctions.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels));
+        enter("glTexImage2D");
+        try {
+            GlCoreFunctions.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexImage2D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexSubImage2D(int target, int level, int xOffset, int yOffset, int width, int height, int format, int type, int[] pixels) {
-        runService("glTexSubImage2D", () -> GlCoreFunctions.glTexSubImage2D(target, level, xOffset, yOffset, width, height, format, type, pixels));
+        enter("glTexSubImage2D");
+        try {
+            GlCoreFunctions.glTexSubImage2D(target, level, xOffset, yOffset, width, height, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexSubImage2D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, float[] pixels) {
-        runService("glTexImage2D", () -> GlCoreFunctions.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels));
+        enter("glTexImage2D");
+        try {
+            GlCoreFunctions.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexImage2D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexSubImage2D(int target, int level, int xOffset, int yOffset, int width, int height, int format, int type, float[] pixels) {
-        runService("glTexSubImage2D", () -> GlCoreFunctions.glTexSubImage2D(target, level, xOffset, yOffset, width, height, format, type, pixels));
+        enter("glTexSubImage2D");
+        try {
+            GlCoreFunctions.glTexSubImage2D(target, level, xOffset, yOffset, width, height, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexSubImage2D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, double[] pixels) {
-        runService("glTexImage2D", () -> GlCoreFunctions.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels));
+        enter("glTexImage2D");
+        try {
+            GlCoreFunctions.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexImage2D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexSubImage2D(int target, int level, int xOffset, int yOffset, int width, int height, int format, int type, double[] pixels) {
-        runService("glTexSubImage2D", () -> GlCoreFunctions.glTexSubImage2D(target, level, xOffset, yOffset, width, height, format, type, pixels));
+        enter("glTexSubImage2D");
+        try {
+            GlCoreFunctions.glTexSubImage2D(target, level, xOffset, yOffset, width, height, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexSubImage2D", failure);
+            throw failure;
+        }
     }
 
     public static void nglTexImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, long pixels) {
-        runService("nglTexImage2D", () -> GlCoreFunctions.nglTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels));
+        enter("nglTexImage2D");
+        try {
+            GlCoreFunctions.nglTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglTexImage2D", failure);
+            throw failure;
+        }
     }
 
     public static void nglTexSubImage2D(int target, int level, int xOffset, int yOffset, int width, int height, int format, int type, long pixels) {
-        runService("nglTexSubImage2D", () -> GlCoreFunctions.nglTexSubImage2D(target, level, xOffset, yOffset, width, height, format, type, pixels));
+        enter("nglTexSubImage2D");
+        try {
+            GlCoreFunctions.nglTexSubImage2D(target, level, xOffset, yOffset, width, height, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglTexSubImage2D", failure);
+            throw failure;
+        }
     }
 
     public static void glCopyTexSubImage2D(int target, int level, int xOffset, int yOffset, int x, int y, int width, int height) {
-        runService("glCopyTexSubImage2D", () -> GlCoreFunctions.glCopyTexSubImage2D(target, level, xOffset, yOffset, x, y, width, height));
+        enter("glCopyTexSubImage2D");
+        try {
+            GlCoreFunctions.glCopyTexSubImage2D(target, level, xOffset, yOffset, x, y, width, height);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glCopyTexSubImage2D", failure);
+            throw failure;
+        }
     }
 
     public static void glCompressedTexImage2D(int target, int level, int internalFormat, int width, int height, int border, int imageSize, long data) {
-        runService("glCompressedTexImage2D", () -> GlCoreFunctions.glCompressedTexImage2D(target, level, internalFormat, width, height, border, imageSize, data));
+        enter("glCompressedTexImage2D");
+        try {
+            GlCoreFunctions.glCompressedTexImage2D(target, level, internalFormat, width, height, border, imageSize, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glCompressedTexImage2D", failure);
+            throw failure;
+        }
     }
 
     public static void glCompressedTexSubImage2D(int target, int level, int xOffset, int yOffset, int width, int height, int format, int imageSize, long data) {
-        runService("glCompressedTexSubImage2D", () -> GlCoreFunctions.glCompressedTexSubImage2D(target, level, xOffset, yOffset, width, height, format, imageSize, data));
+        enter("glCompressedTexSubImage2D");
+        try {
+            GlCoreFunctions.glCompressedTexSubImage2D(target, level, xOffset, yOffset, width, height, format, imageSize, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glCompressedTexSubImage2D", failure);
+            throw failure;
+        }
     }
 
     public static void nglCompressedTexImage2D(int target, int level, int internalFormat, int width, int height, int border, int imageSize, long data) {
-        runService("nglCompressedTexImage2D", () -> GlCoreFunctions.nglCompressedTexImage2D(target, level, internalFormat, width, height, border, imageSize, data));
+        enter("nglCompressedTexImage2D");
+        try {
+            GlCoreFunctions.nglCompressedTexImage2D(target, level, internalFormat, width, height, border, imageSize, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglCompressedTexImage2D", failure);
+            throw failure;
+        }
     }
 
     public static void nglCompressedTexSubImage2D(int target, int level, int xOffset, int yOffset, int width, int height, int format, int imageSize, long data) {
-        runService("nglCompressedTexSubImage2D", () -> GlCoreFunctions.nglCompressedTexSubImage2D(target, level, xOffset, yOffset, width, height, format, imageSize, data));
+        enter("nglCompressedTexSubImage2D");
+        try {
+            GlCoreFunctions.nglCompressedTexSubImage2D(target, level, xOffset, yOffset, width, height, format, imageSize, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglCompressedTexSubImage2D", failure);
+            throw failure;
+        }
     }
 
     public static void glCompressedTexImage2D(int target, int level, int internalFormat, int width, int height, int border, java.nio.ByteBuffer data) {
-        runService("glCompressedTexImage2D", () -> GlCoreFunctions.glCompressedTexImage2D(target, level, internalFormat, width, height, border, data));
+        enter("glCompressedTexImage2D");
+        try {
+            GlCoreFunctions.glCompressedTexImage2D(target, level, internalFormat, width, height, border, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glCompressedTexImage2D", failure);
+            throw failure;
+        }
     }
 
     public static void glCompressedTexSubImage2D(int target, int level, int xOffset, int yOffset, int width, int height, int format, java.nio.ByteBuffer data) {
-        runService("glCompressedTexSubImage2D", () -> GlCoreFunctions.glCompressedTexSubImage2D(target, level, xOffset, yOffset, width, height, format, data));
+        enter("glCompressedTexSubImage2D");
+        try {
+            GlCoreFunctions.glCompressedTexSubImage2D(target, level, xOffset, yOffset, width, height, format, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glCompressedTexSubImage2D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexImage3D(int target, int level, int internalFormat, int width, int height, int depth, int border, int format, int type, long pixels) {
-        runService("glTexImage3D", () -> GlCoreFunctions.glTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels));
+        enter("glTexImage3D");
+        try {
+            GlCoreFunctions.glTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexImage3D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexSubImage3D(int target, int level, int xOffset, int yOffset, int zOffset, int width, int height, int depth, int format, int type, long pixels) {
-        runService("glTexSubImage3D", () -> GlCoreFunctions.glTexSubImage3D(target, level, xOffset, yOffset, zOffset, width, height, depth, format, type, pixels));
+        enter("glTexSubImage3D");
+        try {
+            GlCoreFunctions.glTexSubImage3D(target, level, xOffset, yOffset, zOffset, width, height, depth, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexSubImage3D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexImage3D(int target, int level, int internalFormat, int width, int height, int depth, int border, int format, int type, java.nio.ByteBuffer pixels) {
-        runService("glTexImage3D", () -> GlCoreFunctions.glTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels));
+        enter("glTexImage3D");
+        try {
+            GlCoreFunctions.glTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexImage3D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexSubImage3D(int target, int level, int xOffset, int yOffset, int zOffset, int width, int height, int depth, int format, int type, java.nio.ByteBuffer pixels) {
-        runService("glTexSubImage3D", () -> GlCoreFunctions.glTexSubImage3D(target, level, xOffset, yOffset, zOffset, width, height, depth, format, type, pixels));
+        enter("glTexSubImage3D");
+        try {
+            GlCoreFunctions.glTexSubImage3D(target, level, xOffset, yOffset, zOffset, width, height, depth, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexSubImage3D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexImage3D(int target, int level, int internalFormat, int width, int height, int depth, int border, int format, int type, java.nio.ShortBuffer pixels) {
-        runService("glTexImage3D", () -> GlCoreFunctions.glTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels));
+        enter("glTexImage3D");
+        try {
+            GlCoreFunctions.glTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexImage3D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexSubImage3D(int target, int level, int xOffset, int yOffset, int zOffset, int width, int height, int depth, int format, int type, java.nio.ShortBuffer pixels) {
-        runService("glTexSubImage3D", () -> GlCoreFunctions.glTexSubImage3D(target, level, xOffset, yOffset, zOffset, width, height, depth, format, type, pixels));
+        enter("glTexSubImage3D");
+        try {
+            GlCoreFunctions.glTexSubImage3D(target, level, xOffset, yOffset, zOffset, width, height, depth, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexSubImage3D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexImage3D(int target, int level, int internalFormat, int width, int height, int depth, int border, int format, int type, java.nio.IntBuffer pixels) {
-        runService("glTexImage3D", () -> GlCoreFunctions.glTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels));
+        enter("glTexImage3D");
+        try {
+            GlCoreFunctions.glTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexImage3D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexSubImage3D(int target, int level, int xOffset, int yOffset, int zOffset, int width, int height, int depth, int format, int type, java.nio.IntBuffer pixels) {
-        runService("glTexSubImage3D", () -> GlCoreFunctions.glTexSubImage3D(target, level, xOffset, yOffset, zOffset, width, height, depth, format, type, pixels));
+        enter("glTexSubImage3D");
+        try {
+            GlCoreFunctions.glTexSubImage3D(target, level, xOffset, yOffset, zOffset, width, height, depth, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexSubImage3D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexImage3D(int target, int level, int internalFormat, int width, int height, int depth, int border, int format, int type, java.nio.FloatBuffer pixels) {
-        runService("glTexImage3D", () -> GlCoreFunctions.glTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels));
+        enter("glTexImage3D");
+        try {
+            GlCoreFunctions.glTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexImage3D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexSubImage3D(int target, int level, int xOffset, int yOffset, int zOffset, int width, int height, int depth, int format, int type, java.nio.FloatBuffer pixels) {
-        runService("glTexSubImage3D", () -> GlCoreFunctions.glTexSubImage3D(target, level, xOffset, yOffset, zOffset, width, height, depth, format, type, pixels));
+        enter("glTexSubImage3D");
+        try {
+            GlCoreFunctions.glTexSubImage3D(target, level, xOffset, yOffset, zOffset, width, height, depth, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexSubImage3D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexImage3D(int target, int level, int internalFormat, int width, int height, int depth, int border, int format, int type, java.nio.DoubleBuffer pixels) {
-        runService("glTexImage3D", () -> GlCoreFunctions.glTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels));
+        enter("glTexImage3D");
+        try {
+            GlCoreFunctions.glTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexImage3D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexSubImage3D(int target, int level, int xOffset, int yOffset, int zOffset, int width, int height, int depth, int format, int type, java.nio.DoubleBuffer pixels) {
-        runService("glTexSubImage3D", () -> GlCoreFunctions.glTexSubImage3D(target, level, xOffset, yOffset, zOffset, width, height, depth, format, type, pixels));
+        enter("glTexSubImage3D");
+        try {
+            GlCoreFunctions.glTexSubImage3D(target, level, xOffset, yOffset, zOffset, width, height, depth, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexSubImage3D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexImage3D(int target, int level, int internalFormat, int width, int height, int depth, int border, int format, int type, short[] pixels) {
-        runService("glTexImage3D", () -> GlCoreFunctions.glTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels));
+        enter("glTexImage3D");
+        try {
+            GlCoreFunctions.glTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexImage3D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexSubImage3D(int target, int level, int xOffset, int yOffset, int zOffset, int width, int height, int depth, int format, int type, short[] pixels) {
-        runService("glTexSubImage3D", () -> GlCoreFunctions.glTexSubImage3D(target, level, xOffset, yOffset, zOffset, width, height, depth, format, type, pixels));
+        enter("glTexSubImage3D");
+        try {
+            GlCoreFunctions.glTexSubImage3D(target, level, xOffset, yOffset, zOffset, width, height, depth, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexSubImage3D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexImage3D(int target, int level, int internalFormat, int width, int height, int depth, int border, int format, int type, int[] pixels) {
-        runService("glTexImage3D", () -> GlCoreFunctions.glTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels));
+        enter("glTexImage3D");
+        try {
+            GlCoreFunctions.glTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexImage3D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexSubImage3D(int target, int level, int xOffset, int yOffset, int zOffset, int width, int height, int depth, int format, int type, int[] pixels) {
-        runService("glTexSubImage3D", () -> GlCoreFunctions.glTexSubImage3D(target, level, xOffset, yOffset, zOffset, width, height, depth, format, type, pixels));
+        enter("glTexSubImage3D");
+        try {
+            GlCoreFunctions.glTexSubImage3D(target, level, xOffset, yOffset, zOffset, width, height, depth, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexSubImage3D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexImage3D(int target, int level, int internalFormat, int width, int height, int depth, int border, int format, int type, float[] pixels) {
-        runService("glTexImage3D", () -> GlCoreFunctions.glTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels));
+        enter("glTexImage3D");
+        try {
+            GlCoreFunctions.glTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexImage3D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexSubImage3D(int target, int level, int xOffset, int yOffset, int zOffset, int width, int height, int depth, int format, int type, float[] pixels) {
-        runService("glTexSubImage3D", () -> GlCoreFunctions.glTexSubImage3D(target, level, xOffset, yOffset, zOffset, width, height, depth, format, type, pixels));
+        enter("glTexSubImage3D");
+        try {
+            GlCoreFunctions.glTexSubImage3D(target, level, xOffset, yOffset, zOffset, width, height, depth, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexSubImage3D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexImage3D(int target, int level, int internalFormat, int width, int height, int depth, int border, int format, int type, double[] pixels) {
-        runService("glTexImage3D", () -> GlCoreFunctions.glTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels));
+        enter("glTexImage3D");
+        try {
+            GlCoreFunctions.glTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexImage3D", failure);
+            throw failure;
+        }
     }
 
     public static void glTexSubImage3D(int target, int level, int xOffset, int yOffset, int zOffset, int width, int height, int depth, int format, int type, double[] pixels) {
-        runService("glTexSubImage3D", () -> GlCoreFunctions.glTexSubImage3D(target, level, xOffset, yOffset, zOffset, width, height, depth, format, type, pixels));
+        enter("glTexSubImage3D");
+        try {
+            GlCoreFunctions.glTexSubImage3D(target, level, xOffset, yOffset, zOffset, width, height, depth, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexSubImage3D", failure);
+            throw failure;
+        }
     }
 
     public static void nglTexImage3D(int target, int level, int internalFormat, int width, int height, int depth, int border, int format, int type, long pixels) {
-        runService("nglTexImage3D", () -> GlCoreFunctions.nglTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels));
+        enter("nglTexImage3D");
+        try {
+            GlCoreFunctions.nglTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglTexImage3D", failure);
+            throw failure;
+        }
     }
 
     public static void nglTexSubImage3D(int target, int level, int xOffset, int yOffset, int zOffset, int width, int height, int depth, int format, int type, long pixels) {
-        runService("nglTexSubImage3D", () -> GlCoreFunctions.nglTexSubImage3D(target, level, xOffset, yOffset, zOffset, width, height, depth, format, type, pixels));
+        enter("nglTexSubImage3D");
+        try {
+            GlCoreFunctions.nglTexSubImage3D(target, level, xOffset, yOffset, zOffset, width, height, depth, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglTexSubImage3D", failure);
+            throw failure;
+        }
     }
 
     public static void glCopyTexSubImage3D(int target, int level, int xOffset, int yOffset, int zOffset, int x, int y, int width, int height) {
-        runService("glCopyTexSubImage3D", () -> GlCoreFunctions.glCopyTexSubImage3D(target, level, xOffset, yOffset, zOffset, x, y, width, height));
+        enter("glCopyTexSubImage3D");
+        try {
+            GlCoreFunctions.glCopyTexSubImage3D(target, level, xOffset, yOffset, zOffset, x, y, width, height);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glCopyTexSubImage3D", failure);
+            throw failure;
+        }
     }
 
     public static void glCompressedTexImage3D(int target, int level, int internalFormat, int width, int height, int depth, int border, int imageSize, long data) {
-        runService("glCompressedTexImage3D", () -> GlCoreFunctions.glCompressedTexImage3D(target, level, internalFormat, width, height, depth, border, imageSize, data));
+        enter("glCompressedTexImage3D");
+        try {
+            GlCoreFunctions.glCompressedTexImage3D(target, level, internalFormat, width, height, depth, border, imageSize, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glCompressedTexImage3D", failure);
+            throw failure;
+        }
     }
 
     public static void glCompressedTexSubImage3D(int target, int level, int xOffset, int yOffset, int zOffset, int width, int height, int depth, int format, int imageSize, long data) {
-        runService("glCompressedTexSubImage3D", () -> GlCoreFunctions.glCompressedTexSubImage3D(target, level, xOffset, yOffset, zOffset, width, height, depth, format, imageSize, data));
+        enter("glCompressedTexSubImage3D");
+        try {
+            GlCoreFunctions.glCompressedTexSubImage3D(target, level, xOffset, yOffset, zOffset, width, height, depth, format, imageSize, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glCompressedTexSubImage3D", failure);
+            throw failure;
+        }
     }
 
     public static void nglCompressedTexImage3D(int target, int level, int internalFormat, int width, int height, int depth, int border, int imageSize, long data) {
-        runService("nglCompressedTexImage3D", () -> GlCoreFunctions.nglCompressedTexImage3D(target, level, internalFormat, width, height, depth, border, imageSize, data));
+        enter("nglCompressedTexImage3D");
+        try {
+            GlCoreFunctions.nglCompressedTexImage3D(target, level, internalFormat, width, height, depth, border, imageSize, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglCompressedTexImage3D", failure);
+            throw failure;
+        }
     }
 
     public static void nglCompressedTexSubImage3D(int target, int level, int xOffset, int yOffset, int zOffset, int width, int height, int depth, int format, int imageSize, long data) {
-        runService("nglCompressedTexSubImage3D", () -> GlCoreFunctions.nglCompressedTexSubImage3D(target, level, xOffset, yOffset, zOffset, width, height, depth, format, imageSize, data));
+        enter("nglCompressedTexSubImage3D");
+        try {
+            GlCoreFunctions.nglCompressedTexSubImage3D(target, level, xOffset, yOffset, zOffset, width, height, depth, format, imageSize, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglCompressedTexSubImage3D", failure);
+            throw failure;
+        }
     }
 
     public static void glCompressedTexImage3D(int target, int level, int internalFormat, int width, int height, int depth, int border, java.nio.ByteBuffer data) {
-        runService("glCompressedTexImage3D", () -> GlCoreFunctions.glCompressedTexImage3D(target, level, internalFormat, width, height, depth, border, data));
+        enter("glCompressedTexImage3D");
+        try {
+            GlCoreFunctions.glCompressedTexImage3D(target, level, internalFormat, width, height, depth, border, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glCompressedTexImage3D", failure);
+            throw failure;
+        }
     }
 
     public static void glCompressedTexSubImage3D(int target, int level, int xOffset, int yOffset, int zOffset, int width, int height, int depth, int format, java.nio.ByteBuffer data) {
-        runService("glCompressedTexSubImage3D", () -> GlCoreFunctions.glCompressedTexSubImage3D(target, level, xOffset, yOffset, zOffset, width, height, depth, format, data));
+        enter("glCompressedTexSubImage3D");
+        try {
+            GlCoreFunctions.glCompressedTexSubImage3D(target, level, xOffset, yOffset, zOffset, width, height, depth, format, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glCompressedTexSubImage3D", failure);
+            throw failure;
+        }
     }
 
     public static void glCopyTexImage2D(int target, int level, int internalFormat, int x, int y, int width, int height, int border) {
-        runService("glCopyTexImage2D", () -> GlCoreFunctions.glCopyTexImage2D(target, level, internalFormat, x, y, width, height, border));
+        enter("glCopyTexImage2D");
+        try {
+            GlCoreFunctions.glCopyTexImage2D(target, level, internalFormat, x, y, width, height, border);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glCopyTexImage2D", failure);
+            throw failure;
+        }
     }
 
     public static void glReadPixels(int x, int y, int width, int height, int format, int type, java.nio.ByteBuffer pixels) {
-        runService("glReadPixels", () -> GlCoreFunctions.glReadPixels(x, y, width, height, format, type, pixels));
+        enter("glReadPixels");
+        try {
+            GlCoreFunctions.glReadPixels(x, y, width, height, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glReadPixels", failure);
+            throw failure;
+        }
     }
 
     public static void glGetTexImage(int target, int level, int format, int type, long pixels) {
-        runService("glGetTexImage", () -> GlCoreFunctions.glGetTexImage(target, level, format, type, pixels));
+        enter("glGetTexImage");
+        try {
+            GlCoreFunctions.glGetTexImage(target, level, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTexImage", failure);
+            throw failure;
+        }
     }
 
     public static void glGetTexImage(int target, int level, int format, int type, java.nio.ByteBuffer pixels) {
-        runService("glGetTexImage", () -> GlCoreFunctions.glGetTexImage(target, level, format, type, pixels));
+        enter("glGetTexImage");
+        try {
+            GlCoreFunctions.glGetTexImage(target, level, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTexImage", failure);
+            throw failure;
+        }
     }
 
     public static void glGetTexImage(int target, int level, int format, int type, java.nio.ShortBuffer pixels) {
-        runService("glGetTexImage", () -> GlCoreFunctions.glGetTexImage(target, level, format, type, pixels));
+        enter("glGetTexImage");
+        try {
+            GlCoreFunctions.glGetTexImage(target, level, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTexImage", failure);
+            throw failure;
+        }
     }
 
     public static void glGetTexImage(int target, int level, int format, int type, java.nio.IntBuffer pixels) {
-        runService("glGetTexImage", () -> GlCoreFunctions.glGetTexImage(target, level, format, type, pixels));
+        enter("glGetTexImage");
+        try {
+            GlCoreFunctions.glGetTexImage(target, level, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTexImage", failure);
+            throw failure;
+        }
     }
 
     public static void glGetTexImage(int target, int level, int format, int type, java.nio.FloatBuffer pixels) {
-        runService("glGetTexImage", () -> GlCoreFunctions.glGetTexImage(target, level, format, type, pixels));
+        enter("glGetTexImage");
+        try {
+            GlCoreFunctions.glGetTexImage(target, level, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTexImage", failure);
+            throw failure;
+        }
     }
 
     public static void glGetTexImage(int target, int level, int format, int type, java.nio.DoubleBuffer pixels) {
-        runService("glGetTexImage", () -> GlCoreFunctions.glGetTexImage(target, level, format, type, pixels));
+        enter("glGetTexImage");
+        try {
+            GlCoreFunctions.glGetTexImage(target, level, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTexImage", failure);
+            throw failure;
+        }
     }
 
     public static void glGetTexImage(int target, int level, int format, int type, short[] pixels) {
-        runService("glGetTexImage", () -> GlCoreFunctions.glGetTexImage(target, level, format, type, pixels));
+        enter("glGetTexImage");
+        try {
+            GlCoreFunctions.glGetTexImage(target, level, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTexImage", failure);
+            throw failure;
+        }
     }
 
     public static void glGetTexImage(int target, int level, int format, int type, int[] pixels) {
-        runService("glGetTexImage", () -> GlCoreFunctions.glGetTexImage(target, level, format, type, pixels));
+        enter("glGetTexImage");
+        try {
+            GlCoreFunctions.glGetTexImage(target, level, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTexImage", failure);
+            throw failure;
+        }
     }
 
     public static void glGetTexImage(int target, int level, int format, int type, float[] pixels) {
-        runService("glGetTexImage", () -> GlCoreFunctions.glGetTexImage(target, level, format, type, pixels));
+        enter("glGetTexImage");
+        try {
+            GlCoreFunctions.glGetTexImage(target, level, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTexImage", failure);
+            throw failure;
+        }
     }
 
     public static void glGetTexImage(int target, int level, int format, int type, double[] pixels) {
-        runService("glGetTexImage", () -> GlCoreFunctions.glGetTexImage(target, level, format, type, pixels));
+        enter("glGetTexImage");
+        try {
+            GlCoreFunctions.glGetTexImage(target, level, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTexImage", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetTexImage(int target, int level, int format, int type, long pixels) {
-        runService("nglGetTexImage", () -> GlCoreFunctions.nglGetTexImage(target, level, format, type, pixels));
+        enter("nglGetTexImage");
+        try {
+            GlCoreFunctions.nglGetTexImage(target, level, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetTexImage", failure);
+            throw failure;
+        }
     }
 
     public static void glGetCompressedTexImage(int target, int level, long pixels) {
-        runService("glGetCompressedTexImage", () -> GlCoreFunctions.glGetCompressedTexImage(target, level, pixels));
+        enter("glGetCompressedTexImage");
+        try {
+            GlCoreFunctions.glGetCompressedTexImage(target, level, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetCompressedTexImage", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetCompressedTexImage(int target, int level, long pixels) {
-        runService("nglGetCompressedTexImage", () -> GlCoreFunctions.nglGetCompressedTexImage(target, level, pixels));
+        enter("nglGetCompressedTexImage");
+        try {
+            GlCoreFunctions.nglGetCompressedTexImage(target, level, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetCompressedTexImage", failure);
+            throw failure;
+        }
     }
 
     public static void glGetCompressedTexImage(int target, int level, java.nio.ByteBuffer pixels) {
-        runService("glGetCompressedTexImage", () -> GlCoreFunctions.glGetCompressedTexImage(target, level, pixels));
+        enter("glGetCompressedTexImage");
+        try {
+            GlCoreFunctions.glGetCompressedTexImage(target, level, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetCompressedTexImage", failure);
+            throw failure;
+        }
     }
 
     public static void glTexParameteri(int target, int pname, int param) {
-        runService("glTexParameteri", () -> GlCoreFunctions.glTexParameteri(target, pname, param));
+        enter("glTexParameteri");
+        try {
+            GlCoreFunctions.glTexParameteri(target, pname, param);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexParameteri", failure);
+            throw failure;
+        }
     }
 
     public static void glTexParameterf(int target, int pname, float param) {
-        runService("glTexParameterf", () -> GlCoreFunctions.glTexParameterf(target, pname, param));
+        enter("glTexParameterf");
+        try {
+            GlCoreFunctions.glTexParameterf(target, pname, param);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexParameterf", failure);
+            throw failure;
+        }
     }
 
     public static void glTexParameteriv(int target, int pname, java.nio.IntBuffer params) {
-        runService("glTexParameteriv", () -> GlCoreFunctions.glTexParameteriv(target, pname, params));
+        enter("glTexParameteriv");
+        try {
+            GlCoreFunctions.glTexParameteriv(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static void glTexParameteriv(int target, int pname, int[] params) {
-        runService("glTexParameteriv", () -> GlCoreFunctions.glTexParameteriv(target, pname, params));
+        enter("glTexParameteriv");
+        try {
+            GlCoreFunctions.glTexParameteriv(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static void nglTexParameteriv(int target, int pname, long params) {
-        runService("nglTexParameteriv", () -> GlCoreFunctions.nglTexParameteriv(target, pname, params));
+        enter("nglTexParameteriv");
+        try {
+            GlCoreFunctions.nglTexParameteriv(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglTexParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetTexParameteriv(int target, int pname, java.nio.IntBuffer params) {
-        runService("glGetTexParameteriv", () -> GlCoreFunctions.glGetTexParameteriv(target, pname, params));
+        enter("glGetTexParameteriv");
+        try {
+            GlCoreFunctions.glGetTexParameteriv(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTexParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetTexParameteriv(int target, int pname, int[] params) {
-        runService("glGetTexParameteriv", () -> GlCoreFunctions.glGetTexParameteriv(target, pname, params));
+        enter("glGetTexParameteriv");
+        try {
+            GlCoreFunctions.glGetTexParameteriv(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTexParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetTexParameteriv(int target, int pname, long params) {
-        runService("nglGetTexParameteriv", () -> GlCoreFunctions.nglGetTexParameteriv(target, pname, params));
+        enter("nglGetTexParameteriv");
+        try {
+            GlCoreFunctions.nglGetTexParameteriv(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetTexParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static int glGetTexParameteri(int target, int pname) {
-        return callService("glGetTexParameteri", () -> GlCoreFunctions.glGetTexParameteri(target, pname));
+        enter("glGetTexParameteri");
+        try {
+            return GlCoreFunctions.glGetTexParameteri(target, pname);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTexParameteri", failure);
+            throw failure;
+        }
     }
 
     public static void glTexParameterIiv(int target, int pname, java.nio.IntBuffer params) {
-        runService("glTexParameterIiv", () -> GlCoreFunctions.glTexParameterIiv(target, pname, params));
+        enter("glTexParameterIiv");
+        try {
+            GlCoreFunctions.glTexParameterIiv(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexParameterIiv", failure);
+            throw failure;
+        }
     }
 
     public static void glTexParameterIiv(int target, int pname, int[] params) {
-        runService("glTexParameterIiv", () -> GlCoreFunctions.glTexParameterIiv(target, pname, params));
+        enter("glTexParameterIiv");
+        try {
+            GlCoreFunctions.glTexParameterIiv(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexParameterIiv", failure);
+            throw failure;
+        }
     }
 
     public static void nglTexParameterIiv(int target, int pname, long params) {
-        runService("nglTexParameterIiv", () -> GlCoreFunctions.nglTexParameterIiv(target, pname, params));
+        enter("nglTexParameterIiv");
+        try {
+            GlCoreFunctions.nglTexParameterIiv(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglTexParameterIiv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetTexParameterIiv(int target, int pname, java.nio.IntBuffer params) {
-        runService("glGetTexParameterIiv", () -> GlCoreFunctions.glGetTexParameterIiv(target, pname, params));
+        enter("glGetTexParameterIiv");
+        try {
+            GlCoreFunctions.glGetTexParameterIiv(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTexParameterIiv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetTexParameterIiv(int target, int pname, int[] params) {
-        runService("glGetTexParameterIiv", () -> GlCoreFunctions.glGetTexParameterIiv(target, pname, params));
+        enter("glGetTexParameterIiv");
+        try {
+            GlCoreFunctions.glGetTexParameterIiv(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTexParameterIiv", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetTexParameterIiv(int target, int pname, long params) {
-        runService("nglGetTexParameterIiv", () -> GlCoreFunctions.nglGetTexParameterIiv(target, pname, params));
+        enter("nglGetTexParameterIiv");
+        try {
+            GlCoreFunctions.nglGetTexParameterIiv(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetTexParameterIiv", failure);
+            throw failure;
+        }
     }
 
     public static int glGetTexParameterIi(int target, int pname) {
-        return callService("glGetTexParameterIi", () -> GlCoreFunctions.glGetTexParameterIi(target, pname));
+        enter("glGetTexParameterIi");
+        try {
+            return GlCoreFunctions.glGetTexParameterIi(target, pname);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTexParameterIi", failure);
+            throw failure;
+        }
     }
 
     public static void glTexParameterIi(int target, int pname, int param) {
-        runService("glTexParameterIi", () -> GlCoreFunctions.glTexParameterIi(target, pname, param));
+        enter("glTexParameterIi");
+        try {
+            GlCoreFunctions.glTexParameterIi(target, pname, param);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexParameterIi", failure);
+            throw failure;
+        }
     }
 
     public static void glTexParameterIuiv(int target, int pname, java.nio.IntBuffer params) {
-        runService("glTexParameterIuiv", () -> GlCoreFunctions.glTexParameterIuiv(target, pname, params));
+        enter("glTexParameterIuiv");
+        try {
+            GlCoreFunctions.glTexParameterIuiv(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexParameterIuiv", failure);
+            throw failure;
+        }
     }
 
     public static void glTexParameterIuiv(int target, int pname, int[] params) {
-        runService("glTexParameterIuiv", () -> GlCoreFunctions.glTexParameterIuiv(target, pname, params));
+        enter("glTexParameterIuiv");
+        try {
+            GlCoreFunctions.glTexParameterIuiv(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexParameterIuiv", failure);
+            throw failure;
+        }
     }
 
     public static void nglTexParameterIuiv(int target, int pname, long params) {
-        runService("nglTexParameterIuiv", () -> GlCoreFunctions.nglTexParameterIuiv(target, pname, params));
+        enter("nglTexParameterIuiv");
+        try {
+            GlCoreFunctions.nglTexParameterIuiv(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglTexParameterIuiv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetTexParameterIuiv(int target, int pname, java.nio.IntBuffer params) {
-        runService("glGetTexParameterIuiv", () -> GlCoreFunctions.glGetTexParameterIuiv(target, pname, params));
+        enter("glGetTexParameterIuiv");
+        try {
+            GlCoreFunctions.glGetTexParameterIuiv(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTexParameterIuiv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetTexParameterIuiv(int target, int pname, int[] params) {
-        runService("glGetTexParameterIuiv", () -> GlCoreFunctions.glGetTexParameterIuiv(target, pname, params));
+        enter("glGetTexParameterIuiv");
+        try {
+            GlCoreFunctions.glGetTexParameterIuiv(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTexParameterIuiv", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetTexParameterIuiv(int target, int pname, long params) {
-        runService("nglGetTexParameterIuiv", () -> GlCoreFunctions.nglGetTexParameterIuiv(target, pname, params));
+        enter("nglGetTexParameterIuiv");
+        try {
+            GlCoreFunctions.nglGetTexParameterIuiv(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetTexParameterIuiv", failure);
+            throw failure;
+        }
     }
 
     public static int glGetTexParameterIui(int target, int pname) {
-        return callService("glGetTexParameterIui", () -> GlCoreFunctions.glGetTexParameterIui(target, pname));
+        enter("glGetTexParameterIui");
+        try {
+            return GlCoreFunctions.glGetTexParameterIui(target, pname);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTexParameterIui", failure);
+            throw failure;
+        }
     }
 
     public static void glTexParameterIui(int target, int pname, int param) {
-        runService("glTexParameterIui", () -> GlCoreFunctions.glTexParameterIui(target, pname, param));
+        enter("glTexParameterIui");
+        try {
+            GlCoreFunctions.glTexParameterIui(target, pname, param);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexParameterIui", failure);
+            throw failure;
+        }
     }
 
     public static void glTexParameterfv(int target, int pname, java.nio.FloatBuffer params) {
-        runService("glTexParameterfv", () -> GlCoreFunctions.glTexParameterfv(target, pname, params));
+        enter("glTexParameterfv");
+        try {
+            GlCoreFunctions.glTexParameterfv(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexParameterfv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetTexParameterfv(int target, int pname, java.nio.FloatBuffer params) {
-        runService("glGetTexParameterfv", () -> GlCoreFunctions.glGetTexParameterfv(target, pname, params));
+        enter("glGetTexParameterfv");
+        try {
+            GlCoreFunctions.glGetTexParameterfv(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTexParameterfv", failure);
+            throw failure;
+        }
     }
 
     public static void glTexParameterfv(int target, int pname, float[] params) {
-        runService("glTexParameterfv", () -> GlCoreFunctions.glTexParameterfv(target, pname, params));
+        enter("glTexParameterfv");
+        try {
+            GlCoreFunctions.glTexParameterfv(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexParameterfv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetTexParameterfv(int target, int pname, float[] params) {
-        runService("glGetTexParameterfv", () -> GlCoreFunctions.glGetTexParameterfv(target, pname, params));
+        enter("glGetTexParameterfv");
+        try {
+            GlCoreFunctions.glGetTexParameterfv(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTexParameterfv", failure);
+            throw failure;
+        }
     }
 
     public static void nglTexParameterfv(int target, int pname, long params) {
-        runService("nglTexParameterfv", () -> GlCoreFunctions.nglTexParameterfv(target, pname, params));
+        enter("nglTexParameterfv");
+        try {
+            GlCoreFunctions.nglTexParameterfv(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglTexParameterfv", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetTexParameterfv(int target, int pname, long params) {
-        runService("nglGetTexParameterfv", () -> GlCoreFunctions.nglGetTexParameterfv(target, pname, params));
+        enter("nglGetTexParameterfv");
+        try {
+            GlCoreFunctions.nglGetTexParameterfv(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetTexParameterfv", failure);
+            throw failure;
+        }
     }
 
     public static float glGetTexParameterf(int target, int pname) {
-        return callService("glGetTexParameterf", () -> GlCoreFunctions.glGetTexParameterf(target, pname));
+        enter("glGetTexParameterf");
+        try {
+            return GlCoreFunctions.glGetTexParameterf(target, pname);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTexParameterf", failure);
+            throw failure;
+        }
     }
 
     public static void glGetTexLevelParameteriv(int target, int level, int pname, java.nio.IntBuffer params) {
-        runService("glGetTexLevelParameteriv", () -> GlCoreFunctions.glGetTexLevelParameteriv(target, level, pname, params));
+        enter("glGetTexLevelParameteriv");
+        try {
+            GlCoreFunctions.glGetTexLevelParameteriv(target, level, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTexLevelParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetTexLevelParameteriv(int target, int level, int pname, int[] params) {
-        runService("glGetTexLevelParameteriv", () -> GlCoreFunctions.glGetTexLevelParameteriv(target, level, pname, params));
+        enter("glGetTexLevelParameteriv");
+        try {
+            GlCoreFunctions.glGetTexLevelParameteriv(target, level, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTexLevelParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetTexLevelParameteriv(int target, int level, int pname, long params) {
-        runService("nglGetTexLevelParameteriv", () -> GlCoreFunctions.nglGetTexLevelParameteriv(target, level, pname, params));
+        enter("nglGetTexLevelParameteriv");
+        try {
+            GlCoreFunctions.nglGetTexLevelParameteriv(target, level, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetTexLevelParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static int glGetTexLevelParameteri(int target, int level, int pname) {
-        return callService("glGetTexLevelParameteri", () -> GlCoreFunctions.glGetTexLevelParameteri(target, level, pname));
+        enter("glGetTexLevelParameteri");
+        try {
+            return GlCoreFunctions.glGetTexLevelParameteri(target, level, pname);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTexLevelParameteri", failure);
+            throw failure;
+        }
     }
 
     public static void glGetTexLevelParameterfv(int target, int level, int pname, java.nio.FloatBuffer params) {
-        runService("glGetTexLevelParameterfv", () -> GlCoreFunctions.glGetTexLevelParameterfv(target, level, pname, params));
+        enter("glGetTexLevelParameterfv");
+        try {
+            GlCoreFunctions.glGetTexLevelParameterfv(target, level, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTexLevelParameterfv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetTexLevelParameterfv(int target, int level, int pname, float[] params) {
-        runService("glGetTexLevelParameterfv", () -> GlCoreFunctions.glGetTexLevelParameterfv(target, level, pname, params));
+        enter("glGetTexLevelParameterfv");
+        try {
+            GlCoreFunctions.glGetTexLevelParameterfv(target, level, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTexLevelParameterfv", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetTexLevelParameterfv(int target, int level, int pname, long params) {
-        runService("nglGetTexLevelParameterfv", () -> GlCoreFunctions.nglGetTexLevelParameterfv(target, level, pname, params));
+        enter("nglGetTexLevelParameterfv");
+        try {
+            GlCoreFunctions.nglGetTexLevelParameterfv(target, level, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetTexLevelParameterfv", failure);
+            throw failure;
+        }
     }
 
     public static float glGetTexLevelParameterf(int target, int level, int pname) {
-        return callService("glGetTexLevelParameterf", () -> GlCoreFunctions.glGetTexLevelParameterf(target, level, pname));
+        enter("glGetTexLevelParameterf");
+        try {
+            return GlCoreFunctions.glGetTexLevelParameterf(target, level, pname);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTexLevelParameterf", failure);
+            throw failure;
+        }
     }
 
     public static int glGenBuffers() {
-        return callService("glGenBuffers", () -> GlCoreFunctions.glGenBuffers());
+        enter("glGenBuffers");
+        try {
+            return GlCoreFunctions.glGenBuffers();
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGenBuffers", failure);
+            throw failure;
+        }
     }
 
     public static void glGenBuffers(java.nio.IntBuffer buffers) {
-        runService("glGenBuffers", () -> GlCoreFunctions.glGenBuffers(buffers));
+        enter("glGenBuffers");
+        try {
+            GlCoreFunctions.glGenBuffers(buffers);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGenBuffers", failure);
+            throw failure;
+        }
     }
 
     public static void glGenBuffers(int[] buffers) {
-        runService("glGenBuffers", () -> GlCoreFunctions.glGenBuffers(buffers));
+        enter("glGenBuffers");
+        try {
+            GlCoreFunctions.glGenBuffers(buffers);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGenBuffers", failure);
+            throw failure;
+        }
     }
 
     public static void nglGenBuffers(int count, long buffers) {
-        runService("nglGenBuffers", () -> GlCoreFunctions.nglGenBuffers(count, buffers));
+        enter("nglGenBuffers");
+        try {
+            GlCoreFunctions.nglGenBuffers(count, buffers);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGenBuffers", failure);
+            throw failure;
+        }
     }
 
     public static void glBindBuffer(int target, int buffer) {
-        runService("glBindBuffer", () -> GlCoreFunctions.glBindBuffer(target, buffer));
+        enter("glBindBuffer");
+        try {
+            GlCoreFunctions.glBindBuffer(target, buffer);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBindBuffer", failure);
+            throw failure;
+        }
     }
 
     public static boolean glIsBuffer(int buffer) {
-        return callService("glIsBuffer", () -> GlCoreFunctions.glIsBuffer(buffer));
+        enter("glIsBuffer");
+        try {
+            return GlCoreFunctions.glIsBuffer(buffer);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glIsBuffer", failure);
+            throw failure;
+        }
     }
 
     public static void glDeleteBuffers(int buffer) {
-        runService("glDeleteBuffers", () -> GlCoreFunctions.glDeleteBuffers(buffer));
+        enter("glDeleteBuffers");
+        try {
+            GlCoreFunctions.glDeleteBuffers(buffer);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDeleteBuffers", failure);
+            throw failure;
+        }
     }
 
     public static void glDeleteBuffers(java.nio.IntBuffer buffers) {
-        runService("glDeleteBuffers", () -> GlCoreFunctions.glDeleteBuffers(buffers));
+        enter("glDeleteBuffers");
+        try {
+            GlCoreFunctions.glDeleteBuffers(buffers);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDeleteBuffers", failure);
+            throw failure;
+        }
     }
 
     public static void glDeleteBuffers(int[] buffers) {
-        runService("glDeleteBuffers", () -> GlCoreFunctions.glDeleteBuffers(buffers));
+        enter("glDeleteBuffers");
+        try {
+            GlCoreFunctions.glDeleteBuffers(buffers);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDeleteBuffers", failure);
+            throw failure;
+        }
     }
 
     public static void nglDeleteBuffers(int count, long buffers) {
-        runService("nglDeleteBuffers", () -> GlCoreFunctions.nglDeleteBuffers(count, buffers));
+        enter("nglDeleteBuffers");
+        try {
+            GlCoreFunctions.nglDeleteBuffers(count, buffers);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglDeleteBuffers", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferData(int target, long size, int usage) {
-        runService("glBufferData", () -> GlCoreFunctions.glBufferData(target, size, usage));
+        enter("glBufferData");
+        try {
+            GlCoreFunctions.glBufferData(target, size, usage);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferData", failure);
+            throw failure;
+        }
     }
 
     public static void nglBufferData(int target, long size, long data, int usage) {
-        runService("nglBufferData", () -> GlCoreFunctions.nglBufferData(target, size, data, usage));
+        enter("nglBufferData");
+        try {
+            GlCoreFunctions.nglBufferData(target, size, data, usage);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglBufferData", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferData(int target, java.nio.ByteBuffer data, int usage) {
-        runService("glBufferData", () -> GlCoreFunctions.glBufferData(target, data, usage));
+        enter("glBufferData");
+        try {
+            GlCoreFunctions.glBufferData(target, data, usage);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferData", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferData(int target, java.nio.ShortBuffer data, int usage) {
-        runService("glBufferData", () -> GlCoreFunctions.glBufferData(target, data, usage));
+        enter("glBufferData");
+        try {
+            GlCoreFunctions.glBufferData(target, data, usage);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferData", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferData(int target, java.nio.IntBuffer data, int usage) {
-        runService("glBufferData", () -> GlCoreFunctions.glBufferData(target, data, usage));
+        enter("glBufferData");
+        try {
+            GlCoreFunctions.glBufferData(target, data, usage);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferData", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferData(int target, java.nio.LongBuffer data, int usage) {
-        runService("glBufferData", () -> GlCoreFunctions.glBufferData(target, data, usage));
+        enter("glBufferData");
+        try {
+            GlCoreFunctions.glBufferData(target, data, usage);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferData", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferData(int target, java.nio.FloatBuffer data, int usage) {
-        runService("glBufferData", () -> GlCoreFunctions.glBufferData(target, data, usage));
+        enter("glBufferData");
+        try {
+            GlCoreFunctions.glBufferData(target, data, usage);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferData", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferData(int target, java.nio.DoubleBuffer data, int usage) {
-        runService("glBufferData", () -> GlCoreFunctions.glBufferData(target, data, usage));
+        enter("glBufferData");
+        try {
+            GlCoreFunctions.glBufferData(target, data, usage);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferData", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferData(int target, short[] data, int usage) {
-        runService("glBufferData", () -> GlCoreFunctions.glBufferData(target, data, usage));
+        enter("glBufferData");
+        try {
+            GlCoreFunctions.glBufferData(target, data, usage);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferData", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferData(int target, int[] data, int usage) {
-        runService("glBufferData", () -> GlCoreFunctions.glBufferData(target, data, usage));
+        enter("glBufferData");
+        try {
+            GlCoreFunctions.glBufferData(target, data, usage);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferData", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferData(int target, long[] data, int usage) {
-        runService("glBufferData", () -> GlCoreFunctions.glBufferData(target, data, usage));
+        enter("glBufferData");
+        try {
+            GlCoreFunctions.glBufferData(target, data, usage);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferData", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferData(int target, float[] data, int usage) {
-        runService("glBufferData", () -> GlCoreFunctions.glBufferData(target, data, usage));
+        enter("glBufferData");
+        try {
+            GlCoreFunctions.glBufferData(target, data, usage);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferData", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferData(int target, double[] data, int usage) {
-        runService("glBufferData", () -> GlCoreFunctions.glBufferData(target, data, usage));
+        enter("glBufferData");
+        try {
+            GlCoreFunctions.glBufferData(target, data, usage);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferData", failure);
+            throw failure;
+        }
     }
 
     public static void nglBufferSubData(int target, long offset, long size, long data) {
-        runService("nglBufferSubData", () -> GlCoreFunctions.nglBufferSubData(target, offset, size, data));
+        enter("nglBufferSubData");
+        try {
+            GlCoreFunctions.nglBufferSubData(target, offset, size, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferSubData(int target, long offset, java.nio.ByteBuffer data) {
-        runService("glBufferSubData", () -> GlCoreFunctions.glBufferSubData(target, offset, data));
+        enter("glBufferSubData");
+        try {
+            GlCoreFunctions.glBufferSubData(target, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferSubData(int target, long offset, java.nio.ShortBuffer data) {
-        runService("glBufferSubData", () -> GlCoreFunctions.glBufferSubData(target, offset, data));
+        enter("glBufferSubData");
+        try {
+            GlCoreFunctions.glBufferSubData(target, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferSubData(int target, long offset, java.nio.IntBuffer data) {
-        runService("glBufferSubData", () -> GlCoreFunctions.glBufferSubData(target, offset, data));
+        enter("glBufferSubData");
+        try {
+            GlCoreFunctions.glBufferSubData(target, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferSubData(int target, long offset, java.nio.LongBuffer data) {
-        runService("glBufferSubData", () -> GlCoreFunctions.glBufferSubData(target, offset, data));
+        enter("glBufferSubData");
+        try {
+            GlCoreFunctions.glBufferSubData(target, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferSubData(int target, long offset, java.nio.FloatBuffer data) {
-        runService("glBufferSubData", () -> GlCoreFunctions.glBufferSubData(target, offset, data));
+        enter("glBufferSubData");
+        try {
+            GlCoreFunctions.glBufferSubData(target, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferSubData(int target, long offset, java.nio.DoubleBuffer data) {
-        runService("glBufferSubData", () -> GlCoreFunctions.glBufferSubData(target, offset, data));
+        enter("glBufferSubData");
+        try {
+            GlCoreFunctions.glBufferSubData(target, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferSubData(int target, long offset, short[] data) {
-        runService("glBufferSubData", () -> GlCoreFunctions.glBufferSubData(target, offset, data));
+        enter("glBufferSubData");
+        try {
+            GlCoreFunctions.glBufferSubData(target, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferSubData(int target, long offset, int[] data) {
-        runService("glBufferSubData", () -> GlCoreFunctions.glBufferSubData(target, offset, data));
+        enter("glBufferSubData");
+        try {
+            GlCoreFunctions.glBufferSubData(target, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferSubData(int target, long offset, long[] data) {
-        runService("glBufferSubData", () -> GlCoreFunctions.glBufferSubData(target, offset, data));
+        enter("glBufferSubData");
+        try {
+            GlCoreFunctions.glBufferSubData(target, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferSubData(int target, long offset, float[] data) {
-        runService("glBufferSubData", () -> GlCoreFunctions.glBufferSubData(target, offset, data));
+        enter("glBufferSubData");
+        try {
+            GlCoreFunctions.glBufferSubData(target, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferSubData(int target, long offset, double[] data) {
-        runService("glBufferSubData", () -> GlCoreFunctions.glBufferSubData(target, offset, data));
+        enter("glBufferSubData");
+        try {
+            GlCoreFunctions.glBufferSubData(target, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetBufferSubData(int target, long offset, long size, long data) {
-        runService("nglGetBufferSubData", () -> GlCoreFunctions.nglGetBufferSubData(target, offset, size, data));
+        enter("nglGetBufferSubData");
+        try {
+            GlCoreFunctions.nglGetBufferSubData(target, offset, size, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glGetBufferSubData(int target, long offset, java.nio.ByteBuffer data) {
-        runService("glGetBufferSubData", () -> GlCoreFunctions.glGetBufferSubData(target, offset, data));
+        enter("glGetBufferSubData");
+        try {
+            GlCoreFunctions.glGetBufferSubData(target, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glGetBufferSubData(int target, long offset, java.nio.ShortBuffer data) {
-        runService("glGetBufferSubData", () -> GlCoreFunctions.glGetBufferSubData(target, offset, data));
+        enter("glGetBufferSubData");
+        try {
+            GlCoreFunctions.glGetBufferSubData(target, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glGetBufferSubData(int target, long offset, java.nio.IntBuffer data) {
-        runService("glGetBufferSubData", () -> GlCoreFunctions.glGetBufferSubData(target, offset, data));
+        enter("glGetBufferSubData");
+        try {
+            GlCoreFunctions.glGetBufferSubData(target, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glGetBufferSubData(int target, long offset, java.nio.LongBuffer data) {
-        runService("glGetBufferSubData", () -> GlCoreFunctions.glGetBufferSubData(target, offset, data));
+        enter("glGetBufferSubData");
+        try {
+            GlCoreFunctions.glGetBufferSubData(target, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glGetBufferSubData(int target, long offset, java.nio.FloatBuffer data) {
-        runService("glGetBufferSubData", () -> GlCoreFunctions.glGetBufferSubData(target, offset, data));
+        enter("glGetBufferSubData");
+        try {
+            GlCoreFunctions.glGetBufferSubData(target, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glGetBufferSubData(int target, long offset, java.nio.DoubleBuffer data) {
-        runService("glGetBufferSubData", () -> GlCoreFunctions.glGetBufferSubData(target, offset, data));
+        enter("glGetBufferSubData");
+        try {
+            GlCoreFunctions.glGetBufferSubData(target, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glGetBufferSubData(int target, long offset, short[] data) {
-        runService("glGetBufferSubData", () -> GlCoreFunctions.glGetBufferSubData(target, offset, data));
+        enter("glGetBufferSubData");
+        try {
+            GlCoreFunctions.glGetBufferSubData(target, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glGetBufferSubData(int target, long offset, int[] data) {
-        runService("glGetBufferSubData", () -> GlCoreFunctions.glGetBufferSubData(target, offset, data));
+        enter("glGetBufferSubData");
+        try {
+            GlCoreFunctions.glGetBufferSubData(target, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glGetBufferSubData(int target, long offset, long[] data) {
-        runService("glGetBufferSubData", () -> GlCoreFunctions.glGetBufferSubData(target, offset, data));
+        enter("glGetBufferSubData");
+        try {
+            GlCoreFunctions.glGetBufferSubData(target, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glGetBufferSubData(int target, long offset, float[] data) {
-        runService("glGetBufferSubData", () -> GlCoreFunctions.glGetBufferSubData(target, offset, data));
+        enter("glGetBufferSubData");
+        try {
+            GlCoreFunctions.glGetBufferSubData(target, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glGetBufferSubData(int target, long offset, double[] data) {
-        runService("glGetBufferSubData", () -> GlCoreFunctions.glGetBufferSubData(target, offset, data));
+        enter("glGetBufferSubData");
+        try {
+            GlCoreFunctions.glGetBufferSubData(target, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glMemoryBarrier(int p0) {
-        runService("glMemoryBarrier", () -> GlCompute.barrier(p0));
+        enter("glMemoryBarrier");
+        try {
+            GlCompute.barrier(p0);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glMemoryBarrier", failure);
+            throw failure;
+        }
     }
 
     public static void glDispatchCompute(int p0, int p1, int p2) {
-        runService("glDispatchCompute", () -> GlCompute.dispatch(p0, p1, p2));
+        enter("glDispatchCompute");
+        try {
+            GlCompute.dispatch(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDispatchCompute", failure);
+            throw failure;
+        }
     }
 
     public static void glBindImageTexture(int p0, int p1, int p2, boolean p3, int p4, int p5, int p6) {
-        runService("glBindImageTexture", () -> GlCompute.bindImage(p0, p1, p2, p3, p4, p5, p6));
+        enter("glBindImageTexture");
+        try {
+            GlCompute.bindImage(p0, p1, p2, p3, p4, p5, p6);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBindImageTexture", failure);
+            throw failure;
+        }
     }
 
     public static int glGetProgramInterfacei(int p0, int p1, int p2) {
-        return callService("glGetProgramInterfacei", () -> GlResources.query(p0, p1, p2));
+        enter("glGetProgramInterfacei");
+        try {
+            return GlResources.query(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetProgramInterfacei", failure);
+            throw failure;
+        }
     }
 
     public static String glGetProgramResourceName(int p0, int p1, int p2, int p3) {
-        return callService("glGetProgramResourceName", () -> GlResources.name(p0, p1, p2, p3));
+        enter("glGetProgramResourceName");
+        try {
+            return GlResources.name(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetProgramResourceName", failure);
+            throw failure;
+        }
     }
 
     public static String glGetProgramResourceName(int p0, int p1, int p2) {
-        return callService("glGetProgramResourceName", () -> GlResources.name(p0, p1, p2));
+        enter("glGetProgramResourceName");
+        try {
+            return GlResources.name(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetProgramResourceName", failure);
+            throw failure;
+        }
     }
 
     public static void glGetProgramResourceiv(int p0, int p1, int p2, java.nio.IntBuffer p3, java.nio.IntBuffer p4, java.nio.IntBuffer p5) {
-        runService("glGetProgramResourceiv", () -> GlResources.properties(p0, p1, p2, p3, p4, p5));
+        enter("glGetProgramResourceiv");
+        try {
+            GlResources.properties(p0, p1, p2, p3, p4, p5);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetProgramResourceiv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetProgramResourceiv(int p0, int p1, int p2, int[] p3, int[] p4, int[] p5) {
-        runService("glGetProgramResourceiv", () -> GlResources.properties(p0, p1, p2, p3, p4, p5));
+        enter("glGetProgramResourceiv");
+        try {
+            GlResources.properties(p0, p1, p2, p3, p4, p5);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetProgramResourceiv", failure);
+            throw failure;
+        }
     }
 
     public static void nglMultiDrawElementsIndirectCount(int a, int b, long c, long d, int e, int f) {
-        runService("nglMultiDrawElementsIndirectCount", () -> GlMultiDraw.elementsIndirectCount(a,b,c,d,e,f));
+        enter("nglMultiDrawElementsIndirectCount");
+        try {
+            GlMultiDraw.elementsIndirectCount(a,b,c,d,e,f);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglMultiDrawElementsIndirectCount", failure);
+            throw failure;
+        }
     }
 
     public static void nglMultiDrawElementsIndirectCountARB(int a, int b, long c, long d, int e, int f) {
-        runService("nglMultiDrawElementsIndirectCountARB", () -> GlMultiDraw.elementsIndirectCount(a,b,c,d,e,f));
+        enter("nglMultiDrawElementsIndirectCountARB");
+        try {
+            GlMultiDraw.elementsIndirectCount(a,b,c,d,e,f);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglMultiDrawElementsIndirectCountARB", failure);
+            throw failure;
+        }
     }
 
     public static void glGetTextureLevelParameteriv(int a, int b, int c, int[] d) {
-        runService("glGetTextureLevelParameteriv", () -> net.vulkanmod.gl.VkGlTexture.namedTextureLevel(a,0,b,c,d));
+        enter("glGetTextureLevelParameteriv");
+        try {
+            net.vulkanmod.gl.VkGlTexture.namedTextureLevel(a,0,b,c,d);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTextureLevelParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetTextureParameteriv(int a, int b, int[] c) {
-        runService("glGetTextureParameteriv", () -> net.vulkanmod.gl.VkGlTexture.namedTextureParameter(a,0,b,c));
+        enter("glGetTextureParameteriv");
+        try {
+            net.vulkanmod.gl.VkGlTexture.namedTextureParameter(a,0,b,c);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTextureParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetTextureLevelParameterivEXT(int a, int b, int c, int d, int[] e) {
-        runService("glGetTextureLevelParameterivEXT", () -> net.vulkanmod.gl.VkGlTexture.namedTextureLevel(a,b,c,d,e));
+        enter("glGetTextureLevelParameterivEXT");
+        try {
+            net.vulkanmod.gl.VkGlTexture.namedTextureLevel(a,b,c,d,e);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTextureLevelParameterivEXT", failure);
+            throw failure;
+        }
     }
 
     public static void glGetTextureParameterivEXT(int a, int b, int c, int[] d) {
-        runService("glGetTextureParameterivEXT", () -> net.vulkanmod.gl.VkGlTexture.namedTextureParameter(a,b,c,d));
+        enter("glGetTextureParameterivEXT");
+        try {
+            net.vulkanmod.gl.VkGlTexture.namedTextureParameter(a,b,c,d);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTextureParameterivEXT", failure);
+            throw failure;
+        }
     }
 
     public static void glBindBufferBase(int target, int index, int buffer) {
-        runService("glBindBufferBase", () -> GlCoreFunctions.glBindBufferBase(target, index, buffer));
+        enter("glBindBufferBase");
+        try {
+            GlCoreFunctions.glBindBufferBase(target, index, buffer);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBindBufferBase", failure);
+            throw failure;
+        }
     }
 
     public static void glBindBufferRange(int target, int index, int buffer, long offset, long size) {
-        runService("glBindBufferRange", () -> GlCoreFunctions.glBindBufferRange(target, index, buffer, offset, size));
+        enter("glBindBufferRange");
+        try {
+            GlCoreFunctions.glBindBufferRange(target, index, buffer, offset, size);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBindBufferRange", failure);
+            throw failure;
+        }
     }
 
     public static int glCreateBuffers() {
-        return callService("glCreateBuffers", () -> GlCoreFunctions.glCreateBuffers());
+        enter("glCreateBuffers");
+        try {
+            return GlCoreFunctions.glCreateBuffers();
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glCreateBuffers", failure);
+            throw failure;
+        }
     }
 
     public static void glShaderStorageBlockBinding(int program, int blockIndex, int binding) {
-        runService("glShaderStorageBlockBinding", () -> GlCoreFunctions.glShaderStorageBlockBinding(program, blockIndex, binding));
+        enter("glShaderStorageBlockBinding");
+        try {
+            GlCoreFunctions.glShaderStorageBlockBinding(program, blockIndex, binding);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glShaderStorageBlockBinding", failure);
+            throw failure;
+        }
     }
 
     public static java.nio.ByteBuffer glMapBuffer(int target, int access) {
-        return callService("glMapBuffer", () -> GlCoreFunctions.glMapBuffer(target, access));
+        enter("glMapBuffer");
+        try {
+            return GlCoreFunctions.glMapBuffer(target, access);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glMapBuffer", failure);
+            throw failure;
+        }
     }
 
     public static java.nio.ByteBuffer glMapBuffer(int target, int access, java.nio.ByteBuffer oldBuffer) {
-        return callService("glMapBuffer", () -> GlCoreFunctions.glMapBuffer(target, access, oldBuffer));
+        enter("glMapBuffer");
+        try {
+            return GlCoreFunctions.glMapBuffer(target, access, oldBuffer);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glMapBuffer", failure);
+            throw failure;
+        }
     }
 
     public static java.nio.ByteBuffer glMapBuffer(int target, int access, long length, java.nio.ByteBuffer oldBuffer) {
-        return callService("glMapBuffer", () -> GlCoreFunctions.glMapBuffer(target, access, length, oldBuffer));
+        enter("glMapBuffer");
+        try {
+            return GlCoreFunctions.glMapBuffer(target, access, length, oldBuffer);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glMapBuffer", failure);
+            throw failure;
+        }
     }
 
     public static long nglMapBuffer(int target, int access) {
-        return callService("nglMapBuffer", () -> GlCoreFunctions.nglMapBuffer(target, access));
+        enter("nglMapBuffer");
+        try {
+            return GlCoreFunctions.nglMapBuffer(target, access);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglMapBuffer", failure);
+            throw failure;
+        }
     }
 
     public static java.nio.ByteBuffer glMapBufferRange(int target, long offset, long length, int access) {
-        return callService("glMapBufferRange", () -> GlCoreFunctions.glMapBufferRange(target, offset, length, access));
+        enter("glMapBufferRange");
+        try {
+            return GlCoreFunctions.glMapBufferRange(target, offset, length, access);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glMapBufferRange", failure);
+            throw failure;
+        }
     }
 
     public static java.nio.ByteBuffer glMapBufferRange(int target, long offset, long length, int access, java.nio.ByteBuffer oldBuffer) {
-        return callService("glMapBufferRange", () -> GlCoreFunctions.glMapBufferRange(target, offset, length, access, oldBuffer));
+        enter("glMapBufferRange");
+        try {
+            return GlCoreFunctions.glMapBufferRange(target, offset, length, access, oldBuffer);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glMapBufferRange", failure);
+            throw failure;
+        }
     }
 
     public static long nglMapBufferRange(int target, long offset, long length, int access) {
-        return callService("nglMapBufferRange", () -> GlCoreFunctions.nglMapBufferRange(target, offset, length, access));
+        enter("nglMapBufferRange");
+        try {
+            return GlCoreFunctions.nglMapBufferRange(target, offset, length, access);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglMapBufferRange", failure);
+            throw failure;
+        }
     }
 
     public static void glFlushMappedBufferRange(int target, long offset, long length) {
-        runService("glFlushMappedBufferRange", () -> GlCoreFunctions.glFlushMappedBufferRange(target, offset, length));
+        enter("glFlushMappedBufferRange");
+        try {
+            GlCoreFunctions.glFlushMappedBufferRange(target, offset, length);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glFlushMappedBufferRange", failure);
+            throw failure;
+        }
     }
 
     public static boolean glUnmapBuffer(int target) {
-        return callService("glUnmapBuffer", () -> GlCoreFunctions.glUnmapBuffer(target));
+        enter("glUnmapBuffer");
+        try {
+            return GlCoreFunctions.glUnmapBuffer(target);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUnmapBuffer", failure);
+            throw failure;
+        }
     }
 
     public static void glCopyBufferSubData(int readTarget, int writeTarget, long readOffset, long writeOffset, long size) {
-        runService("glCopyBufferSubData", () -> GlCoreFunctions.glCopyBufferSubData(readTarget, writeTarget, readOffset, writeOffset, size));
+        enter("glCopyBufferSubData");
+        try {
+            GlCoreFunctions.glCopyBufferSubData(readTarget, writeTarget, readOffset, writeOffset, size);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glCopyBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetBufferParameteriv(int target, int pname, long params) {
-        runService("nglGetBufferParameteriv", () -> GlCoreFunctions.nglGetBufferParameteriv(target, pname, params));
+        enter("nglGetBufferParameteriv");
+        try {
+            GlCoreFunctions.nglGetBufferParameteriv(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetBufferParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetBufferParameteriv(int target, int pname, java.nio.IntBuffer params) {
-        runService("glGetBufferParameteriv", () -> GlCoreFunctions.glGetBufferParameteriv(target, pname, params));
+        enter("glGetBufferParameteriv");
+        try {
+            GlCoreFunctions.glGetBufferParameteriv(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetBufferParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetBufferParameteriv(int target, int pname, int[] params) {
-        runService("glGetBufferParameteriv", () -> GlCoreFunctions.glGetBufferParameteriv(target, pname, params));
+        enter("glGetBufferParameteriv");
+        try {
+            GlCoreFunctions.glGetBufferParameteriv(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetBufferParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static int glGetBufferParameteri(int target, int pname) {
-        return callService("glGetBufferParameteri", () -> GlCoreFunctions.glGetBufferParameteri(target, pname));
+        enter("glGetBufferParameteri");
+        try {
+            return GlCoreFunctions.glGetBufferParameteri(target, pname);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetBufferParameteri", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetBufferParameteri64v(int target, int pname, long params) {
-        runService("nglGetBufferParameteri64v", () -> GlCoreFunctions.nglGetBufferParameteri64v(target, pname, params));
+        enter("nglGetBufferParameteri64v");
+        try {
+            GlCoreFunctions.nglGetBufferParameteri64v(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetBufferParameteri64v", failure);
+            throw failure;
+        }
     }
 
     public static void glGetBufferParameteri64v(int target, int pname, java.nio.LongBuffer params) {
-        runService("glGetBufferParameteri64v", () -> GlCoreFunctions.glGetBufferParameteri64v(target, pname, params));
+        enter("glGetBufferParameteri64v");
+        try {
+            GlCoreFunctions.glGetBufferParameteri64v(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetBufferParameteri64v", failure);
+            throw failure;
+        }
     }
 
     public static void glGetBufferParameteri64v(int target, int pname, long[] params) {
-        runService("glGetBufferParameteri64v", () -> GlCoreFunctions.glGetBufferParameteri64v(target, pname, params));
+        enter("glGetBufferParameteri64v");
+        try {
+            GlCoreFunctions.glGetBufferParameteri64v(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetBufferParameteri64v", failure);
+            throw failure;
+        }
     }
 
     public static long glGetBufferParameteri64(int target, int pname) {
-        return callService("glGetBufferParameteri64", () -> GlCoreFunctions.glGetBufferParameteri64(target, pname));
+        enter("glGetBufferParameteri64");
+        try {
+            return GlCoreFunctions.glGetBufferParameteri64(target, pname);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetBufferParameteri64", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetBufferPointerv(int target, int pname, long params) {
-        runService("nglGetBufferPointerv", () -> GlCoreFunctions.nglGetBufferPointerv(target, pname, params));
+        enter("nglGetBufferPointerv");
+        try {
+            GlCoreFunctions.nglGetBufferPointerv(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetBufferPointerv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetBufferPointerv(int target, int pname, org.lwjgl.PointerBuffer params) {
-        runService("glGetBufferPointerv", () -> GlCoreFunctions.glGetBufferPointerv(target, pname, params));
+        enter("glGetBufferPointerv");
+        try {
+            GlCoreFunctions.glGetBufferPointerv(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetBufferPointerv", failure);
+            throw failure;
+        }
     }
 
     public static long glGetBufferPointer(int target, int pname) {
-        return callService("glGetBufferPointer", () -> GlCoreFunctions.glGetBufferPointer(target, pname));
+        enter("glGetBufferPointer");
+        try {
+            return GlCoreFunctions.glGetBufferPointer(target, pname);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetBufferPointer", failure);
+            throw failure;
+        }
     }
 
     public static int glGenFramebuffers() {
-        return callService("glGenFramebuffers", () -> GlCoreFunctions.glGenFramebuffers());
+        enter("glGenFramebuffers");
+        try {
+            return GlCoreFunctions.glGenFramebuffers();
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGenFramebuffers", failure);
+            throw failure;
+        }
     }
 
     public static void glGenFramebuffers(java.nio.IntBuffer names) {
-        runService("glGenFramebuffers", () -> GlCoreFunctions.glGenFramebuffers(names));
+        enter("glGenFramebuffers");
+        try {
+            GlCoreFunctions.glGenFramebuffers(names);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGenFramebuffers", failure);
+            throw failure;
+        }
     }
 
     public static void glGenFramebuffers(int[] names) {
-        runService("glGenFramebuffers", () -> GlCoreFunctions.glGenFramebuffers(names));
+        enter("glGenFramebuffers");
+        try {
+            GlCoreFunctions.glGenFramebuffers(names);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGenFramebuffers", failure);
+            throw failure;
+        }
     }
 
     public static void nglGenFramebuffers(int count, long names) {
-        runService("nglGenFramebuffers", () -> GlCoreFunctions.nglGenFramebuffers(count, names));
+        enter("nglGenFramebuffers");
+        try {
+            GlCoreFunctions.nglGenFramebuffers(count, names);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGenFramebuffers", failure);
+            throw failure;
+        }
     }
 
     public static void glDeleteFramebuffers(int name) {
-        runService("glDeleteFramebuffers", () -> GlCoreFunctions.glDeleteFramebuffers(name));
+        enter("glDeleteFramebuffers");
+        try {
+            GlCoreFunctions.glDeleteFramebuffers(name);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDeleteFramebuffers", failure);
+            throw failure;
+        }
     }
 
     public static void glDeleteFramebuffers(java.nio.IntBuffer names) {
-        runService("glDeleteFramebuffers", () -> GlCoreFunctions.glDeleteFramebuffers(names));
+        enter("glDeleteFramebuffers");
+        try {
+            GlCoreFunctions.glDeleteFramebuffers(names);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDeleteFramebuffers", failure);
+            throw failure;
+        }
     }
 
     public static void glDeleteFramebuffers(int[] names) {
-        runService("glDeleteFramebuffers", () -> GlCoreFunctions.glDeleteFramebuffers(names));
+        enter("glDeleteFramebuffers");
+        try {
+            GlCoreFunctions.glDeleteFramebuffers(names);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDeleteFramebuffers", failure);
+            throw failure;
+        }
     }
 
     public static void nglDeleteFramebuffers(int count, long names) {
-        runService("nglDeleteFramebuffers", () -> GlCoreFunctions.nglDeleteFramebuffers(count, names));
+        enter("nglDeleteFramebuffers");
+        try {
+            GlCoreFunctions.nglDeleteFramebuffers(count, names);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglDeleteFramebuffers", failure);
+            throw failure;
+        }
     }
 
     public static boolean glIsFramebuffer(int name) {
-        return callService("glIsFramebuffer", () -> GlCoreFunctions.glIsFramebuffer(name));
+        enter("glIsFramebuffer");
+        try {
+            return GlCoreFunctions.glIsFramebuffer(name);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glIsFramebuffer", failure);
+            throw failure;
+        }
     }
 
     public static int glGenRenderbuffers() {
-        return callService("glGenRenderbuffers", () -> GlCoreFunctions.glGenRenderbuffers());
+        enter("glGenRenderbuffers");
+        try {
+            return GlCoreFunctions.glGenRenderbuffers();
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGenRenderbuffers", failure);
+            throw failure;
+        }
     }
 
     public static void glGenRenderbuffers(java.nio.IntBuffer names) {
-        runService("glGenRenderbuffers", () -> GlCoreFunctions.glGenRenderbuffers(names));
+        enter("glGenRenderbuffers");
+        try {
+            GlCoreFunctions.glGenRenderbuffers(names);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGenRenderbuffers", failure);
+            throw failure;
+        }
     }
 
     public static void glGenRenderbuffers(int[] names) {
-        runService("glGenRenderbuffers", () -> GlCoreFunctions.glGenRenderbuffers(names));
+        enter("glGenRenderbuffers");
+        try {
+            GlCoreFunctions.glGenRenderbuffers(names);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGenRenderbuffers", failure);
+            throw failure;
+        }
     }
 
     public static void nglGenRenderbuffers(int count, long names) {
-        runService("nglGenRenderbuffers", () -> GlCoreFunctions.nglGenRenderbuffers(count, names));
+        enter("nglGenRenderbuffers");
+        try {
+            GlCoreFunctions.nglGenRenderbuffers(count, names);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGenRenderbuffers", failure);
+            throw failure;
+        }
     }
 
     public static void glDeleteRenderbuffers(int name) {
-        runService("glDeleteRenderbuffers", () -> GlCoreFunctions.glDeleteRenderbuffers(name));
+        enter("glDeleteRenderbuffers");
+        try {
+            GlCoreFunctions.glDeleteRenderbuffers(name);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDeleteRenderbuffers", failure);
+            throw failure;
+        }
     }
 
     public static void glDeleteRenderbuffers(java.nio.IntBuffer names) {
-        runService("glDeleteRenderbuffers", () -> GlCoreFunctions.glDeleteRenderbuffers(names));
+        enter("glDeleteRenderbuffers");
+        try {
+            GlCoreFunctions.glDeleteRenderbuffers(names);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDeleteRenderbuffers", failure);
+            throw failure;
+        }
     }
 
     public static void glDeleteRenderbuffers(int[] names) {
-        runService("glDeleteRenderbuffers", () -> GlCoreFunctions.glDeleteRenderbuffers(names));
+        enter("glDeleteRenderbuffers");
+        try {
+            GlCoreFunctions.glDeleteRenderbuffers(names);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDeleteRenderbuffers", failure);
+            throw failure;
+        }
     }
 
     public static void nglDeleteRenderbuffers(int count, long names) {
-        runService("nglDeleteRenderbuffers", () -> GlCoreFunctions.nglDeleteRenderbuffers(count, names));
+        enter("nglDeleteRenderbuffers");
+        try {
+            GlCoreFunctions.nglDeleteRenderbuffers(count, names);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglDeleteRenderbuffers", failure);
+            throw failure;
+        }
     }
 
     public static boolean glIsRenderbuffer(int name) {
-        return callService("glIsRenderbuffer", () -> GlCoreFunctions.glIsRenderbuffer(name));
+        enter("glIsRenderbuffer");
+        try {
+            return GlCoreFunctions.glIsRenderbuffer(name);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glIsRenderbuffer", failure);
+            throw failure;
+        }
     }
 
     public static void glFramebufferTexture1D(int target, int attachment, int texTarget, int texture, int level) {
-        runService("glFramebufferTexture1D", () -> GlCoreFunctions.glFramebufferTexture1D(target, attachment, texTarget, texture, level));
+        enter("glFramebufferTexture1D");
+        try {
+            GlCoreFunctions.glFramebufferTexture1D(target, attachment, texTarget, texture, level);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glFramebufferTexture1D", failure);
+            throw failure;
+        }
     }
 
     public static void glFramebufferTexture2D(int target, int attachment, int texTarget, int texture, int level) {
-        runService("glFramebufferTexture2D", () -> GlCoreFunctions.glFramebufferTexture2D(target, attachment, texTarget, texture, level));
+        enter("glFramebufferTexture2D");
+        try {
+            GlCoreFunctions.glFramebufferTexture2D(target, attachment, texTarget, texture, level);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glFramebufferTexture2D", failure);
+            throw failure;
+        }
     }
 
     public static void glFramebufferTexture3D(int target, int attachment, int texTarget, int texture, int level, int zOffset) {
-        runService("glFramebufferTexture3D", () -> GlCoreFunctions.glFramebufferTexture3D(target, attachment, texTarget, texture, level, zOffset));
+        enter("glFramebufferTexture3D");
+        try {
+            GlCoreFunctions.glFramebufferTexture3D(target, attachment, texTarget, texture, level, zOffset);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glFramebufferTexture3D", failure);
+            throw failure;
+        }
     }
 
     public static void glFramebufferTextureLayer(int target, int attachment, int texture, int level, int layer) {
-        runService("glFramebufferTextureLayer", () -> GlCoreFunctions.glFramebufferTextureLayer(target, attachment, texture, level, layer));
+        enter("glFramebufferTextureLayer");
+        try {
+            GlCoreFunctions.glFramebufferTextureLayer(target, attachment, texture, level, layer);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glFramebufferTextureLayer", failure);
+            throw failure;
+        }
     }
 
     public static void glFramebufferTexture(int target, int attachment, int texture, int level) {
-        runService("glFramebufferTexture", () -> GlCoreFunctions.glFramebufferTexture(target, attachment, texture, level));
+        enter("glFramebufferTexture");
+        try {
+            GlCoreFunctions.glFramebufferTexture(target, attachment, texture, level);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glFramebufferTexture", failure);
+            throw failure;
+        }
     }
 
     public static void glFramebufferRenderbuffer(int target, int attachment, int renderbufferTarget, int renderbuffer) {
-        runService("glFramebufferRenderbuffer", () -> GlCoreFunctions.glFramebufferRenderbuffer(target, attachment, renderbufferTarget, renderbuffer));
+        enter("glFramebufferRenderbuffer");
+        try {
+            GlCoreFunctions.glFramebufferRenderbuffer(target, attachment, renderbufferTarget, renderbuffer);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glFramebufferRenderbuffer", failure);
+            throw failure;
+        }
     }
 
     public static void glBlitFramebuffer(int srcX0, int srcY0, int srcX1, int srcY1, int dstX0, int dstY0, int dstX1, int dstY1, int mask, int filter) {
-        runService("glBlitFramebuffer", () -> GlCoreFunctions.glBlitFramebuffer(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter));
+        enter("glBlitFramebuffer");
+        try {
+            GlCoreFunctions.glBlitFramebuffer(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBlitFramebuffer", failure);
+            throw failure;
+        }
     }
 
     public static void glBindRenderbuffer(int target, int renderbuffer) {
-        runService("glBindRenderbuffer", () -> GlCoreFunctions.glBindRenderbuffer(target, renderbuffer));
+        enter("glBindRenderbuffer");
+        try {
+            GlCoreFunctions.glBindRenderbuffer(target, renderbuffer);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBindRenderbuffer", failure);
+            throw failure;
+        }
     }
 
     public static void glRenderbufferStorage(int target, int internalFormat, int width, int height) {
-        runService("glRenderbufferStorage", () -> GlCoreFunctions.glRenderbufferStorage(target, internalFormat, width, height));
+        enter("glRenderbufferStorage");
+        try {
+            GlCoreFunctions.glRenderbufferStorage(target, internalFormat, width, height);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glRenderbufferStorage", failure);
+            throw failure;
+        }
     }
 
     public static void glRenderbufferStorageMultisample(int target, int samples, int internalFormat, int width, int height) {
-        runService("glRenderbufferStorageMultisample", () -> GlCoreFunctions.glRenderbufferStorageMultisample(target, samples, internalFormat, width, height));
+        enter("glRenderbufferStorageMultisample");
+        try {
+            GlCoreFunctions.glRenderbufferStorageMultisample(target, samples, internalFormat, width, height);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glRenderbufferStorageMultisample", failure);
+            throw failure;
+        }
     }
 
     public static void glClearBufferiv(int buffer, int drawbuffer, java.nio.IntBuffer values) {
-        runService("glClearBufferiv", () -> GlCoreFunctions.glClearBufferiv(buffer, drawbuffer, values));
+        enter("glClearBufferiv");
+        try {
+            GlCoreFunctions.glClearBufferiv(buffer, drawbuffer, values);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glClearBufferiv", failure);
+            throw failure;
+        }
     }
 
     public static void glClearBufferiv(int buffer, int drawbuffer, int[] values) {
-        runService("glClearBufferiv", () -> GlCoreFunctions.glClearBufferiv(buffer, drawbuffer, values));
+        enter("glClearBufferiv");
+        try {
+            GlCoreFunctions.glClearBufferiv(buffer, drawbuffer, values);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glClearBufferiv", failure);
+            throw failure;
+        }
     }
 
     public static void nglClearBufferiv(int buffer, int drawbuffer, long values) {
-        runService("nglClearBufferiv", () -> GlCoreFunctions.nglClearBufferiv(buffer, drawbuffer, values));
+        enter("nglClearBufferiv");
+        try {
+            GlCoreFunctions.nglClearBufferiv(buffer, drawbuffer, values);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglClearBufferiv", failure);
+            throw failure;
+        }
     }
 
     public static void glClearBufferuiv(int buffer, int drawbuffer, java.nio.IntBuffer values) {
-        runService("glClearBufferuiv", () -> GlCoreFunctions.glClearBufferuiv(buffer, drawbuffer, values));
+        enter("glClearBufferuiv");
+        try {
+            GlCoreFunctions.glClearBufferuiv(buffer, drawbuffer, values);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glClearBufferuiv", failure);
+            throw failure;
+        }
     }
 
     public static void glClearBufferuiv(int buffer, int drawbuffer, int[] values) {
-        runService("glClearBufferuiv", () -> GlCoreFunctions.glClearBufferuiv(buffer, drawbuffer, values));
+        enter("glClearBufferuiv");
+        try {
+            GlCoreFunctions.glClearBufferuiv(buffer, drawbuffer, values);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glClearBufferuiv", failure);
+            throw failure;
+        }
     }
 
     public static void nglClearBufferuiv(int buffer, int drawbuffer, long values) {
-        runService("nglClearBufferuiv", () -> GlCoreFunctions.nglClearBufferuiv(buffer, drawbuffer, values));
+        enter("nglClearBufferuiv");
+        try {
+            GlCoreFunctions.nglClearBufferuiv(buffer, drawbuffer, values);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglClearBufferuiv", failure);
+            throw failure;
+        }
     }
 
     public static void glClearBufferfv(int buffer, int drawbuffer, java.nio.FloatBuffer values) {
-        runService("glClearBufferfv", () -> GlCoreFunctions.glClearBufferfv(buffer, drawbuffer, values));
+        enter("glClearBufferfv");
+        try {
+            GlCoreFunctions.glClearBufferfv(buffer, drawbuffer, values);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glClearBufferfv", failure);
+            throw failure;
+        }
     }
 
     public static void glClearBufferfv(int buffer, int drawbuffer, float[] values) {
-        runService("glClearBufferfv", () -> GlCoreFunctions.glClearBufferfv(buffer, drawbuffer, values));
+        enter("glClearBufferfv");
+        try {
+            GlCoreFunctions.glClearBufferfv(buffer, drawbuffer, values);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glClearBufferfv", failure);
+            throw failure;
+        }
     }
 
     public static void nglClearBufferfv(int buffer, int drawbuffer, long values) {
-        runService("nglClearBufferfv", () -> GlCoreFunctions.nglClearBufferfv(buffer, drawbuffer, values));
+        enter("nglClearBufferfv");
+        try {
+            GlCoreFunctions.nglClearBufferfv(buffer, drawbuffer, values);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglClearBufferfv", failure);
+            throw failure;
+        }
     }
 
     public static void glClearBufferfi(int buffer, int drawbuffer, float depth, int stencil) {
-        runService("glClearBufferfi", () -> GlCoreFunctions.glClearBufferfi(buffer, drawbuffer, depth, stencil));
+        enter("glClearBufferfi");
+        try {
+            GlCoreFunctions.glClearBufferfi(buffer, drawbuffer, depth, stencil);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glClearBufferfi", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawBuffers(java.nio.IntBuffer buffers) {
-        runService("glDrawBuffers", () -> GlCoreFunctions.glDrawBuffers(buffers));
+        enter("glDrawBuffers");
+        try {
+            GlCoreFunctions.glDrawBuffers(buffers);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawBuffers", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawBuffers(int[] buffers) {
-        runService("glDrawBuffers", () -> GlCoreFunctions.glDrawBuffers(buffers));
+        enter("glDrawBuffers");
+        try {
+            GlCoreFunctions.glDrawBuffers(buffers);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawBuffers", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawBuffers(int buffer) {
-        runService("glDrawBuffers", () -> GlCoreFunctions.glDrawBuffers(buffer));
+        enter("glDrawBuffers");
+        try {
+            GlCoreFunctions.glDrawBuffers(buffer);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawBuffers", failure);
+            throw failure;
+        }
     }
 
     public static void nglDrawBuffers(int count, long buffers) {
-        runService("nglDrawBuffers", () -> GlCoreFunctions.nglDrawBuffers(count, buffers));
+        enter("nglDrawBuffers");
+        try {
+            GlCoreFunctions.nglDrawBuffers(count, buffers);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglDrawBuffers", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawBuffer(int buffer) {
-        runService("glDrawBuffer", () -> GlCoreFunctions.glDrawBuffer(buffer));
+        enter("glDrawBuffer");
+        try {
+            GlCoreFunctions.glDrawBuffer(buffer);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawBuffer", failure);
+            throw failure;
+        }
     }
 
     public static void glReadBuffer(int buffer) {
-        runService("glReadBuffer", () -> GlCoreFunctions.glReadBuffer(buffer));
+        enter("glReadBuffer");
+        try {
+            GlCoreFunctions.glReadBuffer(buffer);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glReadBuffer", failure);
+            throw failure;
+        }
     }
 
     public static void glColorMaski(int index, boolean red, boolean green, boolean blue, boolean alpha) {
-        runService("glColorMaski", () -> GlCoreFunctions.glColorMaski(index, red, green, blue, alpha));
+        enter("glColorMaski");
+        try {
+            GlCoreFunctions.glColorMaski(index, red, green, blue, alpha);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glColorMaski", failure);
+            throw failure;
+        }
     }
 
     public static void glEnablei(int cap, int index) {
-        runService("glEnablei", () -> GlCoreFunctions.glEnablei(cap, index));
+        enter("glEnablei");
+        try {
+            GlCoreFunctions.glEnablei(cap, index);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glEnablei", failure);
+            throw failure;
+        }
     }
 
     public static void glDisablei(int cap, int index) {
-        runService("glDisablei", () -> GlCoreFunctions.glDisablei(cap, index));
+        enter("glDisablei");
+        try {
+            GlCoreFunctions.glDisablei(cap, index);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDisablei", failure);
+            throw failure;
+        }
     }
 
     public static boolean glIsEnabledi(int cap, int index) {
-        return callService("glIsEnabledi", () -> GlCoreFunctions.glIsEnabledi(cap, index));
+        enter("glIsEnabledi");
+        try {
+            return GlCoreFunctions.glIsEnabledi(cap, index);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glIsEnabledi", failure);
+            throw failure;
+        }
     }
 
     public static int glGetFramebufferAttachmentParameteri(int target, int attachment, int pname) {
-        return callService("glGetFramebufferAttachmentParameteri", () -> GlCoreFunctions.glGetFramebufferAttachmentParameteri(target, attachment, pname));
+        enter("glGetFramebufferAttachmentParameteri");
+        try {
+            return GlCoreFunctions.glGetFramebufferAttachmentParameteri(target, attachment, pname);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetFramebufferAttachmentParameteri", failure);
+            throw failure;
+        }
     }
 
     public static void glGetFramebufferAttachmentParameteriv(int target, int attachment, int pname, java.nio.IntBuffer values) {
-        runService("glGetFramebufferAttachmentParameteriv", () -> GlCoreFunctions.glGetFramebufferAttachmentParameteriv(target, attachment, pname, values));
+        enter("glGetFramebufferAttachmentParameteriv");
+        try {
+            GlCoreFunctions.glGetFramebufferAttachmentParameteriv(target, attachment, pname, values);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetFramebufferAttachmentParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetFramebufferAttachmentParameteriv(int target, int attachment, int pname, int[] values) {
-        runService("glGetFramebufferAttachmentParameteriv", () -> GlCoreFunctions.glGetFramebufferAttachmentParameteriv(target, attachment, pname, values));
+        enter("glGetFramebufferAttachmentParameteriv");
+        try {
+            GlCoreFunctions.glGetFramebufferAttachmentParameteriv(target, attachment, pname, values);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetFramebufferAttachmentParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetFramebufferAttachmentParameteriv(int target, int attachment, int pname, long values) {
-        runService("nglGetFramebufferAttachmentParameteriv", () -> GlCoreFunctions.nglGetFramebufferAttachmentParameteriv(target, attachment, pname, values));
+        enter("nglGetFramebufferAttachmentParameteriv");
+        try {
+            GlCoreFunctions.nglGetFramebufferAttachmentParameteriv(target, attachment, pname, values);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetFramebufferAttachmentParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static int glGetRenderbufferParameteri(int target, int pname) {
-        return callService("glGetRenderbufferParameteri", () -> GlCoreFunctions.glGetRenderbufferParameteri(target, pname));
+        enter("glGetRenderbufferParameteri");
+        try {
+            return GlCoreFunctions.glGetRenderbufferParameteri(target, pname);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetRenderbufferParameteri", failure);
+            throw failure;
+        }
     }
 
     public static void glGetRenderbufferParameteriv(int target, int pname, java.nio.IntBuffer values) {
-        runService("glGetRenderbufferParameteriv", () -> GlCoreFunctions.glGetRenderbufferParameteriv(target, pname, values));
+        enter("glGetRenderbufferParameteriv");
+        try {
+            GlCoreFunctions.glGetRenderbufferParameteriv(target, pname, values);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetRenderbufferParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetRenderbufferParameteriv(int target, int pname, int[] values) {
-        runService("glGetRenderbufferParameteriv", () -> GlCoreFunctions.glGetRenderbufferParameteriv(target, pname, values));
+        enter("glGetRenderbufferParameteriv");
+        try {
+            GlCoreFunctions.glGetRenderbufferParameteriv(target, pname, values);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetRenderbufferParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetRenderbufferParameteriv(int target, int pname, long values) {
-        runService("nglGetRenderbufferParameteriv", () -> GlCoreFunctions.nglGetRenderbufferParameteriv(target, pname, values));
+        enter("nglGetRenderbufferParameteriv");
+        try {
+            GlCoreFunctions.nglGetRenderbufferParameteriv(target, pname, values);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetRenderbufferParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static void glBindFragDataLocation(int program, int color, java.nio.ByteBuffer name) {
-        runService("glBindFragDataLocation", () -> GlCoreFunctions.glBindFragDataLocation(program, color, name));
+        enter("glBindFragDataLocation");
+        try {
+            GlCoreFunctions.glBindFragDataLocation(program, color, name);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBindFragDataLocation", failure);
+            throw failure;
+        }
     }
 
     public static int glGetFragDataLocation(int program, java.nio.ByteBuffer name) {
-        return callService("glGetFragDataLocation", () -> GlCoreFunctions.glGetFragDataLocation(program, name));
+        enter("glGetFragDataLocation");
+        try {
+            return GlCoreFunctions.glGetFragDataLocation(program, name);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetFragDataLocation", failure);
+            throw failure;
+        }
     }
 
     public static void glBindFragDataLocation(int program, int color, CharSequence name) {
-        runService("glBindFragDataLocation", () -> GlCoreFunctions.glBindFragDataLocation(program, color, name));
+        enter("glBindFragDataLocation");
+        try {
+            GlCoreFunctions.glBindFragDataLocation(program, color, name);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBindFragDataLocation", failure);
+            throw failure;
+        }
     }
 
     public static int glGetFragDataLocation(int program, CharSequence name) {
-        return callService("glGetFragDataLocation", () -> GlCoreFunctions.glGetFragDataLocation(program, name));
+        enter("glGetFragDataLocation");
+        try {
+            return GlCoreFunctions.glGetFragDataLocation(program, name);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetFragDataLocation", failure);
+            throw failure;
+        }
     }
 
     public static void nglBindFragDataLocation(int program, int color, long name) {
-        runService("nglBindFragDataLocation", () -> GlCoreFunctions.nglBindFragDataLocation(program, color, name));
+        enter("nglBindFragDataLocation");
+        try {
+            GlCoreFunctions.nglBindFragDataLocation(program, color, name);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglBindFragDataLocation", failure);
+            throw failure;
+        }
     }
 
     public static int nglGetFragDataLocation(int program, long name) {
-        return callService("nglGetFragDataLocation", () -> GlCoreFunctions.nglGetFragDataLocation(program, name));
+        enter("nglGetFragDataLocation");
+        try {
+            return GlCoreFunctions.nglGetFragDataLocation(program, name);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetFragDataLocation", failure);
+            throw failure;
+        }
     }
 
     public static void glBindFragDataLocationIndexed(int program, int colorNumber, int index, java.nio.ByteBuffer name) {
-        runService("glBindFragDataLocationIndexed", () -> GlCoreFunctions.glBindFragDataLocationIndexed(program, colorNumber, index, name));
+        enter("glBindFragDataLocationIndexed");
+        try {
+            GlCoreFunctions.glBindFragDataLocationIndexed(program, colorNumber, index, name);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBindFragDataLocationIndexed", failure);
+            throw failure;
+        }
     }
 
     public static void glBindFragDataLocationIndexed(int program, int colorNumber, int index, CharSequence name) {
-        runService("glBindFragDataLocationIndexed", () -> GlCoreFunctions.glBindFragDataLocationIndexed(program, colorNumber, index, name));
+        enter("glBindFragDataLocationIndexed");
+        try {
+            GlCoreFunctions.glBindFragDataLocationIndexed(program, colorNumber, index, name);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBindFragDataLocationIndexed", failure);
+            throw failure;
+        }
     }
 
     public static void nglBindFragDataLocationIndexed(int program, int colorNumber, int index, long name) {
-        runService("nglBindFragDataLocationIndexed", () -> GlCoreFunctions.nglBindFragDataLocationIndexed(program, colorNumber, index, name));
+        enter("nglBindFragDataLocationIndexed");
+        try {
+            GlCoreFunctions.nglBindFragDataLocationIndexed(program, colorNumber, index, name);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglBindFragDataLocationIndexed", failure);
+            throw failure;
+        }
     }
 
     public static int glGetFragDataIndex(int program, java.nio.ByteBuffer name) {
-        return callService("glGetFragDataIndex", () -> GlCoreFunctions.glGetFragDataIndex(program, name));
+        enter("glGetFragDataIndex");
+        try {
+            return GlCoreFunctions.glGetFragDataIndex(program, name);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetFragDataIndex", failure);
+            throw failure;
+        }
     }
 
     public static int glGetFragDataIndex(int program, CharSequence name) {
-        return callService("glGetFragDataIndex", () -> GlCoreFunctions.glGetFragDataIndex(program, name));
+        enter("glGetFragDataIndex");
+        try {
+            return GlCoreFunctions.glGetFragDataIndex(program, name);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetFragDataIndex", failure);
+            throw failure;
+        }
     }
 
     public static int nglGetFragDataIndex(int program, long name) {
-        return callService("nglGetFragDataIndex", () -> GlCoreFunctions.nglGetFragDataIndex(program, name));
+        enter("nglGetFragDataIndex");
+        try {
+            return GlCoreFunctions.nglGetFragDataIndex(program, name);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetFragDataIndex", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib1f(int p0, float p1) {
-        runService("glVertexAttrib1f", () -> GlCoreFunctions.glVertexAttrib1f(p0, p1));
+        enter("glVertexAttrib1f");
+        try {
+            GlCoreFunctions.glVertexAttrib1f(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib1f", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib1s(int p0, short p1) {
-        runService("glVertexAttrib1s", () -> GlCoreFunctions.glVertexAttrib1s(p0, p1));
+        enter("glVertexAttrib1s");
+        try {
+            GlCoreFunctions.glVertexAttrib1s(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib1s", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib1d(int p0, double p1) {
-        runService("glVertexAttrib1d", () -> GlCoreFunctions.glVertexAttrib1d(p0, p1));
+        enter("glVertexAttrib1d");
+        try {
+            GlCoreFunctions.glVertexAttrib1d(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib1d", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib2f(int p0, float p1, float p2) {
-        runService("glVertexAttrib2f", () -> GlCoreFunctions.glVertexAttrib2f(p0, p1, p2));
+        enter("glVertexAttrib2f");
+        try {
+            GlCoreFunctions.glVertexAttrib2f(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib2f", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib2s(int p0, short p1, short p2) {
-        runService("glVertexAttrib2s", () -> GlCoreFunctions.glVertexAttrib2s(p0, p1, p2));
+        enter("glVertexAttrib2s");
+        try {
+            GlCoreFunctions.glVertexAttrib2s(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib2s", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib2d(int p0, double p1, double p2) {
-        runService("glVertexAttrib2d", () -> GlCoreFunctions.glVertexAttrib2d(p0, p1, p2));
+        enter("glVertexAttrib2d");
+        try {
+            GlCoreFunctions.glVertexAttrib2d(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib2d", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib3f(int p0, float p1, float p2, float p3) {
-        runService("glVertexAttrib3f", () -> GlCoreFunctions.glVertexAttrib3f(p0, p1, p2, p3));
+        enter("glVertexAttrib3f");
+        try {
+            GlCoreFunctions.glVertexAttrib3f(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib3f", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib3s(int p0, short p1, short p2, short p3) {
-        runService("glVertexAttrib3s", () -> GlCoreFunctions.glVertexAttrib3s(p0, p1, p2, p3));
+        enter("glVertexAttrib3s");
+        try {
+            GlCoreFunctions.glVertexAttrib3s(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib3s", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib3d(int p0, double p1, double p2, double p3) {
-        runService("glVertexAttrib3d", () -> GlCoreFunctions.glVertexAttrib3d(p0, p1, p2, p3));
+        enter("glVertexAttrib3d");
+        try {
+            GlCoreFunctions.glVertexAttrib3d(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib3d", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib4f(int p0, float p1, float p2, float p3, float p4) {
-        runService("glVertexAttrib4f", () -> GlCoreFunctions.glVertexAttrib4f(p0, p1, p2, p3, p4));
+        enter("glVertexAttrib4f");
+        try {
+            GlCoreFunctions.glVertexAttrib4f(p0, p1, p2, p3, p4);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib4f", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib4s(int p0, short p1, short p2, short p3, short p4) {
-        runService("glVertexAttrib4s", () -> GlCoreFunctions.glVertexAttrib4s(p0, p1, p2, p3, p4));
+        enter("glVertexAttrib4s");
+        try {
+            GlCoreFunctions.glVertexAttrib4s(p0, p1, p2, p3, p4);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib4s", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib4d(int p0, double p1, double p2, double p3, double p4) {
-        runService("glVertexAttrib4d", () -> GlCoreFunctions.glVertexAttrib4d(p0, p1, p2, p3, p4));
+        enter("glVertexAttrib4d");
+        try {
+            GlCoreFunctions.glVertexAttrib4d(p0, p1, p2, p3, p4);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib4d", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib4Nub(int p0, byte p1, byte p2, byte p3, byte p4) {
-        runService("glVertexAttrib4Nub", () -> GlCoreFunctions.glVertexAttrib4Nub(p0, p1, p2, p3, p4));
+        enter("glVertexAttrib4Nub");
+        try {
+            GlCoreFunctions.glVertexAttrib4Nub(p0, p1, p2, p3, p4);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib4Nub", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttrib1fv(int p0, long p1) {
-        runService("nglVertexAttrib1fv", () -> GlCoreFunctions.nglVertexAttrib1fv(p0, p1));
+        enter("nglVertexAttrib1fv");
+        try {
+            GlCoreFunctions.nglVertexAttrib1fv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttrib1fv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib1fv(int p0, java.nio.FloatBuffer p1) {
-        runService("glVertexAttrib1fv", () -> GlCoreFunctions.glVertexAttrib1fv(p0, p1));
+        enter("glVertexAttrib1fv");
+        try {
+            GlCoreFunctions.glVertexAttrib1fv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib1fv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttrib1sv(int p0, long p1) {
-        runService("nglVertexAttrib1sv", () -> GlCoreFunctions.nglVertexAttrib1sv(p0, p1));
+        enter("nglVertexAttrib1sv");
+        try {
+            GlCoreFunctions.nglVertexAttrib1sv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttrib1sv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib1sv(int p0, java.nio.ShortBuffer p1) {
-        runService("glVertexAttrib1sv", () -> GlCoreFunctions.glVertexAttrib1sv(p0, p1));
+        enter("glVertexAttrib1sv");
+        try {
+            GlCoreFunctions.glVertexAttrib1sv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib1sv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttrib1dv(int p0, long p1) {
-        runService("nglVertexAttrib1dv", () -> GlCoreFunctions.nglVertexAttrib1dv(p0, p1));
+        enter("nglVertexAttrib1dv");
+        try {
+            GlCoreFunctions.nglVertexAttrib1dv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttrib1dv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib1dv(int p0, java.nio.DoubleBuffer p1) {
-        runService("glVertexAttrib1dv", () -> GlCoreFunctions.glVertexAttrib1dv(p0, p1));
+        enter("glVertexAttrib1dv");
+        try {
+            GlCoreFunctions.glVertexAttrib1dv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib1dv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttrib2fv(int p0, long p1) {
-        runService("nglVertexAttrib2fv", () -> GlCoreFunctions.nglVertexAttrib2fv(p0, p1));
+        enter("nglVertexAttrib2fv");
+        try {
+            GlCoreFunctions.nglVertexAttrib2fv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttrib2fv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib2fv(int p0, java.nio.FloatBuffer p1) {
-        runService("glVertexAttrib2fv", () -> GlCoreFunctions.glVertexAttrib2fv(p0, p1));
+        enter("glVertexAttrib2fv");
+        try {
+            GlCoreFunctions.glVertexAttrib2fv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib2fv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttrib2sv(int p0, long p1) {
-        runService("nglVertexAttrib2sv", () -> GlCoreFunctions.nglVertexAttrib2sv(p0, p1));
+        enter("nglVertexAttrib2sv");
+        try {
+            GlCoreFunctions.nglVertexAttrib2sv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttrib2sv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib2sv(int p0, java.nio.ShortBuffer p1) {
-        runService("glVertexAttrib2sv", () -> GlCoreFunctions.glVertexAttrib2sv(p0, p1));
+        enter("glVertexAttrib2sv");
+        try {
+            GlCoreFunctions.glVertexAttrib2sv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib2sv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttrib2dv(int p0, long p1) {
-        runService("nglVertexAttrib2dv", () -> GlCoreFunctions.nglVertexAttrib2dv(p0, p1));
+        enter("nglVertexAttrib2dv");
+        try {
+            GlCoreFunctions.nglVertexAttrib2dv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttrib2dv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib2dv(int p0, java.nio.DoubleBuffer p1) {
-        runService("glVertexAttrib2dv", () -> GlCoreFunctions.glVertexAttrib2dv(p0, p1));
+        enter("glVertexAttrib2dv");
+        try {
+            GlCoreFunctions.glVertexAttrib2dv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib2dv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttrib3fv(int p0, long p1) {
-        runService("nglVertexAttrib3fv", () -> GlCoreFunctions.nglVertexAttrib3fv(p0, p1));
+        enter("nglVertexAttrib3fv");
+        try {
+            GlCoreFunctions.nglVertexAttrib3fv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttrib3fv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib3fv(int p0, java.nio.FloatBuffer p1) {
-        runService("glVertexAttrib3fv", () -> GlCoreFunctions.glVertexAttrib3fv(p0, p1));
+        enter("glVertexAttrib3fv");
+        try {
+            GlCoreFunctions.glVertexAttrib3fv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib3fv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttrib3sv(int p0, long p1) {
-        runService("nglVertexAttrib3sv", () -> GlCoreFunctions.nglVertexAttrib3sv(p0, p1));
+        enter("nglVertexAttrib3sv");
+        try {
+            GlCoreFunctions.nglVertexAttrib3sv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttrib3sv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib3sv(int p0, java.nio.ShortBuffer p1) {
-        runService("glVertexAttrib3sv", () -> GlCoreFunctions.glVertexAttrib3sv(p0, p1));
+        enter("glVertexAttrib3sv");
+        try {
+            GlCoreFunctions.glVertexAttrib3sv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib3sv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttrib3dv(int p0, long p1) {
-        runService("nglVertexAttrib3dv", () -> GlCoreFunctions.nglVertexAttrib3dv(p0, p1));
+        enter("nglVertexAttrib3dv");
+        try {
+            GlCoreFunctions.nglVertexAttrib3dv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttrib3dv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib3dv(int p0, java.nio.DoubleBuffer p1) {
-        runService("glVertexAttrib3dv", () -> GlCoreFunctions.glVertexAttrib3dv(p0, p1));
+        enter("glVertexAttrib3dv");
+        try {
+            GlCoreFunctions.glVertexAttrib3dv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib3dv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttrib4fv(int p0, long p1) {
-        runService("nglVertexAttrib4fv", () -> GlCoreFunctions.nglVertexAttrib4fv(p0, p1));
+        enter("nglVertexAttrib4fv");
+        try {
+            GlCoreFunctions.nglVertexAttrib4fv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttrib4fv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib4fv(int p0, java.nio.FloatBuffer p1) {
-        runService("glVertexAttrib4fv", () -> GlCoreFunctions.glVertexAttrib4fv(p0, p1));
+        enter("glVertexAttrib4fv");
+        try {
+            GlCoreFunctions.glVertexAttrib4fv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib4fv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttrib4sv(int p0, long p1) {
-        runService("nglVertexAttrib4sv", () -> GlCoreFunctions.nglVertexAttrib4sv(p0, p1));
+        enter("nglVertexAttrib4sv");
+        try {
+            GlCoreFunctions.nglVertexAttrib4sv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttrib4sv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib4sv(int p0, java.nio.ShortBuffer p1) {
-        runService("glVertexAttrib4sv", () -> GlCoreFunctions.glVertexAttrib4sv(p0, p1));
+        enter("glVertexAttrib4sv");
+        try {
+            GlCoreFunctions.glVertexAttrib4sv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib4sv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttrib4dv(int p0, long p1) {
-        runService("nglVertexAttrib4dv", () -> GlCoreFunctions.nglVertexAttrib4dv(p0, p1));
+        enter("nglVertexAttrib4dv");
+        try {
+            GlCoreFunctions.nglVertexAttrib4dv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttrib4dv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib4dv(int p0, java.nio.DoubleBuffer p1) {
-        runService("glVertexAttrib4dv", () -> GlCoreFunctions.glVertexAttrib4dv(p0, p1));
+        enter("glVertexAttrib4dv");
+        try {
+            GlCoreFunctions.glVertexAttrib4dv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib4dv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttrib4iv(int p0, long p1) {
-        runService("nglVertexAttrib4iv", () -> GlCoreFunctions.nglVertexAttrib4iv(p0, p1));
+        enter("nglVertexAttrib4iv");
+        try {
+            GlCoreFunctions.nglVertexAttrib4iv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttrib4iv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib4iv(int p0, java.nio.IntBuffer p1) {
-        runService("glVertexAttrib4iv", () -> GlCoreFunctions.glVertexAttrib4iv(p0, p1));
+        enter("glVertexAttrib4iv");
+        try {
+            GlCoreFunctions.glVertexAttrib4iv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib4iv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttrib4bv(int p0, long p1) {
-        runService("nglVertexAttrib4bv", () -> GlCoreFunctions.nglVertexAttrib4bv(p0, p1));
+        enter("nglVertexAttrib4bv");
+        try {
+            GlCoreFunctions.nglVertexAttrib4bv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttrib4bv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib4bv(int p0, java.nio.ByteBuffer p1) {
-        runService("glVertexAttrib4bv", () -> GlCoreFunctions.glVertexAttrib4bv(p0, p1));
+        enter("glVertexAttrib4bv");
+        try {
+            GlCoreFunctions.glVertexAttrib4bv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib4bv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttrib4ubv(int p0, long p1) {
-        runService("nglVertexAttrib4ubv", () -> GlCoreFunctions.nglVertexAttrib4ubv(p0, p1));
+        enter("nglVertexAttrib4ubv");
+        try {
+            GlCoreFunctions.nglVertexAttrib4ubv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttrib4ubv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib4ubv(int p0, java.nio.ByteBuffer p1) {
-        runService("glVertexAttrib4ubv", () -> GlCoreFunctions.glVertexAttrib4ubv(p0, p1));
+        enter("glVertexAttrib4ubv");
+        try {
+            GlCoreFunctions.glVertexAttrib4ubv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib4ubv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttrib4usv(int p0, long p1) {
-        runService("nglVertexAttrib4usv", () -> GlCoreFunctions.nglVertexAttrib4usv(p0, p1));
+        enter("nglVertexAttrib4usv");
+        try {
+            GlCoreFunctions.nglVertexAttrib4usv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttrib4usv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib4usv(int p0, java.nio.ShortBuffer p1) {
-        runService("glVertexAttrib4usv", () -> GlCoreFunctions.glVertexAttrib4usv(p0, p1));
+        enter("glVertexAttrib4usv");
+        try {
+            GlCoreFunctions.glVertexAttrib4usv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib4usv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttrib4uiv(int p0, long p1) {
-        runService("nglVertexAttrib4uiv", () -> GlCoreFunctions.nglVertexAttrib4uiv(p0, p1));
+        enter("nglVertexAttrib4uiv");
+        try {
+            GlCoreFunctions.nglVertexAttrib4uiv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttrib4uiv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib4uiv(int p0, java.nio.IntBuffer p1) {
-        runService("glVertexAttrib4uiv", () -> GlCoreFunctions.glVertexAttrib4uiv(p0, p1));
+        enter("glVertexAttrib4uiv");
+        try {
+            GlCoreFunctions.glVertexAttrib4uiv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib4uiv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttrib4Nbv(int p0, long p1) {
-        runService("nglVertexAttrib4Nbv", () -> GlCoreFunctions.nglVertexAttrib4Nbv(p0, p1));
+        enter("nglVertexAttrib4Nbv");
+        try {
+            GlCoreFunctions.nglVertexAttrib4Nbv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttrib4Nbv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib4Nbv(int p0, java.nio.ByteBuffer p1) {
-        runService("glVertexAttrib4Nbv", () -> GlCoreFunctions.glVertexAttrib4Nbv(p0, p1));
+        enter("glVertexAttrib4Nbv");
+        try {
+            GlCoreFunctions.glVertexAttrib4Nbv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib4Nbv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttrib4Nsv(int p0, long p1) {
-        runService("nglVertexAttrib4Nsv", () -> GlCoreFunctions.nglVertexAttrib4Nsv(p0, p1));
+        enter("nglVertexAttrib4Nsv");
+        try {
+            GlCoreFunctions.nglVertexAttrib4Nsv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttrib4Nsv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib4Nsv(int p0, java.nio.ShortBuffer p1) {
-        runService("glVertexAttrib4Nsv", () -> GlCoreFunctions.glVertexAttrib4Nsv(p0, p1));
+        enter("glVertexAttrib4Nsv");
+        try {
+            GlCoreFunctions.glVertexAttrib4Nsv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib4Nsv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttrib4Niv(int p0, long p1) {
-        runService("nglVertexAttrib4Niv", () -> GlCoreFunctions.nglVertexAttrib4Niv(p0, p1));
+        enter("nglVertexAttrib4Niv");
+        try {
+            GlCoreFunctions.nglVertexAttrib4Niv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttrib4Niv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib4Niv(int p0, java.nio.IntBuffer p1) {
-        runService("glVertexAttrib4Niv", () -> GlCoreFunctions.glVertexAttrib4Niv(p0, p1));
+        enter("glVertexAttrib4Niv");
+        try {
+            GlCoreFunctions.glVertexAttrib4Niv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib4Niv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttrib4Nubv(int p0, long p1) {
-        runService("nglVertexAttrib4Nubv", () -> GlCoreFunctions.nglVertexAttrib4Nubv(p0, p1));
+        enter("nglVertexAttrib4Nubv");
+        try {
+            GlCoreFunctions.nglVertexAttrib4Nubv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttrib4Nubv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib4Nubv(int p0, java.nio.ByteBuffer p1) {
-        runService("glVertexAttrib4Nubv", () -> GlCoreFunctions.glVertexAttrib4Nubv(p0, p1));
+        enter("glVertexAttrib4Nubv");
+        try {
+            GlCoreFunctions.glVertexAttrib4Nubv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib4Nubv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttrib4Nusv(int p0, long p1) {
-        runService("nglVertexAttrib4Nusv", () -> GlCoreFunctions.nglVertexAttrib4Nusv(p0, p1));
+        enter("nglVertexAttrib4Nusv");
+        try {
+            GlCoreFunctions.nglVertexAttrib4Nusv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttrib4Nusv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib4Nusv(int p0, java.nio.ShortBuffer p1) {
-        runService("glVertexAttrib4Nusv", () -> GlCoreFunctions.glVertexAttrib4Nusv(p0, p1));
+        enter("glVertexAttrib4Nusv");
+        try {
+            GlCoreFunctions.glVertexAttrib4Nusv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib4Nusv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttrib4Nuiv(int p0, long p1) {
-        runService("nglVertexAttrib4Nuiv", () -> GlCoreFunctions.nglVertexAttrib4Nuiv(p0, p1));
+        enter("nglVertexAttrib4Nuiv");
+        try {
+            GlCoreFunctions.nglVertexAttrib4Nuiv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttrib4Nuiv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib4Nuiv(int p0, java.nio.IntBuffer p1) {
-        runService("glVertexAttrib4Nuiv", () -> GlCoreFunctions.glVertexAttrib4Nuiv(p0, p1));
+        enter("glVertexAttrib4Nuiv");
+        try {
+            GlCoreFunctions.glVertexAttrib4Nuiv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib4Nuiv", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetVertexAttribiv(int p0, int p1, long p2) {
-        runService("nglGetVertexAttribiv", () -> GlCoreFunctions.nglGetVertexAttribiv(p0, p1, p2));
+        enter("nglGetVertexAttribiv");
+        try {
+            GlCoreFunctions.nglGetVertexAttribiv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetVertexAttribiv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetVertexAttribiv(int p0, int p1, java.nio.IntBuffer p2) {
-        runService("glGetVertexAttribiv", () -> GlCoreFunctions.glGetVertexAttribiv(p0, p1, p2));
+        enter("glGetVertexAttribiv");
+        try {
+            GlCoreFunctions.glGetVertexAttribiv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetVertexAttribiv", failure);
+            throw failure;
+        }
     }
 
     public static int glGetVertexAttribi(int p0, int p1) {
-        return callService("glGetVertexAttribi", () -> GlCoreFunctions.glGetVertexAttribi(p0, p1));
+        enter("glGetVertexAttribi");
+        try {
+            return GlCoreFunctions.glGetVertexAttribi(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetVertexAttribi", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetVertexAttribfv(int p0, int p1, long p2) {
-        runService("nglGetVertexAttribfv", () -> GlCoreFunctions.nglGetVertexAttribfv(p0, p1, p2));
+        enter("nglGetVertexAttribfv");
+        try {
+            GlCoreFunctions.nglGetVertexAttribfv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetVertexAttribfv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetVertexAttribfv(int p0, int p1, java.nio.FloatBuffer p2) {
-        runService("glGetVertexAttribfv", () -> GlCoreFunctions.glGetVertexAttribfv(p0, p1, p2));
+        enter("glGetVertexAttribfv");
+        try {
+            GlCoreFunctions.glGetVertexAttribfv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetVertexAttribfv", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetVertexAttribdv(int p0, int p1, long p2) {
-        runService("nglGetVertexAttribdv", () -> GlCoreFunctions.nglGetVertexAttribdv(p0, p1, p2));
+        enter("nglGetVertexAttribdv");
+        try {
+            GlCoreFunctions.nglGetVertexAttribdv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetVertexAttribdv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetVertexAttribdv(int p0, int p1, java.nio.DoubleBuffer p2) {
-        runService("glGetVertexAttribdv", () -> GlCoreFunctions.glGetVertexAttribdv(p0, p1, p2));
+        enter("glGetVertexAttribdv");
+        try {
+            GlCoreFunctions.glGetVertexAttribdv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetVertexAttribdv", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetVertexAttribPointerv(int p0, int p1, long p2) {
-        runService("nglGetVertexAttribPointerv", () -> GlCoreFunctions.nglGetVertexAttribPointerv(p0, p1, p2));
+        enter("nglGetVertexAttribPointerv");
+        try {
+            GlCoreFunctions.nglGetVertexAttribPointerv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetVertexAttribPointerv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetVertexAttribPointerv(int p0, int p1, org.lwjgl.PointerBuffer p2) {
-        runService("glGetVertexAttribPointerv", () -> GlCoreFunctions.glGetVertexAttribPointerv(p0, p1, p2));
+        enter("glGetVertexAttribPointerv");
+        try {
+            GlCoreFunctions.glGetVertexAttribPointerv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetVertexAttribPointerv", failure);
+            throw failure;
+        }
     }
 
     public static long glGetVertexAttribPointer(int p0, int p1) {
-        return callService("glGetVertexAttribPointer", () -> GlCoreFunctions.glGetVertexAttribPointer(p0, p1));
+        enter("glGetVertexAttribPointer");
+        try {
+            return GlCoreFunctions.glGetVertexAttribPointer(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetVertexAttribPointer", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib1fv(int p0, float[] p1) {
-        runService("glVertexAttrib1fv", () -> GlCoreFunctions.glVertexAttrib1fv(p0, p1));
+        enter("glVertexAttrib1fv");
+        try {
+            GlCoreFunctions.glVertexAttrib1fv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib1fv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib1sv(int p0, short[] p1) {
-        runService("glVertexAttrib1sv", () -> GlCoreFunctions.glVertexAttrib1sv(p0, p1));
+        enter("glVertexAttrib1sv");
+        try {
+            GlCoreFunctions.glVertexAttrib1sv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib1sv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib1dv(int p0, double[] p1) {
-        runService("glVertexAttrib1dv", () -> GlCoreFunctions.glVertexAttrib1dv(p0, p1));
+        enter("glVertexAttrib1dv");
+        try {
+            GlCoreFunctions.glVertexAttrib1dv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib1dv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib2fv(int p0, float[] p1) {
-        runService("glVertexAttrib2fv", () -> GlCoreFunctions.glVertexAttrib2fv(p0, p1));
+        enter("glVertexAttrib2fv");
+        try {
+            GlCoreFunctions.glVertexAttrib2fv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib2fv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib2sv(int p0, short[] p1) {
-        runService("glVertexAttrib2sv", () -> GlCoreFunctions.glVertexAttrib2sv(p0, p1));
+        enter("glVertexAttrib2sv");
+        try {
+            GlCoreFunctions.glVertexAttrib2sv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib2sv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib2dv(int p0, double[] p1) {
-        runService("glVertexAttrib2dv", () -> GlCoreFunctions.glVertexAttrib2dv(p0, p1));
+        enter("glVertexAttrib2dv");
+        try {
+            GlCoreFunctions.glVertexAttrib2dv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib2dv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib3fv(int p0, float[] p1) {
-        runService("glVertexAttrib3fv", () -> GlCoreFunctions.glVertexAttrib3fv(p0, p1));
+        enter("glVertexAttrib3fv");
+        try {
+            GlCoreFunctions.glVertexAttrib3fv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib3fv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib3sv(int p0, short[] p1) {
-        runService("glVertexAttrib3sv", () -> GlCoreFunctions.glVertexAttrib3sv(p0, p1));
+        enter("glVertexAttrib3sv");
+        try {
+            GlCoreFunctions.glVertexAttrib3sv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib3sv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib3dv(int p0, double[] p1) {
-        runService("glVertexAttrib3dv", () -> GlCoreFunctions.glVertexAttrib3dv(p0, p1));
+        enter("glVertexAttrib3dv");
+        try {
+            GlCoreFunctions.glVertexAttrib3dv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib3dv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib4fv(int p0, float[] p1) {
-        runService("glVertexAttrib4fv", () -> GlCoreFunctions.glVertexAttrib4fv(p0, p1));
+        enter("glVertexAttrib4fv");
+        try {
+            GlCoreFunctions.glVertexAttrib4fv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib4fv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib4sv(int p0, short[] p1) {
-        runService("glVertexAttrib4sv", () -> GlCoreFunctions.glVertexAttrib4sv(p0, p1));
+        enter("glVertexAttrib4sv");
+        try {
+            GlCoreFunctions.glVertexAttrib4sv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib4sv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib4dv(int p0, double[] p1) {
-        runService("glVertexAttrib4dv", () -> GlCoreFunctions.glVertexAttrib4dv(p0, p1));
+        enter("glVertexAttrib4dv");
+        try {
+            GlCoreFunctions.glVertexAttrib4dv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib4dv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib4iv(int p0, int[] p1) {
-        runService("glVertexAttrib4iv", () -> GlCoreFunctions.glVertexAttrib4iv(p0, p1));
+        enter("glVertexAttrib4iv");
+        try {
+            GlCoreFunctions.glVertexAttrib4iv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib4iv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib4usv(int p0, short[] p1) {
-        runService("glVertexAttrib4usv", () -> GlCoreFunctions.glVertexAttrib4usv(p0, p1));
+        enter("glVertexAttrib4usv");
+        try {
+            GlCoreFunctions.glVertexAttrib4usv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib4usv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib4uiv(int p0, int[] p1) {
-        runService("glVertexAttrib4uiv", () -> GlCoreFunctions.glVertexAttrib4uiv(p0, p1));
+        enter("glVertexAttrib4uiv");
+        try {
+            GlCoreFunctions.glVertexAttrib4uiv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib4uiv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib4Nsv(int p0, short[] p1) {
-        runService("glVertexAttrib4Nsv", () -> GlCoreFunctions.glVertexAttrib4Nsv(p0, p1));
+        enter("glVertexAttrib4Nsv");
+        try {
+            GlCoreFunctions.glVertexAttrib4Nsv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib4Nsv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib4Niv(int p0, int[] p1) {
-        runService("glVertexAttrib4Niv", () -> GlCoreFunctions.glVertexAttrib4Niv(p0, p1));
+        enter("glVertexAttrib4Niv");
+        try {
+            GlCoreFunctions.glVertexAttrib4Niv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib4Niv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib4Nusv(int p0, short[] p1) {
-        runService("glVertexAttrib4Nusv", () -> GlCoreFunctions.glVertexAttrib4Nusv(p0, p1));
+        enter("glVertexAttrib4Nusv");
+        try {
+            GlCoreFunctions.glVertexAttrib4Nusv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib4Nusv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttrib4Nuiv(int p0, int[] p1) {
-        runService("glVertexAttrib4Nuiv", () -> GlCoreFunctions.glVertexAttrib4Nuiv(p0, p1));
+        enter("glVertexAttrib4Nuiv");
+        try {
+            GlCoreFunctions.glVertexAttrib4Nuiv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttrib4Nuiv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetVertexAttribiv(int p0, int p1, int[] p2) {
-        runService("glGetVertexAttribiv", () -> GlCoreFunctions.glGetVertexAttribiv(p0, p1, p2));
+        enter("glGetVertexAttribiv");
+        try {
+            GlCoreFunctions.glGetVertexAttribiv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetVertexAttribiv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetVertexAttribfv(int p0, int p1, float[] p2) {
-        runService("glGetVertexAttribfv", () -> GlCoreFunctions.glGetVertexAttribfv(p0, p1, p2));
+        enter("glGetVertexAttribfv");
+        try {
+            GlCoreFunctions.glGetVertexAttribfv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetVertexAttribfv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetVertexAttribdv(int p0, int p1, double[] p2) {
-        runService("glGetVertexAttribdv", () -> GlCoreFunctions.glGetVertexAttribdv(p0, p1, p2));
+        enter("glGetVertexAttribdv");
+        try {
+            GlCoreFunctions.glGetVertexAttribdv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetVertexAttribdv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribI1i(int p0, int p1) {
-        runService("glVertexAttribI1i", () -> GlCoreFunctions.glVertexAttribI1i(p0, p1));
+        enter("glVertexAttribI1i");
+        try {
+            GlCoreFunctions.glVertexAttribI1i(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribI1i", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribI2i(int p0, int p1, int p2) {
-        runService("glVertexAttribI2i", () -> GlCoreFunctions.glVertexAttribI2i(p0, p1, p2));
+        enter("glVertexAttribI2i");
+        try {
+            GlCoreFunctions.glVertexAttribI2i(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribI2i", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribI3i(int p0, int p1, int p2, int p3) {
-        runService("glVertexAttribI3i", () -> GlCoreFunctions.glVertexAttribI3i(p0, p1, p2, p3));
+        enter("glVertexAttribI3i");
+        try {
+            GlCoreFunctions.glVertexAttribI3i(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribI3i", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribI4i(int p0, int p1, int p2, int p3, int p4) {
-        runService("glVertexAttribI4i", () -> GlCoreFunctions.glVertexAttribI4i(p0, p1, p2, p3, p4));
+        enter("glVertexAttribI4i");
+        try {
+            GlCoreFunctions.glVertexAttribI4i(p0, p1, p2, p3, p4);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribI4i", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribI1ui(int p0, int p1) {
-        runService("glVertexAttribI1ui", () -> GlCoreFunctions.glVertexAttribI1ui(p0, p1));
+        enter("glVertexAttribI1ui");
+        try {
+            GlCoreFunctions.glVertexAttribI1ui(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribI1ui", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribI2ui(int p0, int p1, int p2) {
-        runService("glVertexAttribI2ui", () -> GlCoreFunctions.glVertexAttribI2ui(p0, p1, p2));
+        enter("glVertexAttribI2ui");
+        try {
+            GlCoreFunctions.glVertexAttribI2ui(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribI2ui", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribI3ui(int p0, int p1, int p2, int p3) {
-        runService("glVertexAttribI3ui", () -> GlCoreFunctions.glVertexAttribI3ui(p0, p1, p2, p3));
+        enter("glVertexAttribI3ui");
+        try {
+            GlCoreFunctions.glVertexAttribI3ui(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribI3ui", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribI4ui(int p0, int p1, int p2, int p3, int p4) {
-        runService("glVertexAttribI4ui", () -> GlCoreFunctions.glVertexAttribI4ui(p0, p1, p2, p3, p4));
+        enter("glVertexAttribI4ui");
+        try {
+            GlCoreFunctions.glVertexAttribI4ui(p0, p1, p2, p3, p4);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribI4ui", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttribI1iv(int p0, long p1) {
-        runService("nglVertexAttribI1iv", () -> GlCoreFunctions.nglVertexAttribI1iv(p0, p1));
+        enter("nglVertexAttribI1iv");
+        try {
+            GlCoreFunctions.nglVertexAttribI1iv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttribI1iv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribI1iv(int p0, java.nio.IntBuffer p1) {
-        runService("glVertexAttribI1iv", () -> GlCoreFunctions.glVertexAttribI1iv(p0, p1));
+        enter("glVertexAttribI1iv");
+        try {
+            GlCoreFunctions.glVertexAttribI1iv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribI1iv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttribI2iv(int p0, long p1) {
-        runService("nglVertexAttribI2iv", () -> GlCoreFunctions.nglVertexAttribI2iv(p0, p1));
+        enter("nglVertexAttribI2iv");
+        try {
+            GlCoreFunctions.nglVertexAttribI2iv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttribI2iv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribI2iv(int p0, java.nio.IntBuffer p1) {
-        runService("glVertexAttribI2iv", () -> GlCoreFunctions.glVertexAttribI2iv(p0, p1));
+        enter("glVertexAttribI2iv");
+        try {
+            GlCoreFunctions.glVertexAttribI2iv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribI2iv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttribI3iv(int p0, long p1) {
-        runService("nglVertexAttribI3iv", () -> GlCoreFunctions.nglVertexAttribI3iv(p0, p1));
+        enter("nglVertexAttribI3iv");
+        try {
+            GlCoreFunctions.nglVertexAttribI3iv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttribI3iv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribI3iv(int p0, java.nio.IntBuffer p1) {
-        runService("glVertexAttribI3iv", () -> GlCoreFunctions.glVertexAttribI3iv(p0, p1));
+        enter("glVertexAttribI3iv");
+        try {
+            GlCoreFunctions.glVertexAttribI3iv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribI3iv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttribI4iv(int p0, long p1) {
-        runService("nglVertexAttribI4iv", () -> GlCoreFunctions.nglVertexAttribI4iv(p0, p1));
+        enter("nglVertexAttribI4iv");
+        try {
+            GlCoreFunctions.nglVertexAttribI4iv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttribI4iv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribI4iv(int p0, java.nio.IntBuffer p1) {
-        runService("glVertexAttribI4iv", () -> GlCoreFunctions.glVertexAttribI4iv(p0, p1));
+        enter("glVertexAttribI4iv");
+        try {
+            GlCoreFunctions.glVertexAttribI4iv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribI4iv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttribI1uiv(int p0, long p1) {
-        runService("nglVertexAttribI1uiv", () -> GlCoreFunctions.nglVertexAttribI1uiv(p0, p1));
+        enter("nglVertexAttribI1uiv");
+        try {
+            GlCoreFunctions.nglVertexAttribI1uiv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttribI1uiv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribI1uiv(int p0, java.nio.IntBuffer p1) {
-        runService("glVertexAttribI1uiv", () -> GlCoreFunctions.glVertexAttribI1uiv(p0, p1));
+        enter("glVertexAttribI1uiv");
+        try {
+            GlCoreFunctions.glVertexAttribI1uiv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribI1uiv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttribI2uiv(int p0, long p1) {
-        runService("nglVertexAttribI2uiv", () -> GlCoreFunctions.nglVertexAttribI2uiv(p0, p1));
+        enter("nglVertexAttribI2uiv");
+        try {
+            GlCoreFunctions.nglVertexAttribI2uiv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttribI2uiv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribI2uiv(int p0, java.nio.IntBuffer p1) {
-        runService("glVertexAttribI2uiv", () -> GlCoreFunctions.glVertexAttribI2uiv(p0, p1));
+        enter("glVertexAttribI2uiv");
+        try {
+            GlCoreFunctions.glVertexAttribI2uiv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribI2uiv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttribI3uiv(int p0, long p1) {
-        runService("nglVertexAttribI3uiv", () -> GlCoreFunctions.nglVertexAttribI3uiv(p0, p1));
+        enter("nglVertexAttribI3uiv");
+        try {
+            GlCoreFunctions.nglVertexAttribI3uiv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttribI3uiv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribI3uiv(int p0, java.nio.IntBuffer p1) {
-        runService("glVertexAttribI3uiv", () -> GlCoreFunctions.glVertexAttribI3uiv(p0, p1));
+        enter("glVertexAttribI3uiv");
+        try {
+            GlCoreFunctions.glVertexAttribI3uiv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribI3uiv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttribI4uiv(int p0, long p1) {
-        runService("nglVertexAttribI4uiv", () -> GlCoreFunctions.nglVertexAttribI4uiv(p0, p1));
+        enter("nglVertexAttribI4uiv");
+        try {
+            GlCoreFunctions.nglVertexAttribI4uiv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttribI4uiv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribI4uiv(int p0, java.nio.IntBuffer p1) {
-        runService("glVertexAttribI4uiv", () -> GlCoreFunctions.glVertexAttribI4uiv(p0, p1));
+        enter("glVertexAttribI4uiv");
+        try {
+            GlCoreFunctions.glVertexAttribI4uiv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribI4uiv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttribI4bv(int p0, long p1) {
-        runService("nglVertexAttribI4bv", () -> GlCoreFunctions.nglVertexAttribI4bv(p0, p1));
+        enter("nglVertexAttribI4bv");
+        try {
+            GlCoreFunctions.nglVertexAttribI4bv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttribI4bv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribI4bv(int p0, java.nio.ByteBuffer p1) {
-        runService("glVertexAttribI4bv", () -> GlCoreFunctions.glVertexAttribI4bv(p0, p1));
+        enter("glVertexAttribI4bv");
+        try {
+            GlCoreFunctions.glVertexAttribI4bv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribI4bv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttribI4sv(int p0, long p1) {
-        runService("nglVertexAttribI4sv", () -> GlCoreFunctions.nglVertexAttribI4sv(p0, p1));
+        enter("nglVertexAttribI4sv");
+        try {
+            GlCoreFunctions.nglVertexAttribI4sv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttribI4sv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribI4sv(int p0, java.nio.ShortBuffer p1) {
-        runService("glVertexAttribI4sv", () -> GlCoreFunctions.glVertexAttribI4sv(p0, p1));
+        enter("glVertexAttribI4sv");
+        try {
+            GlCoreFunctions.glVertexAttribI4sv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribI4sv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttribI4ubv(int p0, long p1) {
-        runService("nglVertexAttribI4ubv", () -> GlCoreFunctions.nglVertexAttribI4ubv(p0, p1));
+        enter("nglVertexAttribI4ubv");
+        try {
+            GlCoreFunctions.nglVertexAttribI4ubv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttribI4ubv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribI4ubv(int p0, java.nio.ByteBuffer p1) {
-        runService("glVertexAttribI4ubv", () -> GlCoreFunctions.glVertexAttribI4ubv(p0, p1));
+        enter("glVertexAttribI4ubv");
+        try {
+            GlCoreFunctions.glVertexAttribI4ubv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribI4ubv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttribI4usv(int p0, long p1) {
-        runService("nglVertexAttribI4usv", () -> GlCoreFunctions.nglVertexAttribI4usv(p0, p1));
+        enter("nglVertexAttribI4usv");
+        try {
+            GlCoreFunctions.nglVertexAttribI4usv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttribI4usv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribI4usv(int p0, java.nio.ShortBuffer p1) {
-        runService("glVertexAttribI4usv", () -> GlCoreFunctions.glVertexAttribI4usv(p0, p1));
+        enter("glVertexAttribI4usv");
+        try {
+            GlCoreFunctions.glVertexAttribI4usv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribI4usv", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetVertexAttribIiv(int p0, int p1, long p2) {
-        runService("nglGetVertexAttribIiv", () -> GlCoreFunctions.nglGetVertexAttribIiv(p0, p1, p2));
+        enter("nglGetVertexAttribIiv");
+        try {
+            GlCoreFunctions.nglGetVertexAttribIiv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetVertexAttribIiv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetVertexAttribIiv(int p0, int p1, java.nio.IntBuffer p2) {
-        runService("glGetVertexAttribIiv", () -> GlCoreFunctions.glGetVertexAttribIiv(p0, p1, p2));
+        enter("glGetVertexAttribIiv");
+        try {
+            GlCoreFunctions.glGetVertexAttribIiv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetVertexAttribIiv", failure);
+            throw failure;
+        }
     }
 
     public static int glGetVertexAttribIi(int p0, int p1) {
-        return callService("glGetVertexAttribIi", () -> GlCoreFunctions.glGetVertexAttribIi(p0, p1));
+        enter("glGetVertexAttribIi");
+        try {
+            return GlCoreFunctions.glGetVertexAttribIi(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetVertexAttribIi", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetVertexAttribIuiv(int p0, int p1, long p2) {
-        runService("nglGetVertexAttribIuiv", () -> GlCoreFunctions.nglGetVertexAttribIuiv(p0, p1, p2));
+        enter("nglGetVertexAttribIuiv");
+        try {
+            GlCoreFunctions.nglGetVertexAttribIuiv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetVertexAttribIuiv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetVertexAttribIuiv(int p0, int p1, java.nio.IntBuffer p2) {
-        runService("glGetVertexAttribIuiv", () -> GlCoreFunctions.glGetVertexAttribIuiv(p0, p1, p2));
+        enter("glGetVertexAttribIuiv");
+        try {
+            GlCoreFunctions.glGetVertexAttribIuiv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetVertexAttribIuiv", failure);
+            throw failure;
+        }
     }
 
     public static int glGetVertexAttribIui(int p0, int p1) {
-        return callService("glGetVertexAttribIui", () -> GlCoreFunctions.glGetVertexAttribIui(p0, p1));
+        enter("glGetVertexAttribIui");
+        try {
+            return GlCoreFunctions.glGetVertexAttribIui(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetVertexAttribIui", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribI1iv(int p0, int[] p1) {
-        runService("glVertexAttribI1iv", () -> GlCoreFunctions.glVertexAttribI1iv(p0, p1));
+        enter("glVertexAttribI1iv");
+        try {
+            GlCoreFunctions.glVertexAttribI1iv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribI1iv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribI2iv(int p0, int[] p1) {
-        runService("glVertexAttribI2iv", () -> GlCoreFunctions.glVertexAttribI2iv(p0, p1));
+        enter("glVertexAttribI2iv");
+        try {
+            GlCoreFunctions.glVertexAttribI2iv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribI2iv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribI3iv(int p0, int[] p1) {
-        runService("glVertexAttribI3iv", () -> GlCoreFunctions.glVertexAttribI3iv(p0, p1));
+        enter("glVertexAttribI3iv");
+        try {
+            GlCoreFunctions.glVertexAttribI3iv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribI3iv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribI4iv(int p0, int[] p1) {
-        runService("glVertexAttribI4iv", () -> GlCoreFunctions.glVertexAttribI4iv(p0, p1));
+        enter("glVertexAttribI4iv");
+        try {
+            GlCoreFunctions.glVertexAttribI4iv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribI4iv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribI1uiv(int p0, int[] p1) {
-        runService("glVertexAttribI1uiv", () -> GlCoreFunctions.glVertexAttribI1uiv(p0, p1));
+        enter("glVertexAttribI1uiv");
+        try {
+            GlCoreFunctions.glVertexAttribI1uiv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribI1uiv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribI2uiv(int p0, int[] p1) {
-        runService("glVertexAttribI2uiv", () -> GlCoreFunctions.glVertexAttribI2uiv(p0, p1));
+        enter("glVertexAttribI2uiv");
+        try {
+            GlCoreFunctions.glVertexAttribI2uiv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribI2uiv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribI3uiv(int p0, int[] p1) {
-        runService("glVertexAttribI3uiv", () -> GlCoreFunctions.glVertexAttribI3uiv(p0, p1));
+        enter("glVertexAttribI3uiv");
+        try {
+            GlCoreFunctions.glVertexAttribI3uiv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribI3uiv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribI4uiv(int p0, int[] p1) {
-        runService("glVertexAttribI4uiv", () -> GlCoreFunctions.glVertexAttribI4uiv(p0, p1));
+        enter("glVertexAttribI4uiv");
+        try {
+            GlCoreFunctions.glVertexAttribI4uiv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribI4uiv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribI4sv(int p0, short[] p1) {
-        runService("glVertexAttribI4sv", () -> GlCoreFunctions.glVertexAttribI4sv(p0, p1));
+        enter("glVertexAttribI4sv");
+        try {
+            GlCoreFunctions.glVertexAttribI4sv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribI4sv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribI4usv(int p0, short[] p1) {
-        runService("glVertexAttribI4usv", () -> GlCoreFunctions.glVertexAttribI4usv(p0, p1));
+        enter("glVertexAttribI4usv");
+        try {
+            GlCoreFunctions.glVertexAttribI4usv(p0, p1);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribI4usv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetVertexAttribIiv(int p0, int p1, int[] p2) {
-        runService("glGetVertexAttribIiv", () -> GlCoreFunctions.glGetVertexAttribIiv(p0, p1, p2));
+        enter("glGetVertexAttribIiv");
+        try {
+            GlCoreFunctions.glGetVertexAttribIiv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetVertexAttribIiv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetVertexAttribIuiv(int p0, int p1, int[] p2) {
-        runService("glGetVertexAttribIuiv", () -> GlCoreFunctions.glGetVertexAttribIuiv(p0, p1, p2));
+        enter("glGetVertexAttribIuiv");
+        try {
+            GlCoreFunctions.glGetVertexAttribIuiv(p0, p1, p2);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetVertexAttribIuiv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribP1ui(int p0, int p1, boolean p2, int p3) {
-        runService("glVertexAttribP1ui", () -> GlCoreFunctions.glVertexAttribP1ui(p0, p1, p2, p3));
+        enter("glVertexAttribP1ui");
+        try {
+            GlCoreFunctions.glVertexAttribP1ui(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribP1ui", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribP2ui(int p0, int p1, boolean p2, int p3) {
-        runService("glVertexAttribP2ui", () -> GlCoreFunctions.glVertexAttribP2ui(p0, p1, p2, p3));
+        enter("glVertexAttribP2ui");
+        try {
+            GlCoreFunctions.glVertexAttribP2ui(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribP2ui", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribP3ui(int p0, int p1, boolean p2, int p3) {
-        runService("glVertexAttribP3ui", () -> GlCoreFunctions.glVertexAttribP3ui(p0, p1, p2, p3));
+        enter("glVertexAttribP3ui");
+        try {
+            GlCoreFunctions.glVertexAttribP3ui(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribP3ui", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribP4ui(int p0, int p1, boolean p2, int p3) {
-        runService("glVertexAttribP4ui", () -> GlCoreFunctions.glVertexAttribP4ui(p0, p1, p2, p3));
+        enter("glVertexAttribP4ui");
+        try {
+            GlCoreFunctions.glVertexAttribP4ui(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribP4ui", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttribP1uiv(int p0, int p1, boolean p2, long p3) {
-        runService("nglVertexAttribP1uiv", () -> GlCoreFunctions.nglVertexAttribP1uiv(p0, p1, p2, p3));
+        enter("nglVertexAttribP1uiv");
+        try {
+            GlCoreFunctions.nglVertexAttribP1uiv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttribP1uiv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribP1uiv(int p0, int p1, boolean p2, java.nio.IntBuffer p3) {
-        runService("glVertexAttribP1uiv", () -> GlCoreFunctions.glVertexAttribP1uiv(p0, p1, p2, p3));
+        enter("glVertexAttribP1uiv");
+        try {
+            GlCoreFunctions.glVertexAttribP1uiv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribP1uiv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttribP2uiv(int p0, int p1, boolean p2, long p3) {
-        runService("nglVertexAttribP2uiv", () -> GlCoreFunctions.nglVertexAttribP2uiv(p0, p1, p2, p3));
+        enter("nglVertexAttribP2uiv");
+        try {
+            GlCoreFunctions.nglVertexAttribP2uiv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttribP2uiv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribP2uiv(int p0, int p1, boolean p2, java.nio.IntBuffer p3) {
-        runService("glVertexAttribP2uiv", () -> GlCoreFunctions.glVertexAttribP2uiv(p0, p1, p2, p3));
+        enter("glVertexAttribP2uiv");
+        try {
+            GlCoreFunctions.glVertexAttribP2uiv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribP2uiv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttribP3uiv(int p0, int p1, boolean p2, long p3) {
-        runService("nglVertexAttribP3uiv", () -> GlCoreFunctions.nglVertexAttribP3uiv(p0, p1, p2, p3));
+        enter("nglVertexAttribP3uiv");
+        try {
+            GlCoreFunctions.nglVertexAttribP3uiv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttribP3uiv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribP3uiv(int p0, int p1, boolean p2, java.nio.IntBuffer p3) {
-        runService("glVertexAttribP3uiv", () -> GlCoreFunctions.glVertexAttribP3uiv(p0, p1, p2, p3));
+        enter("glVertexAttribP3uiv");
+        try {
+            GlCoreFunctions.glVertexAttribP3uiv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribP3uiv", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttribP4uiv(int p0, int p1, boolean p2, long p3) {
-        runService("nglVertexAttribP4uiv", () -> GlCoreFunctions.nglVertexAttribP4uiv(p0, p1, p2, p3));
+        enter("nglVertexAttribP4uiv");
+        try {
+            GlCoreFunctions.nglVertexAttribP4uiv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttribP4uiv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribP4uiv(int p0, int p1, boolean p2, java.nio.IntBuffer p3) {
-        runService("glVertexAttribP4uiv", () -> GlCoreFunctions.glVertexAttribP4uiv(p0, p1, p2, p3));
+        enter("glVertexAttribP4uiv");
+        try {
+            GlCoreFunctions.glVertexAttribP4uiv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribP4uiv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribP1uiv(int p0, int p1, boolean p2, int[] p3) {
-        runService("glVertexAttribP1uiv", () -> GlCoreFunctions.glVertexAttribP1uiv(p0, p1, p2, p3));
+        enter("glVertexAttribP1uiv");
+        try {
+            GlCoreFunctions.glVertexAttribP1uiv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribP1uiv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribP2uiv(int p0, int p1, boolean p2, int[] p3) {
-        runService("glVertexAttribP2uiv", () -> GlCoreFunctions.glVertexAttribP2uiv(p0, p1, p2, p3));
+        enter("glVertexAttribP2uiv");
+        try {
+            GlCoreFunctions.glVertexAttribP2uiv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribP2uiv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribP3uiv(int p0, int p1, boolean p2, int[] p3) {
-        runService("glVertexAttribP3uiv", () -> GlCoreFunctions.glVertexAttribP3uiv(p0, p1, p2, p3));
+        enter("glVertexAttribP3uiv");
+        try {
+            GlCoreFunctions.glVertexAttribP3uiv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribP3uiv", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribP4uiv(int p0, int p1, boolean p2, int[] p3) {
-        runService("glVertexAttribP4uiv", () -> GlCoreFunctions.glVertexAttribP4uiv(p0, p1, p2, p3));
+        enter("glVertexAttribP4uiv");
+        try {
+            GlCoreFunctions.glVertexAttribP4uiv(p0, p1, p2, p3);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribP4uiv", failure);
+            throw failure;
+        }
     }
 
     public static void glCreateBuffers(java.nio.IntBuffer buffers) {
-        runService("glCreateBuffers", () -> GlCoreFunctions.glCreateBuffers(buffers));
+        enter("glCreateBuffers");
+        try {
+            GlCoreFunctions.glCreateBuffers(buffers);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glCreateBuffers", failure);
+            throw failure;
+        }
     }
 
     public static void glCreateBuffers(int[] buffers) {
-        runService("glCreateBuffers", () -> GlCoreFunctions.glCreateBuffers(buffers));
+        enter("glCreateBuffers");
+        try {
+            GlCoreFunctions.glCreateBuffers(buffers);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glCreateBuffers", failure);
+            throw failure;
+        }
     }
 
     public static void nglCreateBuffers(int n, long buffers) {
-        runService("nglCreateBuffers", () -> GlCoreFunctions.nglCreateBuffers(n, buffers));
+        enter("nglCreateBuffers");
+        try {
+            GlCoreFunctions.nglCreateBuffers(n, buffers);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglCreateBuffers", failure);
+            throw failure;
+        }
     }
 
     public static void glCopyNamedBufferSubData(int readBuffer, int writeBuffer, long readOffset, long writeOffset, long size) {
-        runService("glCopyNamedBufferSubData", () -> GlCoreFunctions.glCopyNamedBufferSubData(readBuffer, writeBuffer, readOffset, writeOffset, size));
+        enter("glCopyNamedBufferSubData");
+        try {
+            GlCoreFunctions.glCopyNamedBufferSubData(readBuffer, writeBuffer, readOffset, writeOffset, size);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glCopyNamedBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void nglBufferStorage(int target, long size, long data, int flags) {
-        runService("nglBufferStorage", () -> GlCoreFunctions.nglBufferStorage(target, size, data, flags));
+        enter("nglBufferStorage");
+        try {
+            GlCoreFunctions.nglBufferStorage(target, size, data, flags);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglBufferStorage", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferStorage(int target, long size, int flags) {
-        runService("glBufferStorage", () -> GlCoreFunctions.glBufferStorage(target, size, flags));
+        enter("glBufferStorage");
+        try {
+            GlCoreFunctions.glBufferStorage(target, size, flags);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferStorage", failure);
+            throw failure;
+        }
     }
 
     public static void nglNamedBufferStorage(int buffer, long size, long data, int flags) {
-        runService("nglNamedBufferStorage", () -> GlCoreFunctions.nglNamedBufferStorage(buffer, size, data, flags));
+        enter("nglNamedBufferStorage");
+        try {
+            GlCoreFunctions.nglNamedBufferStorage(buffer, size, data, flags);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglNamedBufferStorage", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferStorage(int buffer, long size, int flags) {
-        runService("glNamedBufferStorage", () -> GlCoreFunctions.glNamedBufferStorage(buffer, size, flags));
+        enter("glNamedBufferStorage");
+        try {
+            GlCoreFunctions.glNamedBufferStorage(buffer, size, flags);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferStorage", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferStorage(int target, java.nio.ByteBuffer data, int flags) {
-        runService("glBufferStorage", () -> GlCoreFunctions.glBufferStorage(target, data, flags));
+        enter("glBufferStorage");
+        try {
+            GlCoreFunctions.glBufferStorage(target, data, flags);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferStorage", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferStorage(int buffer, java.nio.ByteBuffer data, int flags) {
-        runService("glNamedBufferStorage", () -> GlCoreFunctions.glNamedBufferStorage(buffer, data, flags));
+        enter("glNamedBufferStorage");
+        try {
+            GlCoreFunctions.glNamedBufferStorage(buffer, data, flags);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferStorage", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferStorage(int target, java.nio.ShortBuffer data, int flags) {
-        runService("glBufferStorage", () -> GlCoreFunctions.glBufferStorage(target, data, flags));
+        enter("glBufferStorage");
+        try {
+            GlCoreFunctions.glBufferStorage(target, data, flags);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferStorage", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferStorage(int buffer, java.nio.ShortBuffer data, int flags) {
-        runService("glNamedBufferStorage", () -> GlCoreFunctions.glNamedBufferStorage(buffer, data, flags));
+        enter("glNamedBufferStorage");
+        try {
+            GlCoreFunctions.glNamedBufferStorage(buffer, data, flags);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferStorage", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferStorage(int target, java.nio.IntBuffer data, int flags) {
-        runService("glBufferStorage", () -> GlCoreFunctions.glBufferStorage(target, data, flags));
+        enter("glBufferStorage");
+        try {
+            GlCoreFunctions.glBufferStorage(target, data, flags);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferStorage", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferStorage(int buffer, java.nio.IntBuffer data, int flags) {
-        runService("glNamedBufferStorage", () -> GlCoreFunctions.glNamedBufferStorage(buffer, data, flags));
+        enter("glNamedBufferStorage");
+        try {
+            GlCoreFunctions.glNamedBufferStorage(buffer, data, flags);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferStorage", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferStorage(int target, java.nio.FloatBuffer data, int flags) {
-        runService("glBufferStorage", () -> GlCoreFunctions.glBufferStorage(target, data, flags));
+        enter("glBufferStorage");
+        try {
+            GlCoreFunctions.glBufferStorage(target, data, flags);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferStorage", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferStorage(int buffer, java.nio.FloatBuffer data, int flags) {
-        runService("glNamedBufferStorage", () -> GlCoreFunctions.glNamedBufferStorage(buffer, data, flags));
+        enter("glNamedBufferStorage");
+        try {
+            GlCoreFunctions.glNamedBufferStorage(buffer, data, flags);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferStorage", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferStorage(int target, java.nio.DoubleBuffer data, int flags) {
-        runService("glBufferStorage", () -> GlCoreFunctions.glBufferStorage(target, data, flags));
+        enter("glBufferStorage");
+        try {
+            GlCoreFunctions.glBufferStorage(target, data, flags);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferStorage", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferStorage(int buffer, java.nio.DoubleBuffer data, int flags) {
-        runService("glNamedBufferStorage", () -> GlCoreFunctions.glNamedBufferStorage(buffer, data, flags));
+        enter("glNamedBufferStorage");
+        try {
+            GlCoreFunctions.glNamedBufferStorage(buffer, data, flags);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferStorage", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferStorage(int target, short[] data, int flags) {
-        runService("glBufferStorage", () -> GlCoreFunctions.glBufferStorage(target, data, flags));
+        enter("glBufferStorage");
+        try {
+            GlCoreFunctions.glBufferStorage(target, data, flags);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferStorage", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferStorage(int buffer, short[] data, int flags) {
-        runService("glNamedBufferStorage", () -> GlCoreFunctions.glNamedBufferStorage(buffer, data, flags));
+        enter("glNamedBufferStorage");
+        try {
+            GlCoreFunctions.glNamedBufferStorage(buffer, data, flags);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferStorage", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferStorage(int target, int[] data, int flags) {
-        runService("glBufferStorage", () -> GlCoreFunctions.glBufferStorage(target, data, flags));
+        enter("glBufferStorage");
+        try {
+            GlCoreFunctions.glBufferStorage(target, data, flags);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferStorage", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferStorage(int buffer, int[] data, int flags) {
-        runService("glNamedBufferStorage", () -> GlCoreFunctions.glNamedBufferStorage(buffer, data, flags));
+        enter("glNamedBufferStorage");
+        try {
+            GlCoreFunctions.glNamedBufferStorage(buffer, data, flags);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferStorage", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferStorage(int target, float[] data, int flags) {
-        runService("glBufferStorage", () -> GlCoreFunctions.glBufferStorage(target, data, flags));
+        enter("glBufferStorage");
+        try {
+            GlCoreFunctions.glBufferStorage(target, data, flags);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferStorage", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferStorage(int buffer, float[] data, int flags) {
-        runService("glNamedBufferStorage", () -> GlCoreFunctions.glNamedBufferStorage(buffer, data, flags));
+        enter("glNamedBufferStorage");
+        try {
+            GlCoreFunctions.glNamedBufferStorage(buffer, data, flags);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferStorage", failure);
+            throw failure;
+        }
     }
 
     public static void glBufferStorage(int target, double[] data, int flags) {
-        runService("glBufferStorage", () -> GlCoreFunctions.glBufferStorage(target, data, flags));
+        enter("glBufferStorage");
+        try {
+            GlCoreFunctions.glBufferStorage(target, data, flags);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBufferStorage", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferStorage(int buffer, double[] data, int flags) {
-        runService("glNamedBufferStorage", () -> GlCoreFunctions.glNamedBufferStorage(buffer, data, flags));
+        enter("glNamedBufferStorage");
+        try {
+            GlCoreFunctions.glNamedBufferStorage(buffer, data, flags);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferStorage", failure);
+            throw failure;
+        }
     }
 
     public static void nglNamedBufferData(int buffer, long size, long data, int usage) {
-        runService("nglNamedBufferData", () -> GlCoreFunctions.nglNamedBufferData(buffer, size, data, usage));
+        enter("nglNamedBufferData");
+        try {
+            GlCoreFunctions.nglNamedBufferData(buffer, size, data, usage);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglNamedBufferData", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferData(int buffer, long size, int usage) {
-        runService("glNamedBufferData", () -> GlCoreFunctions.glNamedBufferData(buffer, size, usage));
+        enter("glNamedBufferData");
+        try {
+            GlCoreFunctions.glNamedBufferData(buffer, size, usage);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferData", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferData(int buffer, java.nio.ByteBuffer data, int usage) {
-        runService("glNamedBufferData", () -> GlCoreFunctions.glNamedBufferData(buffer, data, usage));
+        enter("glNamedBufferData");
+        try {
+            GlCoreFunctions.glNamedBufferData(buffer, data, usage);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferData", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferData(int buffer, java.nio.ShortBuffer data, int usage) {
-        runService("glNamedBufferData", () -> GlCoreFunctions.glNamedBufferData(buffer, data, usage));
+        enter("glNamedBufferData");
+        try {
+            GlCoreFunctions.glNamedBufferData(buffer, data, usage);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferData", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferData(int buffer, java.nio.IntBuffer data, int usage) {
-        runService("glNamedBufferData", () -> GlCoreFunctions.glNamedBufferData(buffer, data, usage));
+        enter("glNamedBufferData");
+        try {
+            GlCoreFunctions.glNamedBufferData(buffer, data, usage);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferData", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferData(int buffer, java.nio.LongBuffer data, int usage) {
-        runService("glNamedBufferData", () -> GlCoreFunctions.glNamedBufferData(buffer, data, usage));
+        enter("glNamedBufferData");
+        try {
+            GlCoreFunctions.glNamedBufferData(buffer, data, usage);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferData", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferData(int buffer, java.nio.FloatBuffer data, int usage) {
-        runService("glNamedBufferData", () -> GlCoreFunctions.glNamedBufferData(buffer, data, usage));
+        enter("glNamedBufferData");
+        try {
+            GlCoreFunctions.glNamedBufferData(buffer, data, usage);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferData", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferData(int buffer, java.nio.DoubleBuffer data, int usage) {
-        runService("glNamedBufferData", () -> GlCoreFunctions.glNamedBufferData(buffer, data, usage));
+        enter("glNamedBufferData");
+        try {
+            GlCoreFunctions.glNamedBufferData(buffer, data, usage);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferData", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferData(int buffer, short[] data, int usage) {
-        runService("glNamedBufferData", () -> GlCoreFunctions.glNamedBufferData(buffer, data, usage));
+        enter("glNamedBufferData");
+        try {
+            GlCoreFunctions.glNamedBufferData(buffer, data, usage);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferData", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferData(int buffer, int[] data, int usage) {
-        runService("glNamedBufferData", () -> GlCoreFunctions.glNamedBufferData(buffer, data, usage));
+        enter("glNamedBufferData");
+        try {
+            GlCoreFunctions.glNamedBufferData(buffer, data, usage);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferData", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferData(int buffer, long[] data, int usage) {
-        runService("glNamedBufferData", () -> GlCoreFunctions.glNamedBufferData(buffer, data, usage));
+        enter("glNamedBufferData");
+        try {
+            GlCoreFunctions.glNamedBufferData(buffer, data, usage);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferData", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferData(int buffer, float[] data, int usage) {
-        runService("glNamedBufferData", () -> GlCoreFunctions.glNamedBufferData(buffer, data, usage));
+        enter("glNamedBufferData");
+        try {
+            GlCoreFunctions.glNamedBufferData(buffer, data, usage);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferData", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferData(int buffer, double[] data, int usage) {
-        runService("glNamedBufferData", () -> GlCoreFunctions.glNamedBufferData(buffer, data, usage));
+        enter("glNamedBufferData");
+        try {
+            GlCoreFunctions.glNamedBufferData(buffer, data, usage);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferData", failure);
+            throw failure;
+        }
     }
 
     public static void nglNamedBufferSubData(int buffer, long offset, long size, long data) {
-        runService("nglNamedBufferSubData", () -> GlCoreFunctions.nglNamedBufferSubData(buffer, offset, size, data));
+        enter("nglNamedBufferSubData");
+        try {
+            GlCoreFunctions.nglNamedBufferSubData(buffer, offset, size, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglNamedBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetNamedBufferSubData(int buffer, long offset, long size, long data) {
-        runService("nglGetNamedBufferSubData", () -> GlCoreFunctions.nglGetNamedBufferSubData(buffer, offset, size, data));
+        enter("nglGetNamedBufferSubData");
+        try {
+            GlCoreFunctions.nglGetNamedBufferSubData(buffer, offset, size, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetNamedBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferSubData(int buffer, long offset, java.nio.ByteBuffer data) {
-        runService("glNamedBufferSubData", () -> GlCoreFunctions.glNamedBufferSubData(buffer, offset, data));
+        enter("glNamedBufferSubData");
+        try {
+            GlCoreFunctions.glNamedBufferSubData(buffer, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glGetNamedBufferSubData(int buffer, long offset, java.nio.ByteBuffer data) {
-        runService("glGetNamedBufferSubData", () -> GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data));
+        enter("glGetNamedBufferSubData");
+        try {
+            GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetNamedBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferSubData(int buffer, long offset, java.nio.ShortBuffer data) {
-        runService("glNamedBufferSubData", () -> GlCoreFunctions.glNamedBufferSubData(buffer, offset, data));
+        enter("glNamedBufferSubData");
+        try {
+            GlCoreFunctions.glNamedBufferSubData(buffer, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glGetNamedBufferSubData(int buffer, long offset, java.nio.ShortBuffer data) {
-        runService("glGetNamedBufferSubData", () -> GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data));
+        enter("glGetNamedBufferSubData");
+        try {
+            GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetNamedBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferSubData(int buffer, long offset, java.nio.IntBuffer data) {
-        runService("glNamedBufferSubData", () -> GlCoreFunctions.glNamedBufferSubData(buffer, offset, data));
+        enter("glNamedBufferSubData");
+        try {
+            GlCoreFunctions.glNamedBufferSubData(buffer, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glGetNamedBufferSubData(int buffer, long offset, java.nio.IntBuffer data) {
-        runService("glGetNamedBufferSubData", () -> GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data));
+        enter("glGetNamedBufferSubData");
+        try {
+            GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetNamedBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferSubData(int buffer, long offset, java.nio.LongBuffer data) {
-        runService("glNamedBufferSubData", () -> GlCoreFunctions.glNamedBufferSubData(buffer, offset, data));
+        enter("glNamedBufferSubData");
+        try {
+            GlCoreFunctions.glNamedBufferSubData(buffer, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glGetNamedBufferSubData(int buffer, long offset, java.nio.LongBuffer data) {
-        runService("glGetNamedBufferSubData", () -> GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data));
+        enter("glGetNamedBufferSubData");
+        try {
+            GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetNamedBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferSubData(int buffer, long offset, java.nio.FloatBuffer data) {
-        runService("glNamedBufferSubData", () -> GlCoreFunctions.glNamedBufferSubData(buffer, offset, data));
+        enter("glNamedBufferSubData");
+        try {
+            GlCoreFunctions.glNamedBufferSubData(buffer, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glGetNamedBufferSubData(int buffer, long offset, java.nio.FloatBuffer data) {
-        runService("glGetNamedBufferSubData", () -> GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data));
+        enter("glGetNamedBufferSubData");
+        try {
+            GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetNamedBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferSubData(int buffer, long offset, java.nio.DoubleBuffer data) {
-        runService("glNamedBufferSubData", () -> GlCoreFunctions.glNamedBufferSubData(buffer, offset, data));
+        enter("glNamedBufferSubData");
+        try {
+            GlCoreFunctions.glNamedBufferSubData(buffer, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glGetNamedBufferSubData(int buffer, long offset, java.nio.DoubleBuffer data) {
-        runService("glGetNamedBufferSubData", () -> GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data));
+        enter("glGetNamedBufferSubData");
+        try {
+            GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetNamedBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferSubData(int buffer, long offset, short[] data) {
-        runService("glNamedBufferSubData", () -> GlCoreFunctions.glNamedBufferSubData(buffer, offset, data));
+        enter("glNamedBufferSubData");
+        try {
+            GlCoreFunctions.glNamedBufferSubData(buffer, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glGetNamedBufferSubData(int buffer, long offset, short[] data) {
-        runService("glGetNamedBufferSubData", () -> GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data));
+        enter("glGetNamedBufferSubData");
+        try {
+            GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetNamedBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferSubData(int buffer, long offset, int[] data) {
-        runService("glNamedBufferSubData", () -> GlCoreFunctions.glNamedBufferSubData(buffer, offset, data));
+        enter("glNamedBufferSubData");
+        try {
+            GlCoreFunctions.glNamedBufferSubData(buffer, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glGetNamedBufferSubData(int buffer, long offset, int[] data) {
-        runService("glGetNamedBufferSubData", () -> GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data));
+        enter("glGetNamedBufferSubData");
+        try {
+            GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetNamedBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferSubData(int buffer, long offset, long[] data) {
-        runService("glNamedBufferSubData", () -> GlCoreFunctions.glNamedBufferSubData(buffer, offset, data));
+        enter("glNamedBufferSubData");
+        try {
+            GlCoreFunctions.glNamedBufferSubData(buffer, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glGetNamedBufferSubData(int buffer, long offset, long[] data) {
-        runService("glGetNamedBufferSubData", () -> GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data));
+        enter("glGetNamedBufferSubData");
+        try {
+            GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetNamedBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferSubData(int buffer, long offset, float[] data) {
-        runService("glNamedBufferSubData", () -> GlCoreFunctions.glNamedBufferSubData(buffer, offset, data));
+        enter("glNamedBufferSubData");
+        try {
+            GlCoreFunctions.glNamedBufferSubData(buffer, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glGetNamedBufferSubData(int buffer, long offset, float[] data) {
-        runService("glGetNamedBufferSubData", () -> GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data));
+        enter("glGetNamedBufferSubData");
+        try {
+            GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetNamedBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glNamedBufferSubData(int buffer, long offset, double[] data) {
-        runService("glNamedBufferSubData", () -> GlCoreFunctions.glNamedBufferSubData(buffer, offset, data));
+        enter("glNamedBufferSubData");
+        try {
+            GlCoreFunctions.glNamedBufferSubData(buffer, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glNamedBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glGetNamedBufferSubData(int buffer, long offset, double[] data) {
-        runService("glGetNamedBufferSubData", () -> GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data));
+        enter("glGetNamedBufferSubData");
+        try {
+            GlCoreFunctions.glGetNamedBufferSubData(buffer, offset, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetNamedBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static java.nio.ByteBuffer glMapNamedBuffer(int buffer, int access) {
-        return callService("glMapNamedBuffer", () -> GlCoreFunctions.glMapNamedBuffer(buffer, access));
+        enter("glMapNamedBuffer");
+        try {
+            return GlCoreFunctions.glMapNamedBuffer(buffer, access);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glMapNamedBuffer", failure);
+            throw failure;
+        }
     }
 
     public static java.nio.ByteBuffer glMapNamedBuffer(int buffer, int access, java.nio.ByteBuffer oldBuffer) {
-        return callService("glMapNamedBuffer", () -> GlCoreFunctions.glMapNamedBuffer(buffer, access, oldBuffer));
+        enter("glMapNamedBuffer");
+        try {
+            return GlCoreFunctions.glMapNamedBuffer(buffer, access, oldBuffer);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glMapNamedBuffer", failure);
+            throw failure;
+        }
     }
 
     public static java.nio.ByteBuffer glMapNamedBuffer(int buffer, int access, long length, java.nio.ByteBuffer oldBuffer) {
-        return callService("glMapNamedBuffer", () -> GlCoreFunctions.glMapNamedBuffer(buffer, access, length, oldBuffer));
+        enter("glMapNamedBuffer");
+        try {
+            return GlCoreFunctions.glMapNamedBuffer(buffer, access, length, oldBuffer);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glMapNamedBuffer", failure);
+            throw failure;
+        }
     }
 
     public static long nglMapNamedBuffer(int buffer, int access) {
-        return callService("nglMapNamedBuffer", () -> GlCoreFunctions.nglMapNamedBuffer(buffer, access));
+        enter("nglMapNamedBuffer");
+        try {
+            return GlCoreFunctions.nglMapNamedBuffer(buffer, access);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglMapNamedBuffer", failure);
+            throw failure;
+        }
     }
 
     public static java.nio.ByteBuffer glMapNamedBufferRange(int buffer, long offset, long length, int access) {
-        return callService("glMapNamedBufferRange", () -> GlCoreFunctions.glMapNamedBufferRange(buffer, offset, length, access));
+        enter("glMapNamedBufferRange");
+        try {
+            return GlCoreFunctions.glMapNamedBufferRange(buffer, offset, length, access);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glMapNamedBufferRange", failure);
+            throw failure;
+        }
     }
 
     public static java.nio.ByteBuffer glMapNamedBufferRange(int buffer, long offset, long length, int access, java.nio.ByteBuffer oldBuffer) {
-        return callService("glMapNamedBufferRange", () -> GlCoreFunctions.glMapNamedBufferRange(buffer, offset, length, access, oldBuffer));
+        enter("glMapNamedBufferRange");
+        try {
+            return GlCoreFunctions.glMapNamedBufferRange(buffer, offset, length, access, oldBuffer);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glMapNamedBufferRange", failure);
+            throw failure;
+        }
     }
 
     public static long nglMapNamedBufferRange(int buffer, long offset, long length, int access) {
-        return callService("nglMapNamedBufferRange", () -> GlCoreFunctions.nglMapNamedBufferRange(buffer, offset, length, access));
+        enter("nglMapNamedBufferRange");
+        try {
+            return GlCoreFunctions.nglMapNamedBufferRange(buffer, offset, length, access);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglMapNamedBufferRange", failure);
+            throw failure;
+        }
     }
 
     public static boolean glUnmapNamedBuffer(int buffer) {
-        return callService("glUnmapNamedBuffer", () -> GlCoreFunctions.glUnmapNamedBuffer(buffer));
+        enter("glUnmapNamedBuffer");
+        try {
+            return GlCoreFunctions.glUnmapNamedBuffer(buffer);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glUnmapNamedBuffer", failure);
+            throw failure;
+        }
     }
 
     public static void glFlushMappedNamedBufferRange(int buffer, long offset, long length) {
-        runService("glFlushMappedNamedBufferRange", () -> GlCoreFunctions.glFlushMappedNamedBufferRange(buffer, offset, length));
+        enter("glFlushMappedNamedBufferRange");
+        try {
+            GlCoreFunctions.glFlushMappedNamedBufferRange(buffer, offset, length);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glFlushMappedNamedBufferRange", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetNamedBufferParameteriv(int buffer, int pname, long params) {
-        runService("nglGetNamedBufferParameteriv", () -> GlCoreFunctions.nglGetNamedBufferParameteriv(buffer, pname, params));
+        enter("nglGetNamedBufferParameteriv");
+        try {
+            GlCoreFunctions.nglGetNamedBufferParameteriv(buffer, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetNamedBufferParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetNamedBufferParameteriv(int buffer, int pname, java.nio.IntBuffer params) {
-        runService("glGetNamedBufferParameteriv", () -> GlCoreFunctions.glGetNamedBufferParameteriv(buffer, pname, params));
+        enter("glGetNamedBufferParameteriv");
+        try {
+            GlCoreFunctions.glGetNamedBufferParameteriv(buffer, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetNamedBufferParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetNamedBufferParameteriv(int buffer, int pname, int[] params) {
-        runService("glGetNamedBufferParameteriv", () -> GlCoreFunctions.glGetNamedBufferParameteriv(buffer, pname, params));
+        enter("glGetNamedBufferParameteriv");
+        try {
+            GlCoreFunctions.glGetNamedBufferParameteriv(buffer, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetNamedBufferParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static int glGetNamedBufferParameteri(int buffer, int pname) {
-        return callService("glGetNamedBufferParameteri", () -> GlCoreFunctions.glGetNamedBufferParameteri(buffer, pname));
+        enter("glGetNamedBufferParameteri");
+        try {
+            return GlCoreFunctions.glGetNamedBufferParameteri(buffer, pname);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetNamedBufferParameteri", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetNamedBufferParameteri64v(int buffer, int pname, long params) {
-        runService("nglGetNamedBufferParameteri64v", () -> GlCoreFunctions.nglGetNamedBufferParameteri64v(buffer, pname, params));
+        enter("nglGetNamedBufferParameteri64v");
+        try {
+            GlCoreFunctions.nglGetNamedBufferParameteri64v(buffer, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetNamedBufferParameteri64v", failure);
+            throw failure;
+        }
     }
 
     public static void glGetNamedBufferParameteri64v(int buffer, int pname, java.nio.LongBuffer params) {
-        runService("glGetNamedBufferParameteri64v", () -> GlCoreFunctions.glGetNamedBufferParameteri64v(buffer, pname, params));
+        enter("glGetNamedBufferParameteri64v");
+        try {
+            GlCoreFunctions.glGetNamedBufferParameteri64v(buffer, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetNamedBufferParameteri64v", failure);
+            throw failure;
+        }
     }
 
     public static void glGetNamedBufferParameteri64v(int buffer, int pname, long[] params) {
-        runService("glGetNamedBufferParameteri64v", () -> GlCoreFunctions.glGetNamedBufferParameteri64v(buffer, pname, params));
+        enter("glGetNamedBufferParameteri64v");
+        try {
+            GlCoreFunctions.glGetNamedBufferParameteri64v(buffer, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetNamedBufferParameteri64v", failure);
+            throw failure;
+        }
     }
 
     public static long glGetNamedBufferParameteri64(int buffer, int pname) {
-        return callService("glGetNamedBufferParameteri64", () -> GlCoreFunctions.glGetNamedBufferParameteri64(buffer, pname));
+        enter("glGetNamedBufferParameteri64");
+        try {
+            return GlCoreFunctions.glGetNamedBufferParameteri64(buffer, pname);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetNamedBufferParameteri64", failure);
+            throw failure;
+        }
     }
 
     public static void glBindVertexBuffer(int bindingindex, int buffer, long offset, int stride) {
-        runService("glBindVertexBuffer", () -> GlCoreFunctions.glBindVertexBuffer(bindingindex, buffer, offset, stride));
+        enter("glBindVertexBuffer");
+        try {
+            GlCoreFunctions.glBindVertexBuffer(bindingindex, buffer, offset, stride);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBindVertexBuffer", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribFormat(int attribindex, int size, int type, boolean normalized, int relativeoffset) {
-        runService("glVertexAttribFormat", () -> GlCoreFunctions.glVertexAttribFormat(attribindex, size, type, normalized, relativeoffset));
+        enter("glVertexAttribFormat");
+        try {
+            GlCoreFunctions.glVertexAttribFormat(attribindex, size, type, normalized, relativeoffset);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribFormat", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribIFormat(int attribindex, int size, int type, int relativeoffset) {
-        runService("glVertexAttribIFormat", () -> GlCoreFunctions.glVertexAttribIFormat(attribindex, size, type, relativeoffset));
+        enter("glVertexAttribIFormat");
+        try {
+            GlCoreFunctions.glVertexAttribIFormat(attribindex, size, type, relativeoffset);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribIFormat", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribBinding(int attribindex, int bindingindex) {
-        runService("glVertexAttribBinding", () -> GlCoreFunctions.glVertexAttribBinding(attribindex, bindingindex));
+        enter("glVertexAttribBinding");
+        try {
+            GlCoreFunctions.glVertexAttribBinding(attribindex, bindingindex);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribBinding", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribDivisorARB(int index, int divisor) {
-        runService("glVertexAttribDivisorARB", () -> GlCoreFunctions.glVertexAttribDivisorARB(index, divisor));
+        enter("glVertexAttribDivisorARB");
+        try {
+            GlCoreFunctions.glVertexAttribDivisorARB(index, divisor);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribDivisorARB", failure);
+            throw failure;
+        }
     }
 
     public static int glCreateVertexArrays() {
-        return callService("glCreateVertexArrays", () -> GlCoreFunctions.glCreateVertexArrays());
+        enter("glCreateVertexArrays");
+        try {
+            return GlCoreFunctions.glCreateVertexArrays();
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glCreateVertexArrays", failure);
+            throw failure;
+        }
     }
 
     public static void glCreateVertexArrays(java.nio.IntBuffer arrays) {
-        runService("glCreateVertexArrays", () -> GlCoreFunctions.glCreateVertexArrays(arrays));
+        enter("glCreateVertexArrays");
+        try {
+            GlCoreFunctions.glCreateVertexArrays(arrays);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glCreateVertexArrays", failure);
+            throw failure;
+        }
     }
 
     public static void glCreateVertexArrays(int[] arrays) {
-        runService("glCreateVertexArrays", () -> GlCoreFunctions.glCreateVertexArrays(arrays));
+        enter("glCreateVertexArrays");
+        try {
+            GlCoreFunctions.glCreateVertexArrays(arrays);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glCreateVertexArrays", failure);
+            throw failure;
+        }
     }
 
     public static void nglCreateVertexArrays(int n, long arrays) {
-        runService("nglCreateVertexArrays", () -> GlCoreFunctions.nglCreateVertexArrays(n, arrays));
+        enter("nglCreateVertexArrays");
+        try {
+            GlCoreFunctions.nglCreateVertexArrays(n, arrays);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglCreateVertexArrays", failure);
+            throw failure;
+        }
     }
 
     public static void glEnableVertexArrayAttrib(int vaobj, int index) {
-        runService("glEnableVertexArrayAttrib", () -> GlCoreFunctions.glEnableVertexArrayAttrib(vaobj, index));
+        enter("glEnableVertexArrayAttrib");
+        try {
+            GlCoreFunctions.glEnableVertexArrayAttrib(vaobj, index);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glEnableVertexArrayAttrib", failure);
+            throw failure;
+        }
     }
 
     public static void glDisableVertexArrayAttrib(int vaobj, int index) {
-        runService("glDisableVertexArrayAttrib", () -> GlCoreFunctions.glDisableVertexArrayAttrib(vaobj, index));
+        enter("glDisableVertexArrayAttrib");
+        try {
+            GlCoreFunctions.glDisableVertexArrayAttrib(vaobj, index);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDisableVertexArrayAttrib", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexArrayElementBuffer(int vaobj, int buffer) {
-        runService("glVertexArrayElementBuffer", () -> GlCoreFunctions.glVertexArrayElementBuffer(vaobj, buffer));
+        enter("glVertexArrayElementBuffer");
+        try {
+            GlCoreFunctions.glVertexArrayElementBuffer(vaobj, buffer);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexArrayElementBuffer", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexArrayVertexBuffer(int vaobj, int bindingindex, int buffer, long offset, int stride) {
-        runService("glVertexArrayVertexBuffer", () -> GlCoreFunctions.glVertexArrayVertexBuffer(vaobj, bindingindex, buffer, offset, stride));
+        enter("glVertexArrayVertexBuffer");
+        try {
+            GlCoreFunctions.glVertexArrayVertexBuffer(vaobj, bindingindex, buffer, offset, stride);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexArrayVertexBuffer", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexArrayVertexBuffers(int vaobj, int first, int count, long buffers, long offsets, long strides) {
-        runService("nglVertexArrayVertexBuffers", () -> GlCoreFunctions.nglVertexArrayVertexBuffers(vaobj, first, count, buffers, offsets, strides));
+        enter("nglVertexArrayVertexBuffers");
+        try {
+            GlCoreFunctions.nglVertexArrayVertexBuffers(vaobj, first, count, buffers, offsets, strides);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexArrayVertexBuffers", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexArrayVertexBuffers(int vaobj, int first, java.nio.IntBuffer buffers, org.lwjgl.PointerBuffer offsets, java.nio.IntBuffer strides) {
-        runService("glVertexArrayVertexBuffers", () -> GlCoreFunctions.glVertexArrayVertexBuffers(vaobj, first, buffers, offsets, strides));
+        enter("glVertexArrayVertexBuffers");
+        try {
+            GlCoreFunctions.glVertexArrayVertexBuffers(vaobj, first, buffers, offsets, strides);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexArrayVertexBuffers", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexArrayAttribFormat(int vaobj, int attribindex, int size, int type, boolean normalized, int relativeoffset) {
-        runService("glVertexArrayAttribFormat", () -> GlCoreFunctions.glVertexArrayAttribFormat(vaobj, attribindex, size, type, normalized, relativeoffset));
+        enter("glVertexArrayAttribFormat");
+        try {
+            GlCoreFunctions.glVertexArrayAttribFormat(vaobj, attribindex, size, type, normalized, relativeoffset);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexArrayAttribFormat", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexArrayAttribIFormat(int vaobj, int attribindex, int size, int type, int relativeoffset) {
-        runService("glVertexArrayAttribIFormat", () -> GlCoreFunctions.glVertexArrayAttribIFormat(vaobj, attribindex, size, type, relativeoffset));
+        enter("glVertexArrayAttribIFormat");
+        try {
+            GlCoreFunctions.glVertexArrayAttribIFormat(vaobj, attribindex, size, type, relativeoffset);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexArrayAttribIFormat", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexArrayAttribBinding(int vaobj, int attribindex, int bindingindex) {
-        runService("glVertexArrayAttribBinding", () -> GlCoreFunctions.glVertexArrayAttribBinding(vaobj, attribindex, bindingindex));
+        enter("glVertexArrayAttribBinding");
+        try {
+            GlCoreFunctions.glVertexArrayAttribBinding(vaobj, attribindex, bindingindex);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexArrayAttribBinding", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexArrayBindingDivisor(int vaobj, int bindingindex, int divisor) {
-        runService("glVertexArrayBindingDivisor", () -> GlCoreFunctions.glVertexArrayBindingDivisor(vaobj, bindingindex, divisor));
+        enter("glVertexArrayBindingDivisor");
+        try {
+            GlCoreFunctions.glVertexArrayBindingDivisor(vaobj, bindingindex, divisor);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexArrayBindingDivisor", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawArraysIndirect(int mode, long indirect) {
-        runService("glDrawArraysIndirect", () -> GlCoreFunctions.glDrawArraysIndirect(mode, indirect));
+        enter("glDrawArraysIndirect");
+        try {
+            GlCoreFunctions.glDrawArraysIndirect(mode, indirect);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawArraysIndirect", failure);
+            throw failure;
+        }
     }
 
     public static void nglDrawArraysIndirect(int mode, long indirect) {
-        runService("nglDrawArraysIndirect", () -> GlCoreFunctions.nglDrawArraysIndirect(mode, indirect));
+        enter("nglDrawArraysIndirect");
+        try {
+            GlCoreFunctions.nglDrawArraysIndirect(mode, indirect);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglDrawArraysIndirect", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElementsIndirect(int mode, int type, long indirect) {
-        runService("glDrawElementsIndirect", () -> GlCoreFunctions.glDrawElementsIndirect(mode, type, indirect));
+        enter("glDrawElementsIndirect");
+        try {
+            GlCoreFunctions.glDrawElementsIndirect(mode, type, indirect);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElementsIndirect", failure);
+            throw failure;
+        }
     }
 
     public static void nglDrawElementsIndirect(int mode, int type, long indirect) {
-        runService("nglDrawElementsIndirect", () -> GlCoreFunctions.nglDrawElementsIndirect(mode, type, indirect));
+        enter("nglDrawElementsIndirect");
+        try {
+            GlCoreFunctions.nglDrawElementsIndirect(mode, type, indirect);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglDrawElementsIndirect", failure);
+            throw failure;
+        }
     }
 
     public static void glMultiDrawArraysIndirect(int mode, long indirect, int drawcount, int stride) {
-        runService("glMultiDrawArraysIndirect", () -> GlCoreFunctions.glMultiDrawArraysIndirect(mode, indirect, drawcount, stride));
+        enter("glMultiDrawArraysIndirect");
+        try {
+            GlCoreFunctions.glMultiDrawArraysIndirect(mode, indirect, drawcount, stride);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glMultiDrawArraysIndirect", failure);
+            throw failure;
+        }
     }
 
     public static void nglMultiDrawArraysIndirect(int mode, long indirect, int drawcount, int stride) {
-        runService("nglMultiDrawArraysIndirect", () -> GlCoreFunctions.nglMultiDrawArraysIndirect(mode, indirect, drawcount, stride));
+        enter("nglMultiDrawArraysIndirect");
+        try {
+            GlCoreFunctions.nglMultiDrawArraysIndirect(mode, indirect, drawcount, stride);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglMultiDrawArraysIndirect", failure);
+            throw failure;
+        }
     }
 
     public static void glMultiDrawElementsIndirect(int mode, int type, long indirect, int drawcount, int stride) {
-        runService("glMultiDrawElementsIndirect", () -> GlCoreFunctions.glMultiDrawElementsIndirect(mode, type, indirect, drawcount, stride));
+        enter("glMultiDrawElementsIndirect");
+        try {
+            GlCoreFunctions.glMultiDrawElementsIndirect(mode, type, indirect, drawcount, stride);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glMultiDrawElementsIndirect", failure);
+            throw failure;
+        }
     }
 
     public static void nglMultiDrawElementsIndirect(int mode, int type, long indirect, int drawcount, int stride) {
-        runService("nglMultiDrawElementsIndirect", () -> GlCoreFunctions.nglMultiDrawElementsIndirect(mode, type, indirect, drawcount, stride));
+        enter("nglMultiDrawElementsIndirect");
+        try {
+            GlCoreFunctions.nglMultiDrawElementsIndirect(mode, type, indirect, drawcount, stride);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglMultiDrawElementsIndirect", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawArraysIndirect(int mode, java.nio.ByteBuffer indirect) {
-        runService("glDrawArraysIndirect", () -> GlCoreFunctions.glDrawArraysIndirect(mode, indirect));
+        enter("glDrawArraysIndirect");
+        try {
+            GlCoreFunctions.glDrawArraysIndirect(mode, indirect);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawArraysIndirect", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElementsIndirect(int mode, int type, java.nio.ByteBuffer indirect) {
-        runService("glDrawElementsIndirect", () -> GlCoreFunctions.glDrawElementsIndirect(mode, type, indirect));
+        enter("glDrawElementsIndirect");
+        try {
+            GlCoreFunctions.glDrawElementsIndirect(mode, type, indirect);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElementsIndirect", failure);
+            throw failure;
+        }
     }
 
     public static void glMultiDrawArraysIndirect(int mode, java.nio.ByteBuffer indirect, int drawcount, int stride) {
-        runService("glMultiDrawArraysIndirect", () -> GlCoreFunctions.glMultiDrawArraysIndirect(mode, indirect, drawcount, stride));
+        enter("glMultiDrawArraysIndirect");
+        try {
+            GlCoreFunctions.glMultiDrawArraysIndirect(mode, indirect, drawcount, stride);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glMultiDrawArraysIndirect", failure);
+            throw failure;
+        }
     }
 
     public static void glMultiDrawElementsIndirect(int mode, int type, java.nio.ByteBuffer indirect, int drawcount, int stride) {
-        runService("glMultiDrawElementsIndirect", () -> GlCoreFunctions.glMultiDrawElementsIndirect(mode, type, indirect, drawcount, stride));
+        enter("glMultiDrawElementsIndirect");
+        try {
+            GlCoreFunctions.glMultiDrawElementsIndirect(mode, type, indirect, drawcount, stride);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glMultiDrawElementsIndirect", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawArraysIndirect(int mode, java.nio.IntBuffer indirect) {
-        runService("glDrawArraysIndirect", () -> GlCoreFunctions.glDrawArraysIndirect(mode, indirect));
+        enter("glDrawArraysIndirect");
+        try {
+            GlCoreFunctions.glDrawArraysIndirect(mode, indirect);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawArraysIndirect", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElementsIndirect(int mode, int type, java.nio.IntBuffer indirect) {
-        runService("glDrawElementsIndirect", () -> GlCoreFunctions.glDrawElementsIndirect(mode, type, indirect));
+        enter("glDrawElementsIndirect");
+        try {
+            GlCoreFunctions.glDrawElementsIndirect(mode, type, indirect);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElementsIndirect", failure);
+            throw failure;
+        }
     }
 
     public static void glMultiDrawArraysIndirect(int mode, java.nio.IntBuffer indirect, int drawcount, int stride) {
-        runService("glMultiDrawArraysIndirect", () -> GlCoreFunctions.glMultiDrawArraysIndirect(mode, indirect, drawcount, stride));
+        enter("glMultiDrawArraysIndirect");
+        try {
+            GlCoreFunctions.glMultiDrawArraysIndirect(mode, indirect, drawcount, stride);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glMultiDrawArraysIndirect", failure);
+            throw failure;
+        }
     }
 
     public static void glMultiDrawElementsIndirect(int mode, int type, java.nio.IntBuffer indirect, int drawcount, int stride) {
-        runService("glMultiDrawElementsIndirect", () -> GlCoreFunctions.glMultiDrawElementsIndirect(mode, type, indirect, drawcount, stride));
+        enter("glMultiDrawElementsIndirect");
+        try {
+            GlCoreFunctions.glMultiDrawElementsIndirect(mode, type, indirect, drawcount, stride);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glMultiDrawElementsIndirect", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawArraysIndirect(int mode, int[] indirect) {
-        runService("glDrawArraysIndirect", () -> GlCoreFunctions.glDrawArraysIndirect(mode, indirect));
+        enter("glDrawArraysIndirect");
+        try {
+            GlCoreFunctions.glDrawArraysIndirect(mode, indirect);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawArraysIndirect", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElementsIndirect(int mode, int type, int[] indirect) {
-        runService("glDrawElementsIndirect", () -> GlCoreFunctions.glDrawElementsIndirect(mode, type, indirect));
+        enter("glDrawElementsIndirect");
+        try {
+            GlCoreFunctions.glDrawElementsIndirect(mode, type, indirect);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElementsIndirect", failure);
+            throw failure;
+        }
     }
 
     public static void glMultiDrawArraysIndirect(int mode, int[] indirect, int drawcount, int stride) {
-        runService("glMultiDrawArraysIndirect", () -> GlCoreFunctions.glMultiDrawArraysIndirect(mode, indirect, drawcount, stride));
+        enter("glMultiDrawArraysIndirect");
+        try {
+            GlCoreFunctions.glMultiDrawArraysIndirect(mode, indirect, drawcount, stride);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glMultiDrawArraysIndirect", failure);
+            throw failure;
+        }
     }
 
     public static void glMultiDrawElementsIndirect(int mode, int type, int[] indirect, int drawcount, int stride) {
-        runService("glMultiDrawElementsIndirect", () -> GlCoreFunctions.glMultiDrawElementsIndirect(mode, type, indirect, drawcount, stride));
+        enter("glMultiDrawElementsIndirect");
+        try {
+            GlCoreFunctions.glMultiDrawElementsIndirect(mode, type, indirect, drawcount, stride);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glMultiDrawElementsIndirect", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawArraysInstancedBaseInstance(int mode, int first, int count, int primcount, int baseinstance) {
-        runService("glDrawArraysInstancedBaseInstance", () -> GlCoreFunctions.glDrawArraysInstancedBaseInstance(mode, first, count, primcount, baseinstance));
+        enter("glDrawArraysInstancedBaseInstance");
+        try {
+            GlCoreFunctions.glDrawArraysInstancedBaseInstance(mode, first, count, primcount, baseinstance);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawArraysInstancedBaseInstance", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElementsInstancedBaseInstance(int mode, int count, int type, long indices, int primcount, int baseinstance) {
-        runService("glDrawElementsInstancedBaseInstance", () -> GlCoreFunctions.glDrawElementsInstancedBaseInstance(mode, count, type, indices, primcount, baseinstance));
+        enter("glDrawElementsInstancedBaseInstance");
+        try {
+            GlCoreFunctions.glDrawElementsInstancedBaseInstance(mode, count, type, indices, primcount, baseinstance);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElementsInstancedBaseInstance", failure);
+            throw failure;
+        }
     }
 
     public static void nglDrawElementsInstancedBaseInstance(int mode, int count, int type, long indices, int primcount, int baseinstance) {
-        runService("nglDrawElementsInstancedBaseInstance", () -> GlCoreFunctions.nglDrawElementsInstancedBaseInstance(mode, count, type, indices, primcount, baseinstance));
+        enter("nglDrawElementsInstancedBaseInstance");
+        try {
+            GlCoreFunctions.nglDrawElementsInstancedBaseInstance(mode, count, type, indices, primcount, baseinstance);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglDrawElementsInstancedBaseInstance", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElementsInstancedBaseVertexBaseInstance(int mode, int count, int type, long indices, int primcount, int basevertex, int baseinstance) {
-        runService("glDrawElementsInstancedBaseVertexBaseInstance", () -> GlCoreFunctions.glDrawElementsInstancedBaseVertexBaseInstance(mode, count, type, indices, primcount, basevertex, baseinstance));
+        enter("glDrawElementsInstancedBaseVertexBaseInstance");
+        try {
+            GlCoreFunctions.glDrawElementsInstancedBaseVertexBaseInstance(mode, count, type, indices, primcount, basevertex, baseinstance);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElementsInstancedBaseVertexBaseInstance", failure);
+            throw failure;
+        }
     }
 
     public static void nglDrawElementsInstancedBaseVertexBaseInstance(int mode, int count, int type, long indices, int primcount, int basevertex, int baseinstance) {
-        runService("nglDrawElementsInstancedBaseVertexBaseInstance", () -> GlCoreFunctions.nglDrawElementsInstancedBaseVertexBaseInstance(mode, count, type, indices, primcount, basevertex, baseinstance));
+        enter("nglDrawElementsInstancedBaseVertexBaseInstance");
+        try {
+            GlCoreFunctions.nglDrawElementsInstancedBaseVertexBaseInstance(mode, count, type, indices, primcount, basevertex, baseinstance);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglDrawElementsInstancedBaseVertexBaseInstance", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElementsInstancedBaseInstance(int mode, int type, java.nio.ByteBuffer indices, int primcount, int baseinstance) {
-        runService("glDrawElementsInstancedBaseInstance", () -> GlCoreFunctions.glDrawElementsInstancedBaseInstance(mode, type, indices, primcount, baseinstance));
+        enter("glDrawElementsInstancedBaseInstance");
+        try {
+            GlCoreFunctions.glDrawElementsInstancedBaseInstance(mode, type, indices, primcount, baseinstance);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElementsInstancedBaseInstance", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElementsInstancedBaseInstance(int mode, java.nio.ByteBuffer indices, int primcount, int baseinstance) {
-        runService("glDrawElementsInstancedBaseInstance", () -> GlCoreFunctions.glDrawElementsInstancedBaseInstance(mode, indices, primcount, baseinstance));
+        enter("glDrawElementsInstancedBaseInstance");
+        try {
+            GlCoreFunctions.glDrawElementsInstancedBaseInstance(mode, indices, primcount, baseinstance);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElementsInstancedBaseInstance", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElementsInstancedBaseVertexBaseInstance(int mode, java.nio.ByteBuffer indices, int primcount, int basevertex, int baseinstance) {
-        runService("glDrawElementsInstancedBaseVertexBaseInstance", () -> GlCoreFunctions.glDrawElementsInstancedBaseVertexBaseInstance(mode, indices, primcount, basevertex, baseinstance));
+        enter("glDrawElementsInstancedBaseVertexBaseInstance");
+        try {
+            GlCoreFunctions.glDrawElementsInstancedBaseVertexBaseInstance(mode, indices, primcount, basevertex, baseinstance);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElementsInstancedBaseVertexBaseInstance", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElementsInstancedBaseInstance(int mode, java.nio.ShortBuffer indices, int primcount, int baseinstance) {
-        runService("glDrawElementsInstancedBaseInstance", () -> GlCoreFunctions.glDrawElementsInstancedBaseInstance(mode, indices, primcount, baseinstance));
+        enter("glDrawElementsInstancedBaseInstance");
+        try {
+            GlCoreFunctions.glDrawElementsInstancedBaseInstance(mode, indices, primcount, baseinstance);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElementsInstancedBaseInstance", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElementsInstancedBaseVertexBaseInstance(int mode, java.nio.ShortBuffer indices, int primcount, int basevertex, int baseinstance) {
-        runService("glDrawElementsInstancedBaseVertexBaseInstance", () -> GlCoreFunctions.glDrawElementsInstancedBaseVertexBaseInstance(mode, indices, primcount, basevertex, baseinstance));
+        enter("glDrawElementsInstancedBaseVertexBaseInstance");
+        try {
+            GlCoreFunctions.glDrawElementsInstancedBaseVertexBaseInstance(mode, indices, primcount, basevertex, baseinstance);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElementsInstancedBaseVertexBaseInstance", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElementsInstancedBaseInstance(int mode, java.nio.IntBuffer indices, int primcount, int baseinstance) {
-        runService("glDrawElementsInstancedBaseInstance", () -> GlCoreFunctions.glDrawElementsInstancedBaseInstance(mode, indices, primcount, baseinstance));
+        enter("glDrawElementsInstancedBaseInstance");
+        try {
+            GlCoreFunctions.glDrawElementsInstancedBaseInstance(mode, indices, primcount, baseinstance);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElementsInstancedBaseInstance", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElementsInstancedBaseVertexBaseInstance(int mode, java.nio.IntBuffer indices, int primcount, int basevertex, int baseinstance) {
-        runService("glDrawElementsInstancedBaseVertexBaseInstance", () -> GlCoreFunctions.glDrawElementsInstancedBaseVertexBaseInstance(mode, indices, primcount, basevertex, baseinstance));
+        enter("glDrawElementsInstancedBaseVertexBaseInstance");
+        try {
+            GlCoreFunctions.glDrawElementsInstancedBaseVertexBaseInstance(mode, indices, primcount, basevertex, baseinstance);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElementsInstancedBaseVertexBaseInstance", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElementsInstancedBaseVertexBaseInstance(int mode, int type, java.nio.ByteBuffer indices, int primcount, int basevertex, int baseinstance) {
-        runService("glDrawElementsInstancedBaseVertexBaseInstance", () -> GlCoreFunctions.glDrawElementsInstancedBaseVertexBaseInstance(mode, type, indices, primcount, basevertex, baseinstance));
+        enter("glDrawElementsInstancedBaseVertexBaseInstance");
+        try {
+            GlCoreFunctions.glDrawElementsInstancedBaseVertexBaseInstance(mode, type, indices, primcount, basevertex, baseinstance);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElementsInstancedBaseVertexBaseInstance", failure);
+            throw failure;
+        }
     }
 
     public static void glColor4f(float red, float green, float blue, float alpha) {
-        runService("glColor4f", () -> GlCoreFunctions.glColor4f(red, green, blue, alpha));
+        enter("glColor4f");
+        try {
+            GlCoreFunctions.glColor4f(red, green, blue, alpha);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glColor4f", failure);
+            throw failure;
+        }
     }
 
     public static void glFogf(int pname, float param) {
-        runService("glFogf", () -> GlCoreFunctions.glFogf(pname, param));
+        enter("glFogf");
+        try {
+            GlCoreFunctions.glFogf(pname, param);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glFogf", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribIPointerEXT(int index, int size, int type, int stride, long offset) {
-        runService("glVertexAttribIPointerEXT", () -> GlCoreFunctions.glVertexAttribIPointer(index, size, type, stride, offset));
+        enter("glVertexAttribIPointerEXT");
+        try {
+            GlCoreFunctions.glVertexAttribIPointer(index, size, type, stride, offset);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribIPointerEXT", failure);
+            throw failure;
+        }
     }
 
     public static int glGenVertexArrays() {
-        return callService("glGenVertexArrays", () -> GlCoreFunctions.glGenVertexArrays());
+        enter("glGenVertexArrays");
+        try {
+            return GlCoreFunctions.glGenVertexArrays();
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGenVertexArrays", failure);
+            throw failure;
+        }
     }
 
     public static void glGenVertexArrays(java.nio.IntBuffer arrays) {
-        runService("glGenVertexArrays", () -> GlCoreFunctions.glGenVertexArrays(arrays));
+        enter("glGenVertexArrays");
+        try {
+            GlCoreFunctions.glGenVertexArrays(arrays);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGenVertexArrays", failure);
+            throw failure;
+        }
     }
 
     public static void nglGenVertexArrays(int count, long arrays) {
-        runService("nglGenVertexArrays", () -> GlCoreFunctions.nglGenVertexArrays(count, arrays));
+        enter("nglGenVertexArrays");
+        try {
+            GlCoreFunctions.nglGenVertexArrays(count, arrays);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGenVertexArrays", failure);
+            throw failure;
+        }
     }
 
     public static void glBindVertexArray(int array) {
-        runService("glBindVertexArray", () -> GlCoreFunctions.glBindVertexArray(array));
+        enter("glBindVertexArray");
+        try {
+            GlCoreFunctions.glBindVertexArray(array);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBindVertexArray", failure);
+            throw failure;
+        }
     }
 
     public static boolean glIsVertexArray(int array) {
-        return callService("glIsVertexArray", () -> GlCoreFunctions.glIsVertexArray(array));
+        enter("glIsVertexArray");
+        try {
+            return GlCoreFunctions.glIsVertexArray(array);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glIsVertexArray", failure);
+            throw failure;
+        }
     }
 
     public static void glDeleteVertexArrays(int array) {
-        runService("glDeleteVertexArrays", () -> GlCoreFunctions.glDeleteVertexArrays(array));
+        enter("glDeleteVertexArrays");
+        try {
+            GlCoreFunctions.glDeleteVertexArrays(array);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDeleteVertexArrays", failure);
+            throw failure;
+        }
     }
 
     public static void glDeleteVertexArrays(java.nio.IntBuffer arrays) {
-        runService("glDeleteVertexArrays", () -> GlCoreFunctions.glDeleteVertexArrays(arrays));
+        enter("glDeleteVertexArrays");
+        try {
+            GlCoreFunctions.glDeleteVertexArrays(arrays);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDeleteVertexArrays", failure);
+            throw failure;
+        }
     }
 
     public static void nglDeleteVertexArrays(int count, long arrays) {
-        runService("nglDeleteVertexArrays", () -> GlCoreFunctions.nglDeleteVertexArrays(count, arrays));
+        enter("nglDeleteVertexArrays");
+        try {
+            GlCoreFunctions.nglDeleteVertexArrays(count, arrays);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglDeleteVertexArrays", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribPointer(int index, int size, int type, boolean normalized, int stride, long offset) {
-        runService("glVertexAttribPointer", () -> GlCoreFunctions.glVertexAttribPointer(index, size, type, normalized, stride, offset));
+        enter("glVertexAttribPointer");
+        try {
+            GlCoreFunctions.glVertexAttribPointer(index, size, type, normalized, stride, offset);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribPointer", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttribPointer(int index, int size, int type, boolean normalized, int stride, long offset) {
-        runService("nglVertexAttribPointer", () -> GlCoreFunctions.nglVertexAttribPointer(index, size, type, normalized, stride, offset));
+        enter("nglVertexAttribPointer");
+        try {
+            GlCoreFunctions.nglVertexAttribPointer(index, size, type, normalized, stride, offset);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttribPointer", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribIPointer(int index, int size, int type, int stride, long offset) {
-        runService("glVertexAttribIPointer", () -> GlCoreFunctions.glVertexAttribIPointer(index, size, type, stride, offset));
+        enter("glVertexAttribIPointer");
+        try {
+            GlCoreFunctions.glVertexAttribIPointer(index, size, type, stride, offset);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribIPointer", failure);
+            throw failure;
+        }
     }
 
     public static void nglVertexAttribIPointer(int index, int size, int type, int stride, long offset) {
-        runService("nglVertexAttribIPointer", () -> GlCoreFunctions.nglVertexAttribIPointer(index, size, type, stride, offset));
+        enter("nglVertexAttribIPointer");
+        try {
+            GlCoreFunctions.nglVertexAttribIPointer(index, size, type, stride, offset);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglVertexAttribIPointer", failure);
+            throw failure;
+        }
     }
 
     public static void glEnableVertexAttribArray(int index) {
-        runService("glEnableVertexAttribArray", () -> GlCoreFunctions.glEnableVertexAttribArray(index));
+        enter("glEnableVertexAttribArray");
+        try {
+            GlCoreFunctions.glEnableVertexAttribArray(index);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glEnableVertexAttribArray", failure);
+            throw failure;
+        }
     }
 
     public static void glDisableVertexAttribArray(int index) {
-        runService("glDisableVertexAttribArray", () -> GlCoreFunctions.glDisableVertexAttribArray(index));
+        enter("glDisableVertexAttribArray");
+        try {
+            GlCoreFunctions.glDisableVertexAttribArray(index);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDisableVertexAttribArray", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribDivisor(int index, int divisor) {
-        runService("glVertexAttribDivisor", () -> GlCoreFunctions.glVertexAttribDivisor(index, divisor));
+        enter("glVertexAttribDivisor");
+        try {
+            GlCoreFunctions.glVertexAttribDivisor(index, divisor);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribDivisor", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexBindingDivisor(int bindingindex, int divisor) {
-        runService("glVertexBindingDivisor", () -> GlCoreFunctions.glVertexBindingDivisor(bindingindex, divisor));
+        enter("glVertexBindingDivisor");
+        try {
+            GlCoreFunctions.glVertexBindingDivisor(bindingindex, divisor);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexBindingDivisor", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawArrays(int mode, int first, int count) {
-        runService("glDrawArrays", () -> GlCoreFunctions.glDrawArrays(mode, first, count));
+        enter("glDrawArrays");
+        try {
+            GlCoreFunctions.glDrawArrays(mode, first, count);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawArrays", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawArraysInstanced(int mode, int first, int count, int instances) {
-        runService("glDrawArraysInstanced", () -> GlCoreFunctions.glDrawArraysInstanced(mode, first, count, instances));
+        enter("glDrawArraysInstanced");
+        try {
+            GlCoreFunctions.glDrawArraysInstanced(mode, first, count, instances);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawArraysInstanced", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElements(int mode, int count, int type, long indices) {
-        runService("glDrawElements", () -> GlCoreFunctions.glDrawElements(mode, count, type, indices));
+        enter("glDrawElements");
+        try {
+            GlCoreFunctions.glDrawElements(mode, count, type, indices);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElements", failure);
+            throw failure;
+        }
     }
 
     public static void nglDrawElements(int mode, int count, int type, long indices) {
-        runService("nglDrawElements", () -> GlCoreFunctions.nglDrawElements(mode, count, type, indices));
+        enter("nglDrawElements");
+        try {
+            GlCoreFunctions.nglDrawElements(mode, count, type, indices);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglDrawElements", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElementsInstanced(int mode, int count, int type, long indices, int instances) {
-        runService("glDrawElementsInstanced", () -> GlCoreFunctions.glDrawElementsInstanced(mode, count, type, indices, instances));
+        enter("glDrawElementsInstanced");
+        try {
+            GlCoreFunctions.glDrawElementsInstanced(mode, count, type, indices, instances);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElementsInstanced", failure);
+            throw failure;
+        }
     }
 
     public static void nglDrawElementsInstanced(int mode, int count, int type, long indices, int instances) {
-        runService("nglDrawElementsInstanced", () -> GlCoreFunctions.nglDrawElementsInstanced(mode, count, type, indices, instances));
+        enter("nglDrawElementsInstanced");
+        try {
+            GlCoreFunctions.nglDrawElementsInstanced(mode, count, type, indices, instances);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglDrawElementsInstanced", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElementsBaseVertex(int mode, int count, int type, long indices, int baseVertex) {
-        runService("glDrawElementsBaseVertex", () -> GlCoreFunctions.glDrawElementsBaseVertex(mode, count, type, indices, baseVertex));
+        enter("glDrawElementsBaseVertex");
+        try {
+            GlCoreFunctions.glDrawElementsBaseVertex(mode, count, type, indices, baseVertex);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElementsBaseVertex", failure);
+            throw failure;
+        }
     }
 
     public static void nglDrawElementsBaseVertex(int mode, int count, int type, long indices, int baseVertex) {
-        runService("nglDrawElementsBaseVertex", () -> GlCoreFunctions.nglDrawElementsBaseVertex(mode, count, type, indices, baseVertex));
+        enter("nglDrawElementsBaseVertex");
+        try {
+            GlCoreFunctions.nglDrawElementsBaseVertex(mode, count, type, indices, baseVertex);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglDrawElementsBaseVertex", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElementsInstancedBaseVertex(int mode, int count, int type, long indices, int instances, int baseVertex) {
-        runService("glDrawElementsInstancedBaseVertex", () -> GlCoreFunctions.glDrawElementsInstancedBaseVertex(mode, count, type, indices, instances, baseVertex));
+        enter("glDrawElementsInstancedBaseVertex");
+        try {
+            GlCoreFunctions.glDrawElementsInstancedBaseVertex(mode, count, type, indices, instances, baseVertex);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElementsInstancedBaseVertex", failure);
+            throw failure;
+        }
     }
 
     public static void nglDrawElementsInstancedBaseVertex(int mode, int count, int type, long indices, int instances, int baseVertex) {
-        runService("nglDrawElementsInstancedBaseVertex", () -> GlCoreFunctions.nglDrawElementsInstancedBaseVertex(mode, count, type, indices, instances, baseVertex));
+        enter("nglDrawElementsInstancedBaseVertex");
+        try {
+            GlCoreFunctions.nglDrawElementsInstancedBaseVertex(mode, count, type, indices, instances, baseVertex);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglDrawElementsInstancedBaseVertex", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribPointer(int index, int size, int type, boolean normalized, int stride, java.nio.ByteBuffer data) {
-        runService("glVertexAttribPointer", () -> GlCoreFunctions.glVertexAttribPointer(index, size, type, normalized, stride, data));
+        enter("glVertexAttribPointer");
+        try {
+            GlCoreFunctions.glVertexAttribPointer(index, size, type, normalized, stride, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribPointer", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribIPointer(int index, int size, int type, int stride, java.nio.ByteBuffer data) {
-        runService("glVertexAttribIPointer", () -> GlCoreFunctions.glVertexAttribIPointer(index, size, type, stride, data));
+        enter("glVertexAttribIPointer");
+        try {
+            GlCoreFunctions.glVertexAttribIPointer(index, size, type, stride, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribIPointer", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribPointer(int index, int size, int type, boolean normalized, int stride, java.nio.ShortBuffer data) {
-        runService("glVertexAttribPointer", () -> GlCoreFunctions.glVertexAttribPointer(index, size, type, normalized, stride, data));
+        enter("glVertexAttribPointer");
+        try {
+            GlCoreFunctions.glVertexAttribPointer(index, size, type, normalized, stride, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribPointer", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribIPointer(int index, int size, int type, int stride, java.nio.ShortBuffer data) {
-        runService("glVertexAttribIPointer", () -> GlCoreFunctions.glVertexAttribIPointer(index, size, type, stride, data));
+        enter("glVertexAttribIPointer");
+        try {
+            GlCoreFunctions.glVertexAttribIPointer(index, size, type, stride, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribIPointer", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribPointer(int index, int size, int type, boolean normalized, int stride, java.nio.IntBuffer data) {
-        runService("glVertexAttribPointer", () -> GlCoreFunctions.glVertexAttribPointer(index, size, type, normalized, stride, data));
+        enter("glVertexAttribPointer");
+        try {
+            GlCoreFunctions.glVertexAttribPointer(index, size, type, normalized, stride, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribPointer", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribIPointer(int index, int size, int type, int stride, java.nio.IntBuffer data) {
-        runService("glVertexAttribIPointer", () -> GlCoreFunctions.glVertexAttribIPointer(index, size, type, stride, data));
+        enter("glVertexAttribIPointer");
+        try {
+            GlCoreFunctions.glVertexAttribIPointer(index, size, type, stride, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribIPointer", failure);
+            throw failure;
+        }
     }
 
     public static void glVertexAttribPointer(int index, int size, int type, boolean normalized, int stride, java.nio.FloatBuffer data) {
-        runService("glVertexAttribPointer", () -> GlCoreFunctions.glVertexAttribPointer(index, size, type, normalized, stride, data));
+        enter("glVertexAttribPointer");
+        try {
+            GlCoreFunctions.glVertexAttribPointer(index, size, type, normalized, stride, data);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glVertexAttribPointer", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElements(int mode, int type, java.nio.ByteBuffer indices) {
-        runService("glDrawElements", () -> GlCoreFunctions.glDrawElements(mode, type, indices));
+        enter("glDrawElements");
+        try {
+            GlCoreFunctions.glDrawElements(mode, type, indices);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElements", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElements(int mode, java.nio.ByteBuffer indices) {
-        runService("glDrawElements", () -> GlCoreFunctions.glDrawElements(mode, indices));
+        enter("glDrawElements");
+        try {
+            GlCoreFunctions.glDrawElements(mode, indices);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElements", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElements(int mode, java.nio.ShortBuffer indices) {
-        runService("glDrawElements", () -> GlCoreFunctions.glDrawElements(mode, indices));
+        enter("glDrawElements");
+        try {
+            GlCoreFunctions.glDrawElements(mode, indices);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElements", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElements(int mode, java.nio.IntBuffer indices) {
-        runService("glDrawElements", () -> GlCoreFunctions.glDrawElements(mode, indices));
+        enter("glDrawElements");
+        try {
+            GlCoreFunctions.glDrawElements(mode, indices);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElements", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElementsInstanced(int mode, int type, java.nio.ByteBuffer indices, int instances) {
-        runService("glDrawElementsInstanced", () -> GlCoreFunctions.glDrawElementsInstanced(mode, type, indices, instances));
+        enter("glDrawElementsInstanced");
+        try {
+            GlCoreFunctions.glDrawElementsInstanced(mode, type, indices, instances);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElementsInstanced", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElementsInstanced(int mode, java.nio.ByteBuffer indices, int instances) {
-        runService("glDrawElementsInstanced", () -> GlCoreFunctions.glDrawElementsInstanced(mode, indices, instances));
+        enter("glDrawElementsInstanced");
+        try {
+            GlCoreFunctions.glDrawElementsInstanced(mode, indices, instances);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElementsInstanced", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElementsInstanced(int mode, java.nio.ShortBuffer indices, int instances) {
-        runService("glDrawElementsInstanced", () -> GlCoreFunctions.glDrawElementsInstanced(mode, indices, instances));
+        enter("glDrawElementsInstanced");
+        try {
+            GlCoreFunctions.glDrawElementsInstanced(mode, indices, instances);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElementsInstanced", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElementsInstanced(int mode, java.nio.IntBuffer indices, int instances) {
-        runService("glDrawElementsInstanced", () -> GlCoreFunctions.glDrawElementsInstanced(mode, indices, instances));
+        enter("glDrawElementsInstanced");
+        try {
+            GlCoreFunctions.glDrawElementsInstanced(mode, indices, instances);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElementsInstanced", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElementsBaseVertex(int mode, int type, java.nio.ByteBuffer indices, int baseVertex) {
-        runService("glDrawElementsBaseVertex", () -> GlCoreFunctions.glDrawElementsBaseVertex(mode, type, indices, baseVertex));
+        enter("glDrawElementsBaseVertex");
+        try {
+            GlCoreFunctions.glDrawElementsBaseVertex(mode, type, indices, baseVertex);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElementsBaseVertex", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElementsBaseVertex(int mode, java.nio.ByteBuffer indices, int baseVertex) {
-        runService("glDrawElementsBaseVertex", () -> GlCoreFunctions.glDrawElementsBaseVertex(mode, indices, baseVertex));
+        enter("glDrawElementsBaseVertex");
+        try {
+            GlCoreFunctions.glDrawElementsBaseVertex(mode, indices, baseVertex);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElementsBaseVertex", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElementsBaseVertex(int mode, java.nio.ShortBuffer indices, int baseVertex) {
-        runService("glDrawElementsBaseVertex", () -> GlCoreFunctions.glDrawElementsBaseVertex(mode, indices, baseVertex));
+        enter("glDrawElementsBaseVertex");
+        try {
+            GlCoreFunctions.glDrawElementsBaseVertex(mode, indices, baseVertex);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElementsBaseVertex", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElementsBaseVertex(int mode, java.nio.IntBuffer indices, int baseVertex) {
-        runService("glDrawElementsBaseVertex", () -> GlCoreFunctions.glDrawElementsBaseVertex(mode, indices, baseVertex));
+        enter("glDrawElementsBaseVertex");
+        try {
+            GlCoreFunctions.glDrawElementsBaseVertex(mode, indices, baseVertex);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElementsBaseVertex", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElementsInstancedBaseVertex(int mode, int type, java.nio.ByteBuffer indices, int instances, int baseVertex) {
-        runService("glDrawElementsInstancedBaseVertex", () -> GlCoreFunctions.glDrawElementsInstancedBaseVertex(mode, type, indices, instances, baseVertex));
+        enter("glDrawElementsInstancedBaseVertex");
+        try {
+            GlCoreFunctions.glDrawElementsInstancedBaseVertex(mode, type, indices, instances, baseVertex);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElementsInstancedBaseVertex", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElementsInstancedBaseVertex(int mode, java.nio.ByteBuffer indices, int instances, int baseVertex) {
-        runService("glDrawElementsInstancedBaseVertex", () -> GlCoreFunctions.glDrawElementsInstancedBaseVertex(mode, indices, instances, baseVertex));
+        enter("glDrawElementsInstancedBaseVertex");
+        try {
+            GlCoreFunctions.glDrawElementsInstancedBaseVertex(mode, indices, instances, baseVertex);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElementsInstancedBaseVertex", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElementsInstancedBaseVertex(int mode, java.nio.ShortBuffer indices, int instances, int baseVertex) {
-        runService("glDrawElementsInstancedBaseVertex", () -> GlCoreFunctions.glDrawElementsInstancedBaseVertex(mode, indices, instances, baseVertex));
+        enter("glDrawElementsInstancedBaseVertex");
+        try {
+            GlCoreFunctions.glDrawElementsInstancedBaseVertex(mode, indices, instances, baseVertex);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElementsInstancedBaseVertex", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawElementsInstancedBaseVertex(int mode, java.nio.IntBuffer indices, int instances, int baseVertex) {
-        runService("glDrawElementsInstancedBaseVertex", () -> GlCoreFunctions.glDrawElementsInstancedBaseVertex(mode, indices, instances, baseVertex));
+        enter("glDrawElementsInstancedBaseVertex");
+        try {
+            GlCoreFunctions.glDrawElementsInstancedBaseVertex(mode, indices, instances, baseVertex);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawElementsInstancedBaseVertex", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawRangeElements(int mode, int start, int end, int count, int type, long indices) {
-        runService("glDrawRangeElements", () -> GlCoreFunctions.glDrawRangeElements(mode, start, end, count, type, indices));
+        enter("glDrawRangeElements");
+        try {
+            GlCoreFunctions.glDrawRangeElements(mode, start, end, count, type, indices);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawRangeElements", failure);
+            throw failure;
+        }
     }
 
     public static void nglDrawRangeElements(int mode, int start, int end, int count, int type, long indices) {
-        runService("nglDrawRangeElements", () -> GlCoreFunctions.nglDrawRangeElements(mode, start, end, count, type, indices));
+        enter("nglDrawRangeElements");
+        try {
+            GlCoreFunctions.nglDrawRangeElements(mode, start, end, count, type, indices);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglDrawRangeElements", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawRangeElementsBaseVertex(int mode, int start, int end, int count, int type, long indices, int baseVertex) {
-        runService("glDrawRangeElementsBaseVertex", () -> GlCoreFunctions.glDrawRangeElementsBaseVertex(mode, start, end, count, type, indices, baseVertex));
+        enter("glDrawRangeElementsBaseVertex");
+        try {
+            GlCoreFunctions.glDrawRangeElementsBaseVertex(mode, start, end, count, type, indices, baseVertex);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawRangeElementsBaseVertex", failure);
+            throw failure;
+        }
     }
 
     public static void nglDrawRangeElementsBaseVertex(int mode, int start, int end, int count, int type, long indices, int baseVertex) {
-        runService("nglDrawRangeElementsBaseVertex", () -> GlCoreFunctions.nglDrawRangeElementsBaseVertex(mode, start, end, count, type, indices, baseVertex));
+        enter("nglDrawRangeElementsBaseVertex");
+        try {
+            GlCoreFunctions.nglDrawRangeElementsBaseVertex(mode, start, end, count, type, indices, baseVertex);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglDrawRangeElementsBaseVertex", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawRangeElements(int mode, int start, int end, int type, java.nio.ByteBuffer indices) {
-        runService("glDrawRangeElements", () -> GlCoreFunctions.glDrawRangeElements(mode, start, end, type, indices));
+        enter("glDrawRangeElements");
+        try {
+            GlCoreFunctions.glDrawRangeElements(mode, start, end, type, indices);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawRangeElements", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawRangeElements(int mode, int start, int end, java.nio.ByteBuffer indices) {
-        runService("glDrawRangeElements", () -> GlCoreFunctions.glDrawRangeElements(mode, start, end, indices));
+        enter("glDrawRangeElements");
+        try {
+            GlCoreFunctions.glDrawRangeElements(mode, start, end, indices);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawRangeElements", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawRangeElements(int mode, int start, int end, java.nio.ShortBuffer indices) {
-        runService("glDrawRangeElements", () -> GlCoreFunctions.glDrawRangeElements(mode, start, end, indices));
+        enter("glDrawRangeElements");
+        try {
+            GlCoreFunctions.glDrawRangeElements(mode, start, end, indices);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawRangeElements", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawRangeElements(int mode, int start, int end, java.nio.IntBuffer indices) {
-        runService("glDrawRangeElements", () -> GlCoreFunctions.glDrawRangeElements(mode, start, end, indices));
+        enter("glDrawRangeElements");
+        try {
+            GlCoreFunctions.glDrawRangeElements(mode, start, end, indices);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawRangeElements", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawRangeElementsBaseVertex(int mode, int start, int end, int type, java.nio.ByteBuffer indices, int baseVertex) {
-        runService("glDrawRangeElementsBaseVertex", () -> GlCoreFunctions.glDrawRangeElementsBaseVertex(mode, start, end, type, indices, baseVertex));
+        enter("glDrawRangeElementsBaseVertex");
+        try {
+            GlCoreFunctions.glDrawRangeElementsBaseVertex(mode, start, end, type, indices, baseVertex);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawRangeElementsBaseVertex", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawRangeElementsBaseVertex(int mode, int start, int end, java.nio.ByteBuffer indices, int baseVertex) {
-        runService("glDrawRangeElementsBaseVertex", () -> GlCoreFunctions.glDrawRangeElementsBaseVertex(mode, start, end, indices, baseVertex));
+        enter("glDrawRangeElementsBaseVertex");
+        try {
+            GlCoreFunctions.glDrawRangeElementsBaseVertex(mode, start, end, indices, baseVertex);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawRangeElementsBaseVertex", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawRangeElementsBaseVertex(int mode, int start, int end, java.nio.ShortBuffer indices, int baseVertex) {
-        runService("glDrawRangeElementsBaseVertex", () -> GlCoreFunctions.glDrawRangeElementsBaseVertex(mode, start, end, indices, baseVertex));
+        enter("glDrawRangeElementsBaseVertex");
+        try {
+            GlCoreFunctions.glDrawRangeElementsBaseVertex(mode, start, end, indices, baseVertex);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawRangeElementsBaseVertex", failure);
+            throw failure;
+        }
     }
 
     public static void glDrawRangeElementsBaseVertex(int mode, int start, int end, java.nio.IntBuffer indices, int baseVertex) {
-        runService("glDrawRangeElementsBaseVertex", () -> GlCoreFunctions.glDrawRangeElementsBaseVertex(mode, start, end, indices, baseVertex));
+        enter("glDrawRangeElementsBaseVertex");
+        try {
+            GlCoreFunctions.glDrawRangeElementsBaseVertex(mode, start, end, indices, baseVertex);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDrawRangeElementsBaseVertex", failure);
+            throw failure;
+        }
     }
 
     public static void glMultiDrawArrays(int mode, java.nio.IntBuffer first, java.nio.IntBuffer count) {
-        runService("glMultiDrawArrays", () -> GlCoreFunctions.glMultiDrawArrays(mode, first, count));
+        enter("glMultiDrawArrays");
+        try {
+            GlCoreFunctions.glMultiDrawArrays(mode, first, count);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glMultiDrawArrays", failure);
+            throw failure;
+        }
     }
 
     public static void glMultiDrawArrays(int mode, int[] first, int[] count) {
-        runService("glMultiDrawArrays", () -> GlCoreFunctions.glMultiDrawArrays(mode, first, count));
+        enter("glMultiDrawArrays");
+        try {
+            GlCoreFunctions.glMultiDrawArrays(mode, first, count);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glMultiDrawArrays", failure);
+            throw failure;
+        }
     }
 
     public static void nglMultiDrawArrays(int mode, long first, long count, int drawcount) {
-        runService("nglMultiDrawArrays", () -> GlCoreFunctions.nglMultiDrawArrays(mode, first, count, drawcount));
+        enter("nglMultiDrawArrays");
+        try {
+            GlCoreFunctions.nglMultiDrawArrays(mode, first, count, drawcount);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglMultiDrawArrays", failure);
+            throw failure;
+        }
     }
 
     public static void glMultiDrawElements(int mode, java.nio.IntBuffer count, int type, org.lwjgl.PointerBuffer indices) {
-        runService("glMultiDrawElements", () -> GlCoreFunctions.glMultiDrawElements(mode, count, type, indices));
+        enter("glMultiDrawElements");
+        try {
+            GlCoreFunctions.glMultiDrawElements(mode, count, type, indices);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glMultiDrawElements", failure);
+            throw failure;
+        }
     }
 
     public static void glMultiDrawElements(int mode, int[] count, int type, org.lwjgl.PointerBuffer indices) {
-        runService("glMultiDrawElements", () -> GlCoreFunctions.glMultiDrawElements(mode, count, type, indices));
+        enter("glMultiDrawElements");
+        try {
+            GlCoreFunctions.glMultiDrawElements(mode, count, type, indices);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glMultiDrawElements", failure);
+            throw failure;
+        }
     }
 
     public static void nglMultiDrawElements(int mode, long count, int type, long indices, int drawcount) {
-        runService("nglMultiDrawElements", () -> GlCoreFunctions.nglMultiDrawElements(mode, count, type, indices, drawcount));
+        enter("nglMultiDrawElements");
+        try {
+            GlCoreFunctions.nglMultiDrawElements(mode, count, type, indices, drawcount);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglMultiDrawElements", failure);
+            throw failure;
+        }
     }
 
     public static void glMultiDrawElementsBaseVertex(int mode, java.nio.IntBuffer count, int type, org.lwjgl.PointerBuffer indices, java.nio.IntBuffer basevertex) {
-        runService("glMultiDrawElementsBaseVertex", () -> GlCoreFunctions.glMultiDrawElementsBaseVertex(mode, count, type, indices, basevertex));
+        enter("glMultiDrawElementsBaseVertex");
+        try {
+            GlCoreFunctions.glMultiDrawElementsBaseVertex(mode, count, type, indices, basevertex);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glMultiDrawElementsBaseVertex", failure);
+            throw failure;
+        }
     }
 
     public static void glMultiDrawElementsBaseVertex(int mode, int[] count, int type, org.lwjgl.PointerBuffer indices, int[] basevertex) {
-        runService("glMultiDrawElementsBaseVertex", () -> GlCoreFunctions.glMultiDrawElementsBaseVertex(mode, count, type, indices, basevertex));
+        enter("glMultiDrawElementsBaseVertex");
+        try {
+            GlCoreFunctions.glMultiDrawElementsBaseVertex(mode, count, type, indices, basevertex);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glMultiDrawElementsBaseVertex", failure);
+            throw failure;
+        }
     }
 
     public static void nglMultiDrawElementsBaseVertex(int mode, long count, int type, long indices, int drawcount, long basevertex) {
-        runService("nglMultiDrawElementsBaseVertex", () -> GlCoreFunctions.nglMultiDrawElementsBaseVertex(mode, count, type, indices, drawcount, basevertex));
+        enter("nglMultiDrawElementsBaseVertex");
+        try {
+            GlCoreFunctions.nglMultiDrawElementsBaseVertex(mode, count, type, indices, drawcount, basevertex);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglMultiDrawElementsBaseVertex", failure);
+            throw failure;
+        }
     }
 
     public static void glPointParameterf(int pname, float param) {
-        runService("glPointParameterf", () -> GlCoreFunctions.glPointParameterf(pname, param));
+        enter("glPointParameterf");
+        try {
+            GlCoreFunctions.glPointParameterf(pname, param);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glPointParameterf", failure);
+            throw failure;
+        }
     }
 
     public static void glPointParameteri(int pname, int param) {
-        runService("glPointParameteri", () -> GlCoreFunctions.glPointParameteri(pname, param));
+        enter("glPointParameteri");
+        try {
+            GlCoreFunctions.glPointParameteri(pname, param);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glPointParameteri", failure);
+            throw failure;
+        }
     }
 
     public static void glPointParameterfv(int pname, java.nio.FloatBuffer params) {
-        runService("glPointParameterfv", () -> GlCoreFunctions.glPointParameterfv(pname, params));
+        enter("glPointParameterfv");
+        try {
+            GlCoreFunctions.glPointParameterfv(pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glPointParameterfv", failure);
+            throw failure;
+        }
     }
 
     public static void glPointParameterfv(int pname, float[] params) {
-        runService("glPointParameterfv", () -> GlCoreFunctions.glPointParameterfv(pname, params));
+        enter("glPointParameterfv");
+        try {
+            GlCoreFunctions.glPointParameterfv(pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glPointParameterfv", failure);
+            throw failure;
+        }
     }
 
     public static void nglPointParameterfv(int pname, long params) {
-        runService("nglPointParameterfv", () -> GlCoreFunctions.nglPointParameterfv(pname, params));
+        enter("nglPointParameterfv");
+        try {
+            GlCoreFunctions.nglPointParameterfv(pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglPointParameterfv", failure);
+            throw failure;
+        }
     }
 
     public static void glPointParameteriv(int pname, java.nio.IntBuffer params) {
-        runService("glPointParameteriv", () -> GlCoreFunctions.glPointParameteriv(pname, params));
+        enter("glPointParameteriv");
+        try {
+            GlCoreFunctions.glPointParameteriv(pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glPointParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static void glPointParameteriv(int pname, int[] params) {
-        runService("glPointParameteriv", () -> GlCoreFunctions.glPointParameteriv(pname, params));
+        enter("glPointParameteriv");
+        try {
+            GlCoreFunctions.glPointParameteriv(pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glPointParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static void nglPointParameteriv(int pname, long params) {
-        runService("nglPointParameteriv", () -> GlCoreFunctions.nglPointParameteriv(pname, params));
+        enter("nglPointParameteriv");
+        try {
+            GlCoreFunctions.nglPointParameteriv(pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglPointParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetMultisamplefv(int pname, int index, java.nio.FloatBuffer val) {
-        runService("glGetMultisamplefv", () -> GlCoreFunctions.glGetMultisamplefv(pname, index, val));
+        enter("glGetMultisamplefv");
+        try {
+            GlCoreFunctions.glGetMultisamplefv(pname, index, val);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetMultisamplefv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetMultisamplefv(int pname, int index, float[] val) {
-        runService("glGetMultisamplefv", () -> GlCoreFunctions.glGetMultisamplefv(pname, index, val));
+        enter("glGetMultisamplefv");
+        try {
+            GlCoreFunctions.glGetMultisamplefv(pname, index, val);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetMultisamplefv", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetMultisamplefv(int pname, int index, long val) {
-        runService("nglGetMultisamplefv", () -> GlCoreFunctions.nglGetMultisamplefv(pname, index, val));
+        enter("nglGetMultisamplefv");
+        try {
+            GlCoreFunctions.nglGetMultisamplefv(pname, index, val);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetMultisamplefv", failure);
+            throw failure;
+        }
     }
 
     public static float glGetMultisamplef(int pname, int index) {
-        return callService("glGetMultisamplef", () -> GlCoreFunctions.glGetMultisamplef(pname, index));
+        enter("glGetMultisamplef");
+        try {
+            return GlCoreFunctions.glGetMultisamplef(pname, index);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetMultisamplef", failure);
+            throw failure;
+        }
     }
 
     public static void glReadPixels(int x, int y, int width, int height, int format, int type, long pixels) {
-        runService("glReadPixels", () -> GlCoreFunctions.glReadPixels(x, y, width, height, format, type, pixels));
+        enter("glReadPixels");
+        try {
+            GlCoreFunctions.glReadPixels(x, y, width, height, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glReadPixels", failure);
+            throw failure;
+        }
     }
 
     public static void nglReadPixels(int x, int y, int width, int height, int format, int type, long pixels) {
-        runService("nglReadPixels", () -> GlCoreFunctions.nglReadPixels(x, y, width, height, format, type, pixels));
+        enter("nglReadPixels");
+        try {
+            GlCoreFunctions.nglReadPixels(x, y, width, height, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglReadPixels", failure);
+            throw failure;
+        }
     }
 
     public static void glReadPixels(int x, int y, int width, int height, int format, int type, java.nio.IntBuffer pixels) {
-        runService("glReadPixels", () -> GlCoreFunctions.glReadPixels(x, y, width, height, format, type, pixels));
+        enter("glReadPixels");
+        try {
+            GlCoreFunctions.glReadPixels(x, y, width, height, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glReadPixels", failure);
+            throw failure;
+        }
     }
 
     public static void glReadPixels(int x, int y, int width, int height, int format, int type, java.nio.ShortBuffer pixels) {
-        runService("glReadPixels", () -> GlCoreFunctions.glReadPixels(x, y, width, height, format, type, pixels));
+        enter("glReadPixels");
+        try {
+            GlCoreFunctions.glReadPixels(x, y, width, height, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glReadPixels", failure);
+            throw failure;
+        }
     }
 
     public static void glReadPixels(int x, int y, int width, int height, int format, int type, int[] pixels) {
-        runService("glReadPixels", () -> GlCoreFunctions.glReadPixels(x, y, width, height, format, type, pixels));
+        enter("glReadPixels");
+        try {
+            GlCoreFunctions.glReadPixels(x, y, width, height, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glReadPixels", failure);
+            throw failure;
+        }
     }
 
     public static void glReadPixels(int x, int y, int width, int height, int format, int type, short[] pixels) {
-        runService("glReadPixels", () -> GlCoreFunctions.glReadPixels(x, y, width, height, format, type, pixels));
+        enter("glReadPixels");
+        try {
+            GlCoreFunctions.glReadPixels(x, y, width, height, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glReadPixels", failure);
+            throw failure;
+        }
     }
 
     public static void glReadPixels(int x, int y, int width, int height, int format, int type, float[] pixels) {
-        runService("glReadPixels", () -> GlCoreFunctions.glReadPixels(x, y, width, height, format, type, pixels));
+        enter("glReadPixels");
+        try {
+            GlCoreFunctions.glReadPixels(x, y, width, height, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glReadPixels", failure);
+            throw failure;
+        }
     }
 
     public static int glGenQueries() {
-        return callService("glGenQueries", () -> GlCoreFunctions.glGenQueries());
+        enter("glGenQueries");
+        try {
+            return GlCoreFunctions.glGenQueries();
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGenQueries", failure);
+            throw failure;
+        }
     }
 
     public static void glGenQueries(java.nio.IntBuffer ids) {
-        runService("glGenQueries", () -> GlCoreFunctions.glGenQueries(ids));
+        enter("glGenQueries");
+        try {
+            GlCoreFunctions.glGenQueries(ids);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGenQueries", failure);
+            throw failure;
+        }
     }
 
     public static void glGenQueries(int[] ids) {
-        runService("glGenQueries", () -> GlCoreFunctions.glGenQueries(ids));
+        enter("glGenQueries");
+        try {
+            GlCoreFunctions.glGenQueries(ids);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGenQueries", failure);
+            throw failure;
+        }
     }
 
     public static void nglGenQueries(int n, long ids) {
-        runService("nglGenQueries", () -> GlCoreFunctions.nglGenQueries(n, ids));
+        enter("nglGenQueries");
+        try {
+            GlCoreFunctions.nglGenQueries(n, ids);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGenQueries", failure);
+            throw failure;
+        }
     }
 
     public static void glDeleteQueries(int id) {
-        runService("glDeleteQueries", () -> GlCoreFunctions.glDeleteQueries(id));
+        enter("glDeleteQueries");
+        try {
+            GlCoreFunctions.glDeleteQueries(id);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDeleteQueries", failure);
+            throw failure;
+        }
     }
 
     public static void glDeleteQueries(java.nio.IntBuffer ids) {
-        runService("glDeleteQueries", () -> GlCoreFunctions.glDeleteQueries(ids));
+        enter("glDeleteQueries");
+        try {
+            GlCoreFunctions.glDeleteQueries(ids);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDeleteQueries", failure);
+            throw failure;
+        }
     }
 
     public static void glDeleteQueries(int[] ids) {
-        runService("glDeleteQueries", () -> GlCoreFunctions.glDeleteQueries(ids));
+        enter("glDeleteQueries");
+        try {
+            GlCoreFunctions.glDeleteQueries(ids);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDeleteQueries", failure);
+            throw failure;
+        }
     }
 
     public static void nglDeleteQueries(int n, long ids) {
-        runService("nglDeleteQueries", () -> GlCoreFunctions.nglDeleteQueries(n, ids));
+        enter("nglDeleteQueries");
+        try {
+            GlCoreFunctions.nglDeleteQueries(n, ids);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglDeleteQueries", failure);
+            throw failure;
+        }
     }
 
     public static boolean glIsQuery(int id) {
-        return callService("glIsQuery", () -> GlCoreFunctions.glIsQuery(id));
+        enter("glIsQuery");
+        try {
+            return GlCoreFunctions.glIsQuery(id);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glIsQuery", failure);
+            throw failure;
+        }
     }
 
     public static void glBeginQuery(int target, int id) {
-        runService("glBeginQuery", () -> GlCoreFunctions.glBeginQuery(target, id));
+        enter("glBeginQuery");
+        try {
+            GlCoreFunctions.glBeginQuery(target, id);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBeginQuery", failure);
+            throw failure;
+        }
     }
 
     public static void glEndQuery(int target) {
-        runService("glEndQuery", () -> GlCoreFunctions.glEndQuery(target));
+        enter("glEndQuery");
+        try {
+            GlCoreFunctions.glEndQuery(target);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glEndQuery", failure);
+            throw failure;
+        }
     }
 
     public static void glQueryCounter(int id, int target) {
-        runService("glQueryCounter", () -> GlCoreFunctions.glQueryCounter(id, target));
+        enter("glQueryCounter");
+        try {
+            GlCoreFunctions.glQueryCounter(id, target);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glQueryCounter", failure);
+            throw failure;
+        }
     }
 
     public static int glGetQueryi(int target, int pname) {
-        return callService("glGetQueryi", () -> GlCoreFunctions.glGetQueryi(target, pname));
+        enter("glGetQueryi");
+        try {
+            return GlCoreFunctions.glGetQueryi(target, pname);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetQueryi", failure);
+            throw failure;
+        }
     }
 
     public static void glGetQueryiv(int target, int pname, java.nio.IntBuffer params) {
-        runService("glGetQueryiv", () -> GlCoreFunctions.glGetQueryiv(target, pname, params));
+        enter("glGetQueryiv");
+        try {
+            GlCoreFunctions.glGetQueryiv(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetQueryiv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetQueryiv(int target, int pname, int[] params) {
-        runService("glGetQueryiv", () -> GlCoreFunctions.glGetQueryiv(target, pname, params));
+        enter("glGetQueryiv");
+        try {
+            GlCoreFunctions.glGetQueryiv(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetQueryiv", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetQueryiv(int target, int pname, long params) {
-        runService("nglGetQueryiv", () -> GlCoreFunctions.nglGetQueryiv(target, pname, params));
+        enter("nglGetQueryiv");
+        try {
+            GlCoreFunctions.nglGetQueryiv(target, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetQueryiv", failure);
+            throw failure;
+        }
     }
 
     public static int glGetQueryObjecti(int id, int pname) {
-        return callService("glGetQueryObjecti", () -> GlCoreFunctions.glGetQueryObjecti(id, pname));
+        enter("glGetQueryObjecti");
+        try {
+            return GlCoreFunctions.glGetQueryObjecti(id, pname);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetQueryObjecti", failure);
+            throw failure;
+        }
     }
 
     public static void glGetQueryObjectiv(int id, int pname, java.nio.IntBuffer params) {
-        runService("glGetQueryObjectiv", () -> GlCoreFunctions.glGetQueryObjectiv(id, pname, params));
+        enter("glGetQueryObjectiv");
+        try {
+            GlCoreFunctions.glGetQueryObjectiv(id, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetQueryObjectiv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetQueryObjectiv(int id, int pname, int[] params) {
-        runService("glGetQueryObjectiv", () -> GlCoreFunctions.glGetQueryObjectiv(id, pname, params));
+        enter("glGetQueryObjectiv");
+        try {
+            GlCoreFunctions.glGetQueryObjectiv(id, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetQueryObjectiv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetQueryObjectiv(int id, int pname, long params) {
-        runService("glGetQueryObjectiv", () -> GlCoreFunctions.glGetQueryObjectiv(id, pname, params));
+        enter("glGetQueryObjectiv");
+        try {
+            GlCoreFunctions.glGetQueryObjectiv(id, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetQueryObjectiv", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetQueryObjectiv(int id, int pname, long params) {
-        runService("nglGetQueryObjectiv", () -> GlCoreFunctions.nglGetQueryObjectiv(id, pname, params));
+        enter("nglGetQueryObjectiv");
+        try {
+            GlCoreFunctions.nglGetQueryObjectiv(id, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetQueryObjectiv", failure);
+            throw failure;
+        }
     }
 
     public static int glGetQueryObjectui(int id, int pname) {
-        return callService("glGetQueryObjectui", () -> GlCoreFunctions.glGetQueryObjectui(id, pname));
+        enter("glGetQueryObjectui");
+        try {
+            return GlCoreFunctions.glGetQueryObjectui(id, pname);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetQueryObjectui", failure);
+            throw failure;
+        }
     }
 
     public static void glGetQueryObjectuiv(int id, int pname, java.nio.IntBuffer params) {
-        runService("glGetQueryObjectuiv", () -> GlCoreFunctions.glGetQueryObjectuiv(id, pname, params));
+        enter("glGetQueryObjectuiv");
+        try {
+            GlCoreFunctions.glGetQueryObjectuiv(id, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetQueryObjectuiv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetQueryObjectuiv(int id, int pname, int[] params) {
-        runService("glGetQueryObjectuiv", () -> GlCoreFunctions.glGetQueryObjectuiv(id, pname, params));
+        enter("glGetQueryObjectuiv");
+        try {
+            GlCoreFunctions.glGetQueryObjectuiv(id, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetQueryObjectuiv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetQueryObjectuiv(int id, int pname, long params) {
-        runService("glGetQueryObjectuiv", () -> GlCoreFunctions.glGetQueryObjectuiv(id, pname, params));
+        enter("glGetQueryObjectuiv");
+        try {
+            GlCoreFunctions.glGetQueryObjectuiv(id, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetQueryObjectuiv", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetQueryObjectuiv(int id, int pname, long params) {
-        runService("nglGetQueryObjectuiv", () -> GlCoreFunctions.nglGetQueryObjectuiv(id, pname, params));
+        enter("nglGetQueryObjectuiv");
+        try {
+            GlCoreFunctions.nglGetQueryObjectuiv(id, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetQueryObjectuiv", failure);
+            throw failure;
+        }
     }
 
     public static long glGetQueryObjecti64(int id, int pname) {
-        return callService("glGetQueryObjecti64", () -> GlCoreFunctions.glGetQueryObjecti64(id, pname));
+        enter("glGetQueryObjecti64");
+        try {
+            return GlCoreFunctions.glGetQueryObjecti64(id, pname);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetQueryObjecti64", failure);
+            throw failure;
+        }
     }
 
     public static void glGetQueryObjecti64v(int id, int pname, java.nio.LongBuffer params) {
-        runService("glGetQueryObjecti64v", () -> GlCoreFunctions.glGetQueryObjecti64v(id, pname, params));
+        enter("glGetQueryObjecti64v");
+        try {
+            GlCoreFunctions.glGetQueryObjecti64v(id, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetQueryObjecti64v", failure);
+            throw failure;
+        }
     }
 
     public static void glGetQueryObjecti64v(int id, int pname, long[] params) {
-        runService("glGetQueryObjecti64v", () -> GlCoreFunctions.glGetQueryObjecti64v(id, pname, params));
+        enter("glGetQueryObjecti64v");
+        try {
+            GlCoreFunctions.glGetQueryObjecti64v(id, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetQueryObjecti64v", failure);
+            throw failure;
+        }
     }
 
     public static void glGetQueryObjecti64v(int id, int pname, long params) {
-        runService("glGetQueryObjecti64v", () -> GlCoreFunctions.glGetQueryObjecti64v(id, pname, params));
+        enter("glGetQueryObjecti64v");
+        try {
+            GlCoreFunctions.glGetQueryObjecti64v(id, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetQueryObjecti64v", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetQueryObjecti64v(int id, int pname, long params) {
-        runService("nglGetQueryObjecti64v", () -> GlCoreFunctions.nglGetQueryObjecti64v(id, pname, params));
+        enter("nglGetQueryObjecti64v");
+        try {
+            GlCoreFunctions.nglGetQueryObjecti64v(id, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetQueryObjecti64v", failure);
+            throw failure;
+        }
     }
 
     public static long glGetQueryObjectui64(int id, int pname) {
-        return callService("glGetQueryObjectui64", () -> GlCoreFunctions.glGetQueryObjectui64(id, pname));
+        enter("glGetQueryObjectui64");
+        try {
+            return GlCoreFunctions.glGetQueryObjectui64(id, pname);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetQueryObjectui64", failure);
+            throw failure;
+        }
     }
 
     public static void glGetQueryObjectui64v(int id, int pname, java.nio.LongBuffer params) {
-        runService("glGetQueryObjectui64v", () -> GlCoreFunctions.glGetQueryObjectui64v(id, pname, params));
+        enter("glGetQueryObjectui64v");
+        try {
+            GlCoreFunctions.glGetQueryObjectui64v(id, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetQueryObjectui64v", failure);
+            throw failure;
+        }
     }
 
     public static void glGetQueryObjectui64v(int id, int pname, long[] params) {
-        runService("glGetQueryObjectui64v", () -> GlCoreFunctions.glGetQueryObjectui64v(id, pname, params));
+        enter("glGetQueryObjectui64v");
+        try {
+            GlCoreFunctions.glGetQueryObjectui64v(id, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetQueryObjectui64v", failure);
+            throw failure;
+        }
     }
 
     public static void glGetQueryObjectui64v(int id, int pname, long params) {
-        runService("glGetQueryObjectui64v", () -> GlCoreFunctions.glGetQueryObjectui64v(id, pname, params));
+        enter("glGetQueryObjectui64v");
+        try {
+            GlCoreFunctions.glGetQueryObjectui64v(id, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetQueryObjectui64v", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetQueryObjectui64v(int id, int pname, long params) {
-        runService("nglGetQueryObjectui64v", () -> GlCoreFunctions.nglGetQueryObjectui64v(id, pname, params));
+        enter("nglGetQueryObjectui64v");
+        try {
+            GlCoreFunctions.nglGetQueryObjectui64v(id, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetQueryObjectui64v", failure);
+            throw failure;
+        }
     }
 
     public static long nglGetString(int name) {
-        return callService("nglGetString", true, () -> GlCoreFunctions.nglGetString(name));
+        enter("nglGetString", true);
+        try {
+            return GlCoreFunctions.nglGetString(name);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetString", failure);
+            throw failure;
+        }
     }
 
     public static void glGenVertexArrays(int[] arrays) {
-        runService("glGenVertexArrays", () -> GlCoreFunctions.glGenVertexArrays(arrays));
+        enter("glGenVertexArrays");
+        try {
+            GlCoreFunctions.glGenVertexArrays(arrays);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGenVertexArrays", failure);
+            throw failure;
+        }
     }
 
     public static void glDeleteVertexArrays(int[] arrays) {
-        runService("glDeleteVertexArrays", () -> GlCoreFunctions.glDeleteVertexArrays(arrays));
+        enter("glDeleteVertexArrays");
+        try {
+            GlCoreFunctions.glDeleteVertexArrays(arrays);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDeleteVertexArrays", failure);
+            throw failure;
+        }
     }
 
     public static long glFenceSync(int condition, int flags) {
-        return callService("glFenceSync", () -> GlCoreFunctions.glFenceSync(condition, flags));
+        enter("glFenceSync");
+        try {
+            return GlCoreFunctions.glFenceSync(condition, flags);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glFenceSync", failure);
+            throw failure;
+        }
     }
 
     public static int glClientWaitSync(long sync, int flags, long timeout) {
-        return callService("glClientWaitSync", () -> GlCoreFunctions.glClientWaitSync(sync, flags, timeout));
+        enter("glClientWaitSync");
+        try {
+            return GlCoreFunctions.glClientWaitSync(sync, flags, timeout);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glClientWaitSync", failure);
+            throw failure;
+        }
     }
 
     public static int nglClientWaitSync(long sync, int flags, long timeout) {
-        return callService("nglClientWaitSync", () -> GlCoreFunctions.nglClientWaitSync(sync, flags, timeout));
+        enter("nglClientWaitSync");
+        try {
+            return GlCoreFunctions.nglClientWaitSync(sync, flags, timeout);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglClientWaitSync", failure);
+            throw failure;
+        }
     }
 
     public static void glWaitSync(long sync, int flags, long timeout) {
-        runService("glWaitSync", () -> GlCoreFunctions.glWaitSync(sync, flags, timeout));
+        enter("glWaitSync");
+        try {
+            GlCoreFunctions.glWaitSync(sync, flags, timeout);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glWaitSync", failure);
+            throw failure;
+        }
     }
 
     public static void nglWaitSync(long sync, int flags, long timeout) {
-        runService("nglWaitSync", () -> GlCoreFunctions.nglWaitSync(sync, flags, timeout));
+        enter("nglWaitSync");
+        try {
+            GlCoreFunctions.nglWaitSync(sync, flags, timeout);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglWaitSync", failure);
+            throw failure;
+        }
     }
 
     public static void nglDeleteSync(long sync) {
-        runService("nglDeleteSync", () -> GlCoreFunctions.nglDeleteSync(sync));
+        enter("nglDeleteSync");
+        try {
+            GlCoreFunctions.nglDeleteSync(sync);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglDeleteSync", failure);
+            throw failure;
+        }
     }
 
     public static boolean nglIsSync(long sync) {
-        return callService("nglIsSync", () -> GlCoreFunctions.nglIsSync(sync));
+        enter("nglIsSync");
+        try {
+            return GlCoreFunctions.nglIsSync(sync);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglIsSync", failure);
+            throw failure;
+        }
     }
 
     public static void glDeleteSync(long sync) {
-        runService("glDeleteSync", () -> GlCoreFunctions.glDeleteSync(sync));
+        enter("glDeleteSync");
+        try {
+            GlCoreFunctions.glDeleteSync(sync);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDeleteSync", failure);
+            throw failure;
+        }
     }
 
     public static boolean glIsSync(long sync) {
-        return callService("glIsSync", () -> GlCoreFunctions.glIsSync(sync));
+        enter("glIsSync");
+        try {
+            return GlCoreFunctions.glIsSync(sync);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glIsSync", failure);
+            throw failure;
+        }
     }
 
     public static void glGetSynciv(long sync, int pname, java.nio.IntBuffer length, java.nio.IntBuffer values) {
-        runService("glGetSynciv", () -> GlCoreFunctions.glGetSynciv(sync, pname, length, values));
+        enter("glGetSynciv");
+        try {
+            GlCoreFunctions.glGetSynciv(sync, pname, length, values);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetSynciv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetSynciv(long sync, int pname, int[] length, int[] values) {
-        runService("glGetSynciv", () -> GlCoreFunctions.glGetSynciv(sync, pname, length, values));
+        enter("glGetSynciv");
+        try {
+            GlCoreFunctions.glGetSynciv(sync, pname, length, values);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetSynciv", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetSynciv(long sync, int pname, int bufSize, long length, long values) {
-        runService("nglGetSynciv", () -> GlCoreFunctions.nglGetSynciv(sync, pname, bufSize, length, values));
+        enter("nglGetSynciv");
+        try {
+            GlCoreFunctions.nglGetSynciv(sync, pname, bufSize, length, values);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetSynciv", failure);
+            throw failure;
+        }
     }
 
     public static int glGetSynci(long sync, int pname, java.nio.IntBuffer length) {
-        return callService("glGetSynci", () -> GlCoreFunctions.glGetSynci(sync, pname, length));
+        enter("glGetSynci");
+        try {
+            return GlCoreFunctions.glGetSynci(sync, pname, length);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetSynci", failure);
+            throw failure;
+        }
     }
 
     public static void glFlush() {
-        runService("glFlush", () -> GlCoreFunctions.glFlush());
+        enter("glFlush");
+        try {
+            GlCoreFunctions.glFlush();
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glFlush", failure);
+            throw failure;
+        }
     }
 
     public static void glFinish() {
-        runService("glFinish", () -> GlCoreFunctions.glFinish());
+        enter("glFinish");
+        try {
+            GlCoreFunctions.glFinish();
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glFinish", failure);
+            throw failure;
+        }
     }
 
     public static String glGetString(int name) {
-        return callService("glGetString", true, () -> GlCoreFunctions.glGetString(name));
+        enter("glGetString", true);
+        try {
+            return GlCoreFunctions.glGetString(name);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetString", failure);
+            throw failure;
+        }
     }
 
     public static void glStencilFuncSeparate(int face, int function, int reference, int mask) {
-        runService("glStencilFuncSeparate", () -> GlCoreFunctions.glStencilFuncSeparate(face, function, reference, mask));
+        enter("glStencilFuncSeparate");
+        try {
+            GlCoreFunctions.glStencilFuncSeparate(face, function, reference, mask);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glStencilFuncSeparate", failure);
+            throw failure;
+        }
     }
 
     public static void glStencilMaskSeparate(int face, int mask) {
-        runService("glStencilMaskSeparate", () -> GlCoreFunctions.glStencilMaskSeparate(face, mask));
+        enter("glStencilMaskSeparate");
+        try {
+            GlCoreFunctions.glStencilMaskSeparate(face, mask);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glStencilMaskSeparate", failure);
+            throw failure;
+        }
     }
 
     public static void glStencilOpSeparate(int face, int fail, int depthFail, int pass) {
-        runService("glStencilOpSeparate", () -> GlCoreFunctions.glStencilOpSeparate(face, fail, depthFail, pass));
+        enter("glStencilOpSeparate");
+        try {
+            GlCoreFunctions.glStencilOpSeparate(face, fail, depthFail, pass);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glStencilOpSeparate", failure);
+            throw failure;
+        }
     }
 
     public static int glGenSamplers() {
-        return callService("glGenSamplers", () -> GlCoreFunctions.glGenSamplers());
+        enter("glGenSamplers");
+        try {
+            return GlCoreFunctions.glGenSamplers();
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGenSamplers", failure);
+            throw failure;
+        }
     }
 
     public static void glGenSamplers(java.nio.IntBuffer names) {
-        runService("glGenSamplers", () -> GlCoreFunctions.glGenSamplers(names));
+        enter("glGenSamplers");
+        try {
+            GlCoreFunctions.glGenSamplers(names);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGenSamplers", failure);
+            throw failure;
+        }
     }
 
     public static void glGenSamplers(int[] names) {
-        runService("glGenSamplers", () -> GlCoreFunctions.glGenSamplers(names));
+        enter("glGenSamplers");
+        try {
+            GlCoreFunctions.glGenSamplers(names);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGenSamplers", failure);
+            throw failure;
+        }
     }
 
     public static void nglGenSamplers(int count, long names) {
-        runService("nglGenSamplers", () -> GlCoreFunctions.nglGenSamplers(count, names));
+        enter("nglGenSamplers");
+        try {
+            GlCoreFunctions.nglGenSamplers(count, names);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGenSamplers", failure);
+            throw failure;
+        }
     }
 
     public static void glDeleteSamplers(int sampler) {
-        runService("glDeleteSamplers", () -> GlCoreFunctions.glDeleteSamplers(sampler));
+        enter("glDeleteSamplers");
+        try {
+            GlCoreFunctions.glDeleteSamplers(sampler);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDeleteSamplers", failure);
+            throw failure;
+        }
     }
 
     public static void glDeleteSamplers(java.nio.IntBuffer names) {
-        runService("glDeleteSamplers", () -> GlCoreFunctions.glDeleteSamplers(names));
+        enter("glDeleteSamplers");
+        try {
+            GlCoreFunctions.glDeleteSamplers(names);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDeleteSamplers", failure);
+            throw failure;
+        }
     }
 
     public static void glDeleteSamplers(int[] names) {
-        runService("glDeleteSamplers", () -> GlCoreFunctions.glDeleteSamplers(names));
+        enter("glDeleteSamplers");
+        try {
+            GlCoreFunctions.glDeleteSamplers(names);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDeleteSamplers", failure);
+            throw failure;
+        }
     }
 
     public static void nglDeleteSamplers(int count, long names) {
-        runService("nglDeleteSamplers", () -> GlCoreFunctions.nglDeleteSamplers(count, names));
+        enter("nglDeleteSamplers");
+        try {
+            GlCoreFunctions.nglDeleteSamplers(count, names);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglDeleteSamplers", failure);
+            throw failure;
+        }
     }
 
     public static boolean glIsSampler(int sampler) {
-        return callService("glIsSampler", () -> GlCoreFunctions.glIsSampler(sampler));
+        enter("glIsSampler");
+        try {
+            return GlCoreFunctions.glIsSampler(sampler);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glIsSampler", failure);
+            throw failure;
+        }
     }
 
     public static void glBindSampler(int unit, int sampler) {
-        runService("glBindSampler", () -> GlCoreFunctions.glBindSampler(unit, sampler));
+        enter("glBindSampler");
+        try {
+            GlCoreFunctions.glBindSampler(unit, sampler);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBindSampler", failure);
+            throw failure;
+        }
     }
 
     public static void glSamplerParameteri(int sampler, int pname, int param) {
-        runService("glSamplerParameteri", () -> GlCoreFunctions.glSamplerParameteri(sampler, pname, param));
+        enter("glSamplerParameteri");
+        try {
+            GlCoreFunctions.glSamplerParameteri(sampler, pname, param);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glSamplerParameteri", failure);
+            throw failure;
+        }
     }
 
     public static void glSamplerParameterf(int sampler, int pname, float param) {
-        runService("glSamplerParameterf", () -> GlCoreFunctions.glSamplerParameterf(sampler, pname, param));
+        enter("glSamplerParameterf");
+        try {
+            GlCoreFunctions.glSamplerParameterf(sampler, pname, param);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glSamplerParameterf", failure);
+            throw failure;
+        }
     }
 
     public static void glSamplerParameteriv(int sampler, int pname, java.nio.IntBuffer params) {
-        runService("glSamplerParameteriv", () -> GlCoreFunctions.glSamplerParameteriv(sampler, pname, params));
+        enter("glSamplerParameteriv");
+        try {
+            GlCoreFunctions.glSamplerParameteriv(sampler, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glSamplerParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static void glSamplerParameteriv(int sampler, int pname, int[] params) {
-        runService("glSamplerParameteriv", () -> GlCoreFunctions.glSamplerParameteriv(sampler, pname, params));
+        enter("glSamplerParameteriv");
+        try {
+            GlCoreFunctions.glSamplerParameteriv(sampler, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glSamplerParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static void nglSamplerParameteriv(int sampler, int pname, long params) {
-        runService("nglSamplerParameteriv", () -> GlCoreFunctions.nglSamplerParameteriv(sampler, pname, params));
+        enter("nglSamplerParameteriv");
+        try {
+            GlCoreFunctions.nglSamplerParameteriv(sampler, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglSamplerParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static void glSamplerParameterfv(int sampler, int pname, java.nio.FloatBuffer params) {
-        runService("glSamplerParameterfv", () -> GlCoreFunctions.glSamplerParameterfv(sampler, pname, params));
+        enter("glSamplerParameterfv");
+        try {
+            GlCoreFunctions.glSamplerParameterfv(sampler, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glSamplerParameterfv", failure);
+            throw failure;
+        }
     }
 
     public static void glSamplerParameterfv(int sampler, int pname, float[] params) {
-        runService("glSamplerParameterfv", () -> GlCoreFunctions.glSamplerParameterfv(sampler, pname, params));
+        enter("glSamplerParameterfv");
+        try {
+            GlCoreFunctions.glSamplerParameterfv(sampler, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glSamplerParameterfv", failure);
+            throw failure;
+        }
     }
 
     public static void nglSamplerParameterfv(int sampler, int pname, long params) {
-        runService("nglSamplerParameterfv", () -> GlCoreFunctions.nglSamplerParameterfv(sampler, pname, params));
+        enter("nglSamplerParameterfv");
+        try {
+            GlCoreFunctions.nglSamplerParameterfv(sampler, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglSamplerParameterfv", failure);
+            throw failure;
+        }
     }
 
     public static void glSamplerParameterIiv(int sampler, int pname, java.nio.IntBuffer params) {
-        runService("glSamplerParameterIiv", () -> GlCoreFunctions.glSamplerParameterIiv(sampler, pname, params));
+        enter("glSamplerParameterIiv");
+        try {
+            GlCoreFunctions.glSamplerParameterIiv(sampler, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glSamplerParameterIiv", failure);
+            throw failure;
+        }
     }
 
     public static void glSamplerParameterIiv(int sampler, int pname, int[] params) {
-        runService("glSamplerParameterIiv", () -> GlCoreFunctions.glSamplerParameterIiv(sampler, pname, params));
+        enter("glSamplerParameterIiv");
+        try {
+            GlCoreFunctions.glSamplerParameterIiv(sampler, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glSamplerParameterIiv", failure);
+            throw failure;
+        }
     }
 
     public static void nglSamplerParameterIiv(int sampler, int pname, long params) {
-        runService("nglSamplerParameterIiv", () -> GlCoreFunctions.nglSamplerParameterIiv(sampler, pname, params));
+        enter("nglSamplerParameterIiv");
+        try {
+            GlCoreFunctions.nglSamplerParameterIiv(sampler, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglSamplerParameterIiv", failure);
+            throw failure;
+        }
     }
 
     public static void glSamplerParameterIuiv(int sampler, int pname, java.nio.IntBuffer params) {
-        runService("glSamplerParameterIuiv", () -> GlCoreFunctions.glSamplerParameterIuiv(sampler, pname, params));
+        enter("glSamplerParameterIuiv");
+        try {
+            GlCoreFunctions.glSamplerParameterIuiv(sampler, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glSamplerParameterIuiv", failure);
+            throw failure;
+        }
     }
 
     public static void glSamplerParameterIuiv(int sampler, int pname, int[] params) {
-        runService("glSamplerParameterIuiv", () -> GlCoreFunctions.glSamplerParameterIuiv(sampler, pname, params));
+        enter("glSamplerParameterIuiv");
+        try {
+            GlCoreFunctions.glSamplerParameterIuiv(sampler, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glSamplerParameterIuiv", failure);
+            throw failure;
+        }
     }
 
     public static void nglSamplerParameterIuiv(int sampler, int pname, long params) {
-        runService("nglSamplerParameterIuiv", () -> GlCoreFunctions.nglSamplerParameterIuiv(sampler, pname, params));
+        enter("nglSamplerParameterIuiv");
+        try {
+            GlCoreFunctions.nglSamplerParameterIuiv(sampler, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglSamplerParameterIuiv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetSamplerParameteriv(int sampler, int pname, java.nio.IntBuffer params) {
-        runService("glGetSamplerParameteriv", () -> GlCoreFunctions.glGetSamplerParameteriv(sampler, pname, params));
+        enter("glGetSamplerParameteriv");
+        try {
+            GlCoreFunctions.glGetSamplerParameteriv(sampler, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetSamplerParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetSamplerParameteriv(int sampler, int pname, int[] params) {
-        runService("glGetSamplerParameteriv", () -> GlCoreFunctions.glGetSamplerParameteriv(sampler, pname, params));
+        enter("glGetSamplerParameteriv");
+        try {
+            GlCoreFunctions.glGetSamplerParameteriv(sampler, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetSamplerParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetSamplerParameteriv(int sampler, int pname, long params) {
-        runService("nglGetSamplerParameteriv", () -> GlCoreFunctions.nglGetSamplerParameteriv(sampler, pname, params));
+        enter("nglGetSamplerParameteriv");
+        try {
+            GlCoreFunctions.nglGetSamplerParameteriv(sampler, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetSamplerParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static int glGetSamplerParameteri(int sampler, int pname) {
-        return callService("glGetSamplerParameteri", () -> GlCoreFunctions.glGetSamplerParameteri(sampler, pname));
+        enter("glGetSamplerParameteri");
+        try {
+            return GlCoreFunctions.glGetSamplerParameteri(sampler, pname);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetSamplerParameteri", failure);
+            throw failure;
+        }
     }
 
     public static void glGetSamplerParameterfv(int sampler, int pname, java.nio.FloatBuffer params) {
-        runService("glGetSamplerParameterfv", () -> GlCoreFunctions.glGetSamplerParameterfv(sampler, pname, params));
+        enter("glGetSamplerParameterfv");
+        try {
+            GlCoreFunctions.glGetSamplerParameterfv(sampler, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetSamplerParameterfv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetSamplerParameterfv(int sampler, int pname, float[] params) {
-        runService("glGetSamplerParameterfv", () -> GlCoreFunctions.glGetSamplerParameterfv(sampler, pname, params));
+        enter("glGetSamplerParameterfv");
+        try {
+            GlCoreFunctions.glGetSamplerParameterfv(sampler, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetSamplerParameterfv", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetSamplerParameterfv(int sampler, int pname, long params) {
-        runService("nglGetSamplerParameterfv", () -> GlCoreFunctions.nglGetSamplerParameterfv(sampler, pname, params));
+        enter("nglGetSamplerParameterfv");
+        try {
+            GlCoreFunctions.nglGetSamplerParameterfv(sampler, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetSamplerParameterfv", failure);
+            throw failure;
+        }
     }
 
     public static float glGetSamplerParameterf(int sampler, int pname) {
-        return callService("glGetSamplerParameterf", () -> GlCoreFunctions.glGetSamplerParameterf(sampler, pname));
+        enter("glGetSamplerParameterf");
+        try {
+            return GlCoreFunctions.glGetSamplerParameterf(sampler, pname);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetSamplerParameterf", failure);
+            throw failure;
+        }
     }
 
     public static void glGetSamplerParameterIiv(int sampler, int pname, java.nio.IntBuffer params) {
-        runService("glGetSamplerParameterIiv", () -> GlCoreFunctions.glGetSamplerParameterIiv(sampler, pname, params));
+        enter("glGetSamplerParameterIiv");
+        try {
+            GlCoreFunctions.glGetSamplerParameterIiv(sampler, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetSamplerParameterIiv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetSamplerParameterIiv(int sampler, int pname, int[] params) {
-        runService("glGetSamplerParameterIiv", () -> GlCoreFunctions.glGetSamplerParameterIiv(sampler, pname, params));
+        enter("glGetSamplerParameterIiv");
+        try {
+            GlCoreFunctions.glGetSamplerParameterIiv(sampler, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetSamplerParameterIiv", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetSamplerParameterIiv(int sampler, int pname, long params) {
-        runService("nglGetSamplerParameterIiv", () -> GlCoreFunctions.nglGetSamplerParameterIiv(sampler, pname, params));
+        enter("nglGetSamplerParameterIiv");
+        try {
+            GlCoreFunctions.nglGetSamplerParameterIiv(sampler, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetSamplerParameterIiv", failure);
+            throw failure;
+        }
     }
 
     public static int glGetSamplerParameterIi(int sampler, int pname) {
-        return callService("glGetSamplerParameterIi", () -> GlCoreFunctions.glGetSamplerParameterIi(sampler, pname));
+        enter("glGetSamplerParameterIi");
+        try {
+            return GlCoreFunctions.glGetSamplerParameterIi(sampler, pname);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetSamplerParameterIi", failure);
+            throw failure;
+        }
     }
 
     public static void glGetSamplerParameterIuiv(int sampler, int pname, java.nio.IntBuffer params) {
-        runService("glGetSamplerParameterIuiv", () -> GlCoreFunctions.glGetSamplerParameterIuiv(sampler, pname, params));
+        enter("glGetSamplerParameterIuiv");
+        try {
+            GlCoreFunctions.glGetSamplerParameterIuiv(sampler, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetSamplerParameterIuiv", failure);
+            throw failure;
+        }
     }
 
     public static void glGetSamplerParameterIuiv(int sampler, int pname, int[] params) {
-        runService("glGetSamplerParameterIuiv", () -> GlCoreFunctions.glGetSamplerParameterIuiv(sampler, pname, params));
+        enter("glGetSamplerParameterIuiv");
+        try {
+            GlCoreFunctions.glGetSamplerParameterIuiv(sampler, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetSamplerParameterIuiv", failure);
+            throw failure;
+        }
     }
 
     public static void nglGetSamplerParameterIuiv(int sampler, int pname, long params) {
-        runService("nglGetSamplerParameterIuiv", () -> GlCoreFunctions.nglGetSamplerParameterIuiv(sampler, pname, params));
+        enter("nglGetSamplerParameterIuiv");
+        try {
+            GlCoreFunctions.nglGetSamplerParameterIuiv(sampler, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglGetSamplerParameterIuiv", failure);
+            throw failure;
+        }
     }
 
     public static int glGetSamplerParameterIui(int sampler, int pname) {
-        return callService("glGetSamplerParameterIui", () -> GlCoreFunctions.glGetSamplerParameterIui(sampler, pname));
+        enter("glGetSamplerParameterIui");
+        try {
+            return GlCoreFunctions.glGetSamplerParameterIui(sampler, pname);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetSamplerParameterIui", failure);
+            throw failure;
+        }
     }
 
     public static void glMatrixMode(int mode) {
-        runService("glMatrixMode", () -> GlCoreFunctions.glMatrixMode(mode));
+        enter("glMatrixMode");
+        try {
+            GlCoreFunctions.glMatrixMode(mode);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glMatrixMode", failure);
+            throw failure;
+        }
     }
 
     public static void glPushMatrix() {
-        runService("glPushMatrix", () -> GlCoreFunctions.glPushMatrix());
+        enter("glPushMatrix");
+        try {
+            GlCoreFunctions.glPushMatrix();
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glPushMatrix", failure);
+            throw failure;
+        }
     }
 
     public static void glPopMatrix() {
-        runService("glPopMatrix", () -> GlCoreFunctions.glPopMatrix());
+        enter("glPopMatrix");
+        try {
+            GlCoreFunctions.glPopMatrix();
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glPopMatrix", failure);
+            throw failure;
+        }
     }
 
     public static void glLoadIdentity() {
-        runService("glLoadIdentity", () -> GlCoreFunctions.glLoadIdentity());
+        enter("glLoadIdentity");
+        try {
+            GlCoreFunctions.glLoadIdentity();
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glLoadIdentity", failure);
+            throw failure;
+        }
     }
 
     public static void glOrtho(double left, double right, double bottom, double top, double zNear, double zFar) {
-        runService("glOrtho", () -> GlCoreFunctions.glOrtho(left, right, bottom, top, zNear, zFar));
+        enter("glOrtho");
+        try {
+            GlCoreFunctions.glOrtho(left, right, bottom, top, zNear, zFar);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glOrtho", failure);
+            throw failure;
+        }
     }
 
     public static void glTranslatef(float x, float y, float z) {
-        runService("glTranslatef", () -> GlCoreFunctions.glTranslatef(x, y, z));
+        enter("glTranslatef");
+        try {
+            GlCoreFunctions.glTranslatef(x, y, z);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTranslatef", failure);
+            throw failure;
+        }
     }
 
     public static void glTranslated(double x, double y, double z) {
-        runService("glTranslated", () -> GlCoreFunctions.glTranslated(x, y, z));
+        enter("glTranslated");
+        try {
+            GlCoreFunctions.glTranslated(x, y, z);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTranslated", failure);
+            throw failure;
+        }
     }
 
     public static void glScalef(float x, float y, float z) {
-        runService("glScalef", () -> GlCoreFunctions.glScalef(x, y, z));
+        enter("glScalef");
+        try {
+            GlCoreFunctions.glScalef(x, y, z);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glScalef", failure);
+            throw failure;
+        }
     }
 
     public static void glScaled(double x, double y, double z) {
-        runService("glScaled", () -> GlCoreFunctions.glScaled(x, y, z));
+        enter("glScaled");
+        try {
+            GlCoreFunctions.glScaled(x, y, z);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glScaled", failure);
+            throw failure;
+        }
     }
 
     public static void glRotatef(float angle, float x, float y, float z) {
-        runService("glRotatef", () -> GlCoreFunctions.glRotatef(angle, x, y, z));
+        enter("glRotatef");
+        try {
+            GlCoreFunctions.glRotatef(angle, x, y, z);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glRotatef", failure);
+            throw failure;
+        }
     }
 
     public static void glRotated(double angle, double x, double y, double z) {
-        runService("glRotated", () -> GlCoreFunctions.glRotated(angle, x, y, z));
+        enter("glRotated");
+        try {
+            GlCoreFunctions.glRotated(angle, x, y, z);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glRotated", failure);
+            throw failure;
+        }
     }
 
     public static void glMultMatrixf(java.nio.FloatBuffer matrix) {
-        runService("glMultMatrixf", () -> GlCoreFunctions.glMultMatrixf(matrix));
+        enter("glMultMatrixf");
+        try {
+            GlCoreFunctions.glMultMatrixf(matrix);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glMultMatrixf", failure);
+            throw failure;
+        }
     }
 
     public static void glLoadMatrixf(java.nio.FloatBuffer matrix) {
-        runService("glLoadMatrixf", () -> GlCoreFunctions.glLoadMatrixf(matrix));
+        enter("glLoadMatrixf");
+        try {
+            GlCoreFunctions.glLoadMatrixf(matrix);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glLoadMatrixf", failure);
+            throw failure;
+        }
     }
 
     public static void glPushDebugGroup(int source, int id, CharSequence message) {
-        runService("glPushDebugGroup", () -> GlCoreFunctions.glPushDebugGroup(source, id, message));
+        enter("glPushDebugGroup");
+        try {
+            GlCoreFunctions.glPushDebugGroup(source, id, message);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glPushDebugGroup", failure);
+            throw failure;
+        }
     }
 
     public static void glPushDebugGroup(int source, int id, java.nio.ByteBuffer message) {
-        runService("glPushDebugGroup", () -> GlCoreFunctions.glPushDebugGroup(source, id, message));
+        enter("glPushDebugGroup");
+        try {
+            GlCoreFunctions.glPushDebugGroup(source, id, message);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glPushDebugGroup", failure);
+            throw failure;
+        }
     }
 
     public static void glPopDebugGroup() {
-        runService("glPopDebugGroup", () -> GlCoreFunctions.glPopDebugGroup());
+        enter("glPopDebugGroup");
+        try {
+            GlCoreFunctions.glPopDebugGroup();
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glPopDebugGroup", failure);
+            throw failure;
+        }
     }
 
     /** LWJGL's unsupported-debug-output result. Safe during bootstrap, before a renderer exists. */
@@ -5219,119 +11772,293 @@ public final class GlCallsiteDispatch {
     }
 
     public static void glDebugMessageControl(int source, int type, int severity, int[] ids, boolean enable) {
-        runService("glDebugMessageControl", () -> VRenderSystem.getCompatState().debug().output.control(source, type, severity, ids, enable, false));
+        enter("glDebugMessageControl");
+        try {
+            VRenderSystem.getCompatState().debug().output.control(source, type, severity, ids, enable, false);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDebugMessageControl", failure);
+            throw failure;
+        }
     }
 
     public static void glDebugMessageControlARB(int source, int type, int severity, int[] ids, boolean enable) {
-        runService("glDebugMessageControlARB", () -> VRenderSystem.getCompatState().debug().output.control(source, type, severity, ids, enable, true));
+        enter("glDebugMessageControlARB");
+        try {
+            VRenderSystem.getCompatState().debug().output.control(source, type, severity, ids, enable, true);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDebugMessageControlARB", failure);
+            throw failure;
+        }
     }
 
     public static void glDebugMessageEnableAMD(int category, int severity, int[] ids, boolean enable) {
-        runService("glDebugMessageEnableAMD", () -> VRenderSystem.getCompatState().debug().output.amd(category, severity, ids, enable));
+        enter("glDebugMessageEnableAMD");
+        try {
+            VRenderSystem.getCompatState().debug().output.amd(category, severity, ids, enable);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDebugMessageEnableAMD", failure);
+            throw failure;
+        }
     }
 
     public static void glDebugMessageCallback(org.lwjgl.opengl.GLDebugMessageCallbackI callback, long userParam) {
-        runService("glDebugMessageCallback", () -> GlCoreFunctions.glDebugMessageCallback(callback, userParam));
+        enter("glDebugMessageCallback");
+        try {
+            GlCoreFunctions.glDebugMessageCallback(callback, userParam);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDebugMessageCallback", failure);
+            throw failure;
+        }
     }
 
     public static void glDebugMessageCallbackARB(org.lwjgl.opengl.GLDebugMessageARBCallbackI callback, long userParam) {
-        runService("glDebugMessageCallbackARB", () -> GlCoreFunctions.glDebugMessageCallbackARB(callback, userParam));
+        enter("glDebugMessageCallbackARB");
+        try {
+            GlCoreFunctions.glDebugMessageCallbackARB(callback, userParam);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDebugMessageCallbackARB", failure);
+            throw failure;
+        }
     }
 
     public static void glDebugMessageCallbackAMD(org.lwjgl.opengl.GLDebugMessageAMDCallbackI callback, long userParam) {
-        runService("glDebugMessageCallbackAMD", () -> GlCoreFunctions.glDebugMessageCallbackAMD(callback, userParam));
+        enter("glDebugMessageCallbackAMD");
+        try {
+            GlCoreFunctions.glDebugMessageCallbackAMD(callback, userParam);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glDebugMessageCallbackAMD", failure);
+            throw failure;
+        }
     }
 
     public static void glObjectLabel(int identifier, int name, CharSequence label) {
-        runService("glObjectLabel", () -> GlCoreFunctions.glObjectLabel(identifier, name, label));
+        enter("glObjectLabel");
+        try {
+            GlCoreFunctions.glObjectLabel(identifier, name, label);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glObjectLabel", failure);
+            throw failure;
+        }
     }
 
     public static void nglObjectLabel(int identifier, int name, int length, long label) {
-        runService("nglObjectLabel", () -> GlCoreFunctions.nglObjectLabel(identifier, name, length, label));
+        enter("nglObjectLabel");
+        try {
+            GlCoreFunctions.nglObjectLabel(identifier, name, length, label);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("nglObjectLabel", failure);
+            throw failure;
+        }
     }
 
     public static void glTexStorage2D(int target, int levels, int internalformat, int width, int height) {
-        runService("glTexStorage2D", () -> GlCoreFunctions.glTexStorage2D(target, levels, internalformat, width, height));
+        enter("glTexStorage2D");
+        try {
+            GlCoreFunctions.glTexStorage2D(target, levels, internalformat, width, height);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTexStorage2D", failure);
+            throw failure;
+        }
     }
 
     public static void glTextureStorage2D(int texture, int levels, int internalformat, int width, int height) {
-        runService("glTextureStorage2D", () -> GlCoreFunctions.glTextureStorage2D(texture, levels, internalformat, width, height));
+        enter("glTextureStorage2D");
+        try {
+            GlCoreFunctions.glTextureStorage2D(texture, levels, internalformat, width, height);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTextureStorage2D", failure);
+            throw failure;
+        }
     }
 
     public static int glCreateTextures(int target) {
-        return callService("glCreateTextures", () -> GlCoreFunctions.glCreateTextures(target));
+        enter("glCreateTextures");
+        try {
+            return GlCoreFunctions.glCreateTextures(target);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glCreateTextures", failure);
+            throw failure;
+        }
     }
 
     public static void glTextureParameteri(int texture, int pname, int param) {
-        runService("glTextureParameteri", () -> GlCoreFunctions.glTextureParameteri(texture, pname, param));
+        enter("glTextureParameteri");
+        try {
+            GlCoreFunctions.glTextureParameteri(texture, pname, param);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTextureParameteri", failure);
+            throw failure;
+        }
     }
 
     public static void glTextureParameteriv(int texture, int pname, java.nio.IntBuffer params) {
-        runService("glTextureParameteriv", () -> GlCoreFunctions.glTextureParameteriv(texture, pname, params));
+        enter("glTextureParameteriv");
+        try {
+            GlCoreFunctions.glTextureParameteriv(texture, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTextureParameteriv", failure);
+            throw failure;
+        }
     }
 
     public static void glTextureSubImage2D(int texture, int level, int xoffset, int yoffset, int width, int height, int format, int type, long pixels) {
-        runService("glTextureSubImage2D", () -> GlCoreFunctions.glTextureSubImage2D(texture, level, xoffset, yoffset, width, height, format, type, pixels));
+        enter("glTextureSubImage2D");
+        try {
+            GlCoreFunctions.glTextureSubImage2D(texture, level, xoffset, yoffset, width, height, format, type, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTextureSubImage2D", failure);
+            throw failure;
+        }
     }
 
     public static void glGenerateTextureMipmap(int texture) {
-        runService("glGenerateTextureMipmap", () -> GlCoreFunctions.glGenerateTextureMipmap(texture));
+        enter("glGenerateTextureMipmap");
+        try {
+            GlCoreFunctions.glGenerateTextureMipmap(texture);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGenerateTextureMipmap", failure);
+            throw failure;
+        }
     }
 
     public static void glGetTextureImage(int texture, int level, int format, int type, int bufSize, long pixels) {
-        runService("glGetTextureImage", () -> GlCoreFunctions.glGetTextureImage(texture, level, format, type, bufSize, pixels));
+        enter("glGetTextureImage");
+        try {
+            GlCoreFunctions.glGetTextureImage(texture, level, format, type, bufSize, pixels);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTextureImage", failure);
+            throw failure;
+        }
     }
 
     public static int glGetTextureLevelParameteri(int texture, int level, int pname) {
-        return callService("glGetTextureLevelParameteri", () -> GlCoreFunctions.glGetTextureLevelParameteri(texture, level, pname));
+        enter("glGetTextureLevelParameteri");
+        try {
+            return GlCoreFunctions.glGetTextureLevelParameteri(texture, level, pname);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTextureLevelParameteri", failure);
+            throw failure;
+        }
     }
 
     public static int glGetTextureParameteri(int texture, int pname) {
-        return callService("glGetTextureParameteri", () -> GlCoreFunctions.glGetTextureParameteri(texture, pname));
+        enter("glGetTextureParameteri");
+        try {
+            return GlCoreFunctions.glGetTextureParameteri(texture, pname);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetTextureParameteri", failure);
+            throw failure;
+        }
     }
 
     public static void glBindTextureUnit(int unit, int texture) {
-        runService("glBindTextureUnit", () -> GlCoreFunctions.glBindTextureUnit(unit, texture));
+        enter("glBindTextureUnit");
+        try {
+            GlCoreFunctions.glBindTextureUnit(unit, texture);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glBindTextureUnit", failure);
+            throw failure;
+        }
     }
 
     public static int glGetInternalformati(int target, int internalformat, int pname) {
-        return callService("glGetInternalformati", () -> GlCoreFunctions.glGetInternalformati(target, internalformat, pname));
+        enter("glGetInternalformati");
+        try {
+            return GlCoreFunctions.glGetInternalformati(target, internalformat, pname);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetInternalformati", failure);
+            throw failure;
+        }
     }
 
     public static void glGetInternalformativ(int target, int internalformat, int pname, java.nio.IntBuffer params) {
-        runService("glGetInternalformativ", () -> GlCoreFunctions.glGetInternalformativ(target, internalformat, pname, params));
+        enter("glGetInternalformativ");
+        try {
+            GlCoreFunctions.glGetInternalformativ(target, internalformat, pname, params);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glGetInternalformativ", failure);
+            throw failure;
+        }
     }
 
     public static void glShaderBinary(java.nio.IntBuffer shaders, int binaryformat, java.nio.ByteBuffer binary) {
-        runService("glShaderBinary", () -> GlCoreFunctions.glShaderBinary(shaders, binaryformat, binary));
+        enter("glShaderBinary");
+        try {
+            GlCoreFunctions.glShaderBinary(shaders, binaryformat, binary);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glShaderBinary", failure);
+            throw failure;
+        }
     }
 
     public static void glSpecializeShader(int shader, CharSequence pEntryPoint, java.nio.IntBuffer pConstantIndex, java.nio.IntBuffer pConstantValue) {
-        runService("glSpecializeShader", () -> GlCoreFunctions.glSpecializeShader(shader, pEntryPoint, pConstantIndex, pConstantValue));
+        enter("glSpecializeShader");
+        try {
+            GlCoreFunctions.glSpecializeShader(shader, pEntryPoint, pConstantIndex, pConstantValue);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glSpecializeShader", failure);
+            throw failure;
+        }
     }
 
     public static void glSpecializeShaderARB(int shader, CharSequence pEntryPoint, java.nio.IntBuffer pConstantIndex, java.nio.IntBuffer pConstantValue) {
-        runService("glSpecializeShaderARB", () -> GlCoreFunctions.glSpecializeShaderARB(shader, pEntryPoint, pConstantIndex, pConstantValue));
+        enter("glSpecializeShaderARB");
+        try {
+            GlCoreFunctions.glSpecializeShaderARB(shader, pEntryPoint, pConstantIndex, pConstantValue);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glSpecializeShaderARB", failure);
+            throw failure;
+        }
     }
 
     public static void glInvalidateFramebuffer(int target, java.nio.IntBuffer attachments) {
-        runService("glInvalidateFramebuffer", () -> GlCoreFunctions.glInvalidateFramebuffer(target, attachments));
+        enter("glInvalidateFramebuffer");
+        try {
+            GlCoreFunctions.glInvalidateFramebuffer(target, attachments);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glInvalidateFramebuffer", failure);
+            throw failure;
+        }
     }
 
     public static void glInvalidateBufferSubData(int buffer, long offset, long length) {
-        runService("glInvalidateBufferSubData", () -> GlCoreFunctions.glInvalidateBufferSubData(buffer, offset, length));
+        enter("glInvalidateBufferSubData");
+        try {
+            GlCoreFunctions.glInvalidateBufferSubData(buffer, offset, length);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glInvalidateBufferSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glCopyImageSubData(int srcName, int srcTarget, int srcLevel, int srcX, int srcY, int srcZ, int dstName, int dstTarget, int dstLevel, int dstX, int dstY, int dstZ, int srcWidth, int srcHeight, int srcDepth) {
-        runService("glCopyImageSubData", () -> GlCoreFunctions.glCopyImageSubData(srcName, srcTarget, srcLevel, srcX, srcY, srcZ, dstName, dstTarget, dstLevel, dstX, dstY, dstZ, srcWidth, srcHeight, srcDepth));
+        enter("glCopyImageSubData");
+        try {
+            GlCoreFunctions.glCopyImageSubData(srcName, srcTarget, srcLevel, srcX, srcY, srcZ, dstName, dstTarget, dstLevel, dstX, dstY, dstZ, srcWidth, srcHeight, srcDepth);
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glCopyImageSubData", failure);
+            throw failure;
+        }
     }
 
     public static void glTextureBarrier() {
-        runService("glTextureBarrier", () -> GlCoreFunctions.glTextureBarrier());
+        enter("glTextureBarrier");
+        try {
+            GlCoreFunctions.glTextureBarrier();
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTextureBarrier", failure);
+            throw failure;
+        }
     }
 
     public static void glTextureBarrierNV() {
-        runService("glTextureBarrierNV", () -> GlCoreFunctions.glTextureBarrierNV());
+        enter("glTextureBarrierNV");
+        try {
+            GlCoreFunctions.glTextureBarrierNV();
+        } catch (RuntimeException | LinkageError failure) {
+            fault("glTextureBarrierNV", failure);
+            throw failure;
+        }
     }
 
     // END generated core functions
@@ -5346,43 +12073,29 @@ public final class GlCallsiteDispatch {
         };
     }
 
-    private static void queryInteger(String function, int pname, Runnable query) {
-        callService(function, isContextMetadata(pname), () -> { query.run(); return null; });
+    /**
+     * Guard for every audited service entry point. New audited services must surface failures instead of
+     * returning invented GL success, so a rejected call throws.
+     */
+    private static void enter(String function) {
+        enter(function, false);
     }
 
-    /** New audited services must surface failures instead of returning invented GL success. */
-    private static <T> T callService(String function, java.util.function.Supplier<T> action) {
-        return callService(function, false, action);
-    }
-
-    private static <T> T callService(String function, boolean metadata, java.util.function.Supplier<T> action) {
-        Counters counters = SERVICE_COUNTERS.get(function);
-        counters.entered.incrementAndGet();
-        if (!canDispatch(function, counters, metadata)) {
+    private static void enter(String function, boolean metadata) {
+        if (COUNTERS) counters(function).entered.incrementAndGet();
+        if (!canDispatch(function, metadata)) {
             throw new IllegalStateException("GL redirect rejected " + function + ": render thread or Renderer not ready");
         }
-        try {
-            T result = action.get();
-            // A real compile/link false status is a normal delegated return, not a dispatch fault.
-            counters.delegatedReturned.incrementAndGet();
-            return result;
-        } catch (RuntimeException | LinkageError failure) {
-            recordFault(function, counters, failure);
-            throw failure;
-        }
     }
 
-    private static void runService(String function, Runnable action) {
-        callService(function, () -> { action.run(); return null; });
+    /** Records a failed delegate; the caller rethrows it. A real compile/link false status is not a fault. */
+    private static void fault(String function, Throwable failure) {
+        recordFault(function, failure);
     }
 
-    private static boolean canDispatch(String function, Counters counters) {
-        return canDispatch(function, counters, false);
-    }
-
-    private static boolean canDispatch(String function, Counters counters, boolean metadata) {
+    private static boolean canDispatch(String function, boolean metadata) {
         if (!RenderSystem.isOnRenderThread()) {
-            counters.wrongThread.incrementAndGet();
+            if (COUNTERS) counters(function).wrongThread.incrementAndGet();
             reportRejection(function, "wrong-thread");
             var provider = GlCompatRuntime.provider();
             if (provider != null) {
@@ -5394,7 +12107,7 @@ public final class GlCallsiteDispatch {
         }
         if (metadata) return true;
         if (Renderer.getInstance() == null) {
-            counters.rendererNotReady.incrementAndGet();
+            if (COUNTERS) counters(function).rendererNotReady.incrementAndGet();
             reportRejection(function, "renderer-not-ready");
             VRenderSystem.getCompatState().errors().record(GlCompatErrors.GL_INVALID_OPERATION);
             return false;
@@ -5408,28 +12121,36 @@ public final class GlCallsiteDispatch {
         }
     }
 
-    private static void recordFault(String function, Counters counters, Throwable exception) {
-        counters.faults.incrementAndGet();
+    private static void recordFault(String function, Throwable exception) {
+        if (COUNTERS) counters(function).faults.incrementAndGet();
         if (REPORTED_REASONS.add(function + ":fault")) {
             LOGGER.error("VULKANMOD_GL_REDIRECT dispatch failed in {}", function, exception);
         }
         VRenderSystem.getCompatState().errors().record(GlCompatErrors.GL_INVALID_OPERATION);
     }
 
-    /**
-     * Internal diagnostics only. A delegated return is not evidence of semantic or visual success.
-     * Counters are sampled individually, not transactionally; in-flight calls may leave entered ahead.
-     */
-    static Snapshot diagnostics(String function) {
-        Counters counters = switch (function) {
+    private static Counters counters(String function) {
+        return switch (function) {
             case "glBindFramebuffer" -> BIND;
             case "glCheckFramebufferStatus" -> STATUS;
             case "glScissor" -> SCISSOR;
             default -> SERVICE_COUNTERS.get(function);
         };
+    }
+
+    /**
+     * Internal diagnostics only, all zero unless -D{@value #COUNTERS_FLAG}=true. A delegated return is not evidence of
+     * semantic or visual success. Counters are sampled individually, not transactionally; delegatedReturned is derived
+     * (entered minus rejections and faults), so in-flight calls count as returned.
+     */
+    static Snapshot diagnostics(String function) {
+        Counters counters = counters(function);
         if (counters == null) throw new IllegalArgumentException("Unknown GL dispatch function: " + function);
-        return new Snapshot(counters.entered.get(), counters.delegatedReturned.get(),
-                counters.wrongThread.get(), counters.rendererNotReady.get(), counters.faults.get());
+        long entered = counters.entered.get();
+        long wrongThread = counters.wrongThread.get();
+        long rendererNotReady = counters.rendererNotReady.get();
+        long faults = counters.faults.get();
+        return new Snapshot(entered, entered - wrongThread - rendererNotReady - faults, wrongThread, rendererNotReady, faults);
     }
 
     record Snapshot(long entered, long delegatedReturned, long wrongThread, long rendererNotReady, long faults) {
@@ -5437,7 +12158,6 @@ public final class GlCallsiteDispatch {
 
     private static final class Counters {
         final AtomicLong entered = new AtomicLong();
-        final AtomicLong delegatedReturned = new AtomicLong();
         final AtomicLong wrongThread = new AtomicLong();
         final AtomicLong rendererNotReady = new AtomicLong();
         final AtomicLong faults = new AtomicLong();

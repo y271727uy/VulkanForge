@@ -188,7 +188,11 @@ public final class GlShaderProgramStore implements AutoCloseable {
             }
             return;
         }
-        try { var result=compiler().validate(s.type,s.source);s.compiledSource=result.source();s.log=result.log();s.compiled=true;count("shaderCompileSuccess");if(result.versionRaised())count("glsl150VersionFloorRetries"); }
+        try {
+            var result=compiler().validate(s.type,s.source);
+            s.compiledSource=result.source();s.log=result.log();s.compiled=true;count("shaderCompileSuccess");
+            if(result.upgradedFrom()!=0) count(result.upgradedFrom()==150 ? "glsl150VersionFloorRetries" : "legacyGlslUpgrades");
+        }
         catch(GlUniformBlocks.Failure failure) { s.log=failure.getMessage();count("shaderCompileFailure"); }
     }
     public int getShaderi(int id,int pname) {

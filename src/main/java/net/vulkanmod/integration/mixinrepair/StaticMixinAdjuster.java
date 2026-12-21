@@ -144,18 +144,7 @@ final class StaticMixinAdjuster implements MixinAnnotationAdjuster {
         if ((index == null && !analyze) || exclusions.excludes(mixin.replace('/', '.'), sources)) return annotation;
 
         if (analyze && impact != null) {
-            boolean matches = ImpactScope.accepts(impact, owner, annotation, java.util.function.UnaryOperator.identity());
-            if (!matches && annotation instanceof MethodListAnnotationNode list && list.getRemapper() != null &&
-                    annotation.<Boolean>get("remap").orElse(true)) {
-                var clone = new AnnotationNode(annotation.desc);
-                annotation.accept(clone);
-                var mapped = AdjustableAnnotationNode.fromNode(clone);
-                if (mapped instanceof MethodListAnnotationNode methods) {
-                    methods.setRemapper(list.getRemapper());
-                    methods.applyRefmap();
-                    matches = ImpactScope.accepts(impact, owner, mapped, java.util.function.UnaryOperator.identity());
-                }
-            }
+            boolean matches = inScope(impact, owner, annotation);
             if (!matches) analyze = false;
             // Mixin prepares a mixin before applying it, so this precedes the owner's preApply.
             if (analyze && demand != null) demand.add(owner.replace('.', '/'));
@@ -165,13 +154,15 @@ final class StaticMixinAdjuster implements MixinAnnotationAdjuster {
 
         if (factory) {
             var raw = annotation.<AnnotationNode>get("original").orElse(null);
-            if (!analyze || !live && !dynamic.hasPair(owner) || raw == null) return annotation;
+            if (!analyze || !live && !dynamic.hasPair(owner) || raw == null || !convertRedirect(owner, annotation))
+                return annotation;
             var redirect = new AdjustableRedirectNode(raw);
             var converted = RedirectWrapper.convert(redirect, handler);
             return converted == redirect ? annotation : converted;
         }
         if (annotation instanceof AdjustableRedirectNode redirect)
-            return analyze && (live || dynamic.hasPair(owner)) ? RedirectWrapper.convert(redirect, handler) : annotation;
+            return analyze && (live || dynamic.hasPair(owner)) && convertRedirect(owner, annotation)
+                    ? RedirectWrapper.convert(redirect, handler) : annotation;
         // The refmap callback mutates nested nodes. Never normalize an unmatched third-party annotation in place.
         if (sugar || annotation instanceof AdjustableInjectNode callback &&
                 callback.getLocals() != LocalCapture.NO_CAPTURE && callback.getLocals() != LocalCapture.PRINT)
@@ -253,6 +244,35 @@ final class StaticMixinAdjuster implements MixinAnnotationAdjuster {
             changed = true;
         }
         return changed ? output : annotation;
+    }
+
+    /**
+     * A converted redirect pays for an Object[], boxing and an interface call on every execution of the target
+     * call. Convert only where VulkanMod changes that call site or a compatibility rule covers it, not merely
+     * because VulkanMod overwrites or wraps the surrounding method.
+     */
+    private boolean convertRedirect(String owner, AdjustableAnnotationNode annotation) {
+        if (impact == null) return true; // Offline replay has no impact data; its snapshot pair bounds the scope.
+        boolean convert = inScope(impact.redirectScope(), owner, annotation);
+        if (!convert) {
+            LOG.debug("VULKANMOD_MIXIN_SKIP owner={} reason=redirect-outside-call-scope", owner);
+            CompatReport.event("SKIP reason=redirect-outside-call-scope");
+        }
+        return convert;
+    }
+
+    /** ImpactScope on the annotation as written, then once more with its refmap applied. */
+    private static boolean inScope(ImpactIndex index, String owner, AdjustableAnnotationNode annotation) {
+        if (ImpactScope.accepts(index, owner, annotation, java.util.function.UnaryOperator.identity())) return true;
+        if (!(annotation instanceof MethodListAnnotationNode list) || list.getRemapper() == null ||
+                !annotation.<Boolean>get("remap").orElse(true)) return false;
+        var clone = new AnnotationNode(annotation.desc);
+        annotation.accept(clone);
+        var mapped = AdjustableAnnotationNode.fromNode(clone);
+        if (!(mapped instanceof MethodListAnnotationNode methods)) return false;
+        methods.setRemapper(list.getRemapper());
+        methods.applyRefmap();
+        return ImpactScope.accepts(index, owner, mapped, java.util.function.UnaryOperator.identity());
     }
 
     private static void hook(AdjustableAnnotationNode node, String method, String call) {

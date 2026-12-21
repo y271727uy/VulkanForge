@@ -21,8 +21,8 @@ import org.lwjgl.system.SharedLibrary;
 import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.IntBuffer;
-import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -43,11 +43,13 @@ import java.util.function.BooleanSupplier;
 public final class EarlyDisplayBridge {
     private static final Logger LOGGER = LogManager.getLogger("VulkanMod");
     private static final ResourceLocation MOJANG_LOGO = new ResourceLocation("textures/gui/title/mojangstudios.png");
-    private static final long SHUTDOWN_TIMEOUT_MS = 2000L;
+    private static final long CAPTURE_TIMEOUT_MS = 2000L;
 
     private EarlyDisplayBridge() {
     }
 
+    // Published by the early GL thread only after it has detached its context.
+    private static volatile long detachedWindow;
     // Render thread only. The overlay may stop receiving render calls before the window handoff.
     private static BooleanSupplier pendingHandoff;
 
@@ -56,6 +58,11 @@ public final class EarlyDisplayBridge {
     }
 
     public static void afterFrame() {
+        long window = detachedWindow;
+        if (window != 0L) {
+            detachedWindow = 0L;
+            GLFW.glfwDestroyWindow(window);
+        }
         if (pendingHandoff != null && pendingHandoff.getAsBoolean()) {
             pendingHandoff = null;
         }
@@ -298,41 +305,41 @@ public final class EarlyDisplayBridge {
 
             long window = windowHandle(displayWindow);
             int texture = displayWindow.getFramebufferTextureId();
-            ByteBuffer pixels = MemoryUtil.memAlloc(width * height * 4);
-            try {
-                renderScheduler(displayWindow).submit(() -> {
-                    boolean detached = false;
-                    try {
-                        GLFW.glfwMakeContextCurrent(window);
-                        // A custom animation keeps moving in the Vulkan window, drawn over the snapshot, so the
-                        // snapshot is repainted without it. The window itself still shows it until it is retired.
-                        detached = Boolean.TRUE.equals(callAnimation("detach", new Class<?>[]{Object.class}, displayWindow));
-                        if (detached) {
-                            displayWindow.render(255);
-                        }
-                        GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, texture);
-                        GL11C.glPixelStorei(GL11C.GL_PACK_ALIGNMENT, 4);
-                        GL11C.glGetTexImage(GL11C.GL_TEXTURE_2D, 0, GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE, pixels);
-                        GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, 0);
-                    } finally {
-                        if (detached) {
-                            callAnimation("reattach", new Class<?>[]{Object.class}, displayWindow);
-                        }
-                        GLFW.glfwMakeContextCurrent(0L);
+            // A timed-out readback can still be writing. The task holds this buffer until it exits.
+            ByteBuffer pixels = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder());
+            renderScheduler(displayWindow).submit(() -> {
+                boolean detached = false;
+                try {
+                    GLFW.glfwMakeContextCurrent(window);
+                    // A custom animation keeps moving in the Vulkan window, drawn over the snapshot, so the
+                    // snapshot is repainted without it. The window itself still shows it until it is retired.
+                    detached = Boolean.TRUE.equals(callAnimation("detach", new Class<?>[]{Object.class}, displayWindow));
+                    if (detached) {
+                        displayWindow.render(255);
                     }
-                }).get(SHUTDOWN_TIMEOUT_MS, TimeUnit.MILLISECONDS);
-
-                // The scene is painted with a top-left origin, so the first texture row is the top of the image.
-                NativeImage image = new NativeImage(width, height, false);
-                for (int y = 0; y < height; y++) {
-                    for (int x = 0; x < width; x++) {
-                        image.setPixelRGBA(x, y, pixels.getInt((y * width + x) * 4));
+                    GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, texture);
+                    GL11C.glPixelStorei(GL11C.GL_PACK_ALIGNMENT, 4);
+                    GL11C.glGetTexImage(GL11C.GL_TEXTURE_2D, 0, GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE, pixels);
+                    GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, 0);
+                } finally {
+                    if (detached) {
+                        callAnimation("reattach", new Class<?>[]{Object.class}, displayWindow);
                     }
+                    GLFW.glfwMakeContextCurrent(0L);
                 }
-                return new SceneSnapshot(image, sceneWidth, sceneHeight, sceneScale, backgroundArgb, activeAnimation());
-            } finally {
-                MemoryUtil.memFree(pixels);
+            }).get(CAPTURE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+
+            // The scene is painted with a top-left origin, so the first texture row is the top of the image.
+            NativeImage image = new NativeImage(width, height, false);
+            for (int y = 0; y < height; y++) {
+                for (int x = 0; x < width; x++) {
+                    image.setPixelRGBA(x, y, pixels.getInt((y * width + x) * 4));
+                }
             }
+            return new SceneSnapshot(image, sceneWidth, sceneHeight, sceneScale, backgroundArgb, activeAnimation());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
         } catch (Exception e) {
             LOGGER.warn("Unable to capture Forge early loading window for the fade-out", e);
             return null;
@@ -396,12 +403,10 @@ public final class EarlyDisplayBridge {
      * window is destroyed on the main thread as GLFW requires.
      */
     public static void retire(DisplayWindow displayWindow) {
-        long earlyWindow = 0L;
         try {
-            earlyWindow = windowHandle(displayWindow);
-            if (earlyWindow != 0L) {
-                GLFW.glfwHideWindow(earlyWindow);
-            }
+            long window = windowHandle(displayWindow);
+            if (window == 0L) return;
+            GLFW.glfwHideWindow(window);
 
             Field tickField = DisplayWindow.class.getDeclaredField("windowTick");
             tickField.setAccessible(true);
@@ -410,22 +415,19 @@ public final class EarlyDisplayBridge {
                 future.cancel(false);
             }
 
-            long window = earlyWindow;
-            Future<?> shutdown = renderScheduler(displayWindow).submit(() -> {
+            renderScheduler(displayWindow).execute(() -> {
                 try {
                     GLFW.glfwMakeContextCurrent(window);
                     displayWindow.close();
+                } catch (Throwable t) {
+                    LOGGER.warn("Unable to close Forge early display resources", t);
                 } finally {
                     GLFW.glfwMakeContextCurrent(0L);
+                    detachedWindow = window;
                 }
             });
-            shutdown.get(SHUTDOWN_TIMEOUT_MS, TimeUnit.MILLISECONDS);
         } catch (Exception e) {
             LOGGER.warn("Unable to shut down Forge early loading window cleanly", e);
-        }
-
-        if (earlyWindow != 0L) {
-            GLFW.glfwDestroyWindow(earlyWindow);
         }
     }
 

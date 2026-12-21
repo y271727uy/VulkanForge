@@ -65,7 +65,11 @@ public abstract class ForgeLoadingOverlayM {
     private boolean vulkanmod$afterFrame() {
         boolean removed = this.minecraft.getOverlay() != (Object) this;
         // Normally wait for the fade. If another mod removed us, keep counting frames independently.
-        if (!this.vulkanmod$captured && !(removed && this.reload.isDone())) return false;
+        if (!this.vulkanmod$captured && !(removed && this.reload.isDone())) {
+            // A temporary replacement must not count towards the two consecutive startup frames.
+            if (this.vulkanmod$framesDrawn < VULKANMOD$SHOW_AFTER_FRAMES) this.vulkanmod$framesDrawn = 0;
+            return false;
+        }
         if (!this.vulkanmod$retired) {
             this.vulkanmod$framesDrawn++;
             if (this.vulkanmod$framesDrawn == VULKANMOD$SHOW_AFTER_FRAMES) {
@@ -153,14 +157,17 @@ public abstract class ForgeLoadingOverlayM {
             return; // Forge's hold: the early window still shows the finished loading screen.
         }
 
-        if (!this.vulkanmod$captured) {
+        // A mod can restore this overlay after the fallback has already retired the GL window.
+        if (!this.vulkanmod$captured && !this.vulkanmod$retired) {
             this.vulkanmod$captured = true;
             this.vulkanmod$captureSnapshot();
             this.vulkanmod$fadeStart = Util.getMillis();
         }
 
         // Fade measured from the first Vulkan frame, so the whole second of fading is actually seen.
-        float fade = 1.0F - Mth.clamp((Util.getMillis() - this.vulkanmod$fadeStart) / 1000.0F, 0.0F, 1.0F);
+        float fade = this.vulkanmod$captured
+                ? 1.0F - Mth.clamp((Util.getMillis() - this.vulkanmod$fadeStart) / 1000.0F, 0.0F, 1.0F)
+                : 0.0F;
         if (this.minecraft.screen != null) {
             this.minecraft.screen.render(guiGraphics, 0, 0, partialTick);
         }

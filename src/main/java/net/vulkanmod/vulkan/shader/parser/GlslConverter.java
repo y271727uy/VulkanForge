@@ -1,5 +1,6 @@
 package net.vulkanmod.vulkan.shader.parser;
 
+import net.vulkanmod.integration.opengl.shader.LegacyGlsl;
 import net.vulkanmod.vulkan.shader.descriptor.ImageDescriptor;
 import net.vulkanmod.vulkan.shader.descriptor.UBO;
 
@@ -54,8 +55,8 @@ public class GlslConverter {
     }
 
     private void process(String vertShader, String fragShader, ToIntFunction<String> samplerSlots, boolean legacyCoordinates) {
-        vertShader = GlslComments.strip(vertShader);
-        fragShader = GlslComments.strip(fragShader);
+        vertShader = LegacyGlsl.translate(GlslComments.strip(vertShader), true);
+        fragShader = LegacyGlsl.translate(GlslComments.strip(fragShader), false);
         this.fragCoordTransformName = null;
         // Explicit builtin redeclarations own their origin/pixel-center convention.
         if (legacyCoordinates && !FRAGMENT_COORDINATE_DECLARATION.matcher(fragShader).find()) {

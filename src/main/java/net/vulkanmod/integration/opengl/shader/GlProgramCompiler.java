@@ -36,24 +36,37 @@ final class GlProgramCompiler implements AutoCloseable {
     private static final Pattern DERIVATIVE_MACRO = Pattern.compile("\\bGL_ARB_derivative_control\\b");
     private long compiler;
     private String lastLog="";
-    record Validation(String source,String log,boolean versionRaised) { }
+    record Validation(String source,String log,int upgradedFrom) { }
     GlProgramCompiler() { }
     private long compiler() {
         if(compiler==0) {compiler=shaderc_compiler_initialize();if(compiler==0)throw new Failure("shaderc compiler unavailable");}
         return compiler;
     }
+    private static final Pattern LEGACY_DESKTOP = Pattern.compile("(?m)^\\h*#\\h*version\\h+(1[12]0)\\b");
     Validation validate(int type,String source) {
-        try {return validateVersion(type,source,false,"");}
+        // shaderc enforces the SPIR-V version floor even during preprocessing.
+        if (LEGACY_DESKTOP.matcher(source).find()) {
+            String stripped;
+            try { stripped = net.vulkanmod.vulkan.shader.parser.GlslComments.strip(source); }
+            catch (IllegalArgumentException e) { throw new Failure(e.getMessage()); }
+            Matcher legacy = LEGACY_DESKTOP.matcher(stripped);
+            if (legacy.find()) {
+                String upgraded = stripped.substring(0, legacy.start(1)) + "330 core"
+                        + stripped.substring(legacy.end()).replaceAll("\\b__VERSION__\\b", legacy.group(1));
+                return validateVersion(type, upgraded, Integer.parseInt(legacy.group(1)), "Legacy GLSL translated to GLSL330 for OpenGL SPIR-V\n");
+            }
+        }
+        try {return validateVersion(type,source,0,"");}
         catch(GlUniformBlocks.Failure original) {
             // OpenGL SPIR-V ingestion has a >=330 version floor. This is a recorded compatibility policy,
             // not a claim that all GLSL150 and GLSL330 semantics are interchangeable.
             if(!Pattern.compile("(?m)^\\s*#version\\s+150\\b").matcher(source).find()
                     || !(original.getMessage().contains("330") || original.getMessage().contains("version 150"))) throw original;
             String raised=source.replaceFirst("(?m)^\\s*#version\\s+150\\b[^\\n]*", "#version 330 core");
-            return validateVersion(type,raised,true,"GLSL150 OpenGL-SPIR-V version-floor retry as GLSL330; original diagnostic: "+original.getMessage()+"\n");
+            return validateVersion(type,raised,150,"GLSL150 OpenGL-SPIR-V version-floor retry as GLSL330; original diagnostic: "+original.getMessage()+"\n");
         }
     }
-    private Validation validateVersion(int type,String source,boolean raised,String policy) {
+    private Validation validateVersion(int type,String source,int upgradedFrom,String policy) {
         // shaderc defines the extension macro even where its GLSL 3.x front end rejects
         // the fine/coarse overloads. Let optional guards select the author's fallback.
         if (type == 0x8B30 && source.contains("GL_ARB_derivative_control")) {
@@ -68,6 +81,7 @@ final class GlProgramCompiler implements AutoCloseable {
             String preprocessed,preprocessLog;
             try {check(result,"OpenGL preprocess");preprocessLog=shaderc_result_get_error_message(result);ByteBuffer bytes=shaderc_result_get_bytes(result);byte[] copy=new byte[bytes.remaining()];bytes.get(copy);preprocessed=new String(copy,StandardCharsets.UTF_8);}
             finally {if(result!=0)shaderc_result_release(result);}
+            preprocessed = LegacyGlsl.translate(preprocessed, type == 0x8B31);
             if(type==0x8B31&&GlUniformBlocks.word(preprocessed,"gl_PointSize"))
                 throw new Failure("user gl_PointSize is unsupported; fixed-size points only (1.0), GL_PROGRAM_POINT_SIZE is not supported");
             var audited=declarations(preprocessed); // Audit block layouts before native validation; no guessed layouts.
@@ -78,12 +92,12 @@ final class GlProgramCompiler implements AutoCloseable {
                 if(d.index!=null&&(!fragmentOutput||d.index>1))throw new Failure("layout index is 0 or 1 and only on fragment outputs: "+d.name);
                 if(fragmentOutput) {
                     Matcher version=Pattern.compile("(?m)^\\s*#version\\s+(\\d+)").matcher(preprocessed);
-                    if(raised||!version.find()||Integer.parseInt(version.group(1))<330)
+                    if(upgradedFrom!=0||!version.find()||Integer.parseInt(version.group(1))<330)
                         throw new Failure("fragment output explicit location requires GLSL 330 or later");
                 }
             }
             compile(preprocessed,type,false);
-            return new Validation(preprocessed,policy+preprocessLog+lastLog,raised);
+            return new Validation(preprocessed,policy+preprocessLog+lastLog,upgradedFrom);
         } finally {shaderc_compile_options_release(options);}
     }
     private static int kind(int type) {return type==0x8B31?shaderc_glsl_vertex_shader:shaderc_glsl_fragment_shader;}
