@@ -38,6 +38,13 @@ public abstract class DeviceManager {
     private static boolean fillModeNonSolidEnabled;
     private static boolean depthClampEnabled;
     private static int maxClipDistances;
+    private static float pointSizeMin = 1f, pointSizeMax = 1f;
+
+    /** GL_ALIASED_POINT_SIZE_RANGE: the device's pointSizeRange with largePoints enabled, else [1, 1]. */
+    public static float pointSizeMin() { return pointSizeMin; }
+    public static float pointSizeMax() { return pointSizeMax; }
+    /** GL clamps the rasterized point size to the implementation range. */
+    public static float clampPointSize(float size) { return Math.max(pointSizeMin, Math.min(pointSizeMax, size)); }
 
     /** Actual successfully-created logical-device features, not physical support guesses. */
     public static boolean fillModeNonSolidEnabled() { return vkDevice != null && fillModeNonSolidEnabled; }
@@ -223,6 +230,7 @@ public abstract class DeviceManager {
     public static void createLogicalDevice() {
         compressionBCEnabled = compressionETC2Enabled = fillModeNonSolidEnabled = depthClampEnabled = false;
         maxClipDistances = 0;
+        pointSizeMin = pointSizeMax = 1f;
         occlusionQueryPreciseEnabled = pipelineStatisticsQueryEnabled = hostQueryResetEnabled = false;
         dualSourceDrawBuffers = 0;
         graphicsTimestampValidBits = 0;
@@ -325,6 +333,8 @@ public abstract class DeviceManager {
             deviceFeatures.features().pipelineStatisticsQuery(device.availableFeatures.features().pipelineStatisticsQuery());
             deviceFeatures.features().dualSrcBlend(device.availableFeatures.features().dualSrcBlend());
             deviceFeatures.features().fillModeNonSolid(device.availableFeatures.features().fillModeNonSolid());
+            // GL point sizes other than 1.0 (glPointSize / gl_PointSize).
+            deviceFeatures.features().largePoints(device.availableFeatures.features().largePoints());
             // GL 3.2 GL_DEPTH_CLAMP and GL 3.0 gl_ClipDistance.
             deviceFeatures.features().depthClamp(device.availableFeatures.features().depthClamp());
             deviceFeatures.features().shaderClipDistance(device.availableFeatures.features().shaderClipDistance());
@@ -414,11 +424,23 @@ public abstract class DeviceManager {
                 featureChainTail = clipControlFeatures.address();
             }
 
+            // GL's default provoking vertex is the last one; Vulkan's is the first. flat varyings need GL's choice.
+            boolean provokingVertex = supportsProvokingVertexLast(physicalDevice, stack, availableExtensions);
+            if (provokingVertex) {
+                VkPhysicalDeviceProvokingVertexFeaturesEXT provokingFeatures =
+                        VkPhysicalDeviceProvokingVertexFeaturesEXT.calloc(stack).sType$Default().provokingVertexLast(true);
+                org.lwjgl.vulkan.VkPhysicalDeviceVulkan12Features.npNext(featureChainTail, provokingFeatures.address());
+                featureChainTail = provokingFeatures.address();
+            }
+
             Set<String> enabledExtensions = new LinkedHashSet<>(
                     requirementPlan.mergeExtensions(Vulkan.REQUIRED_EXTENSION));
             enabledExtensions.addAll(diagnosticExtensions);
             if (depthClipControl) {
                 enabledExtensions.add(EXTDepthClipControl.VK_EXT_DEPTH_CLIP_CONTROL_EXTENSION_NAME);
+            }
+            if (provokingVertex) {
+                enabledExtensions.add(EXTProvokingVertex.VK_EXT_PROVOKING_VERTEX_EXTENSION_NAME);
             }
             createInfo.ppEnabledExtensionNames(asPointerBuffer(enabledExtensions));
 
@@ -444,6 +466,11 @@ public abstract class DeviceManager {
             compressionETC2Enabled = deviceFeatures.features().textureCompressionETC2();
             fillModeNonSolidEnabled = deviceFeatures.features().fillModeNonSolid();
             depthClampEnabled = deviceFeatures.features().depthClamp();
+            if (deviceFeatures.features().largePoints() && deviceProperties != null) {
+                java.nio.FloatBuffer range = deviceProperties.limits().pointSizeRange();
+                pointSizeMin = Math.min(1f, range.get(0));
+                pointSizeMax = Math.max(1f, range.get(1));
+            }
             maxClipDistances = deviceFeatures.features().shaderClipDistance() && deviceProperties != null
                     ? Math.min(net.vulkanmod.integration.opengl.GlSmallState.MAX_CLIP_DISTANCES,
                     deviceProperties.limits().maxClipDistances()) : 0;
@@ -458,6 +485,24 @@ public abstract class DeviceManager {
                     net.vulkanmod.integration.opengl.GlCompatState.MAX_DRAW_BUFFERS,
                     deviceProperties.limits().maxColorAttachments()));
         }
+    }
+
+    /** True after device creation when pipelines may select GL's last-vertex provoking convention. */
+    public static boolean provokingVertexLastEnabled;
+
+    private static boolean supportsProvokingVertexLast(VkPhysicalDevice physicalDevice, MemoryStack stack, Set<String> extensions) {
+        provokingVertexLastEnabled = false;
+        if (Vulkan.isCompatibilityInstanceMode()) return false;
+        if (!extensions.contains(EXTProvokingVertex.VK_EXT_PROVOKING_VERTEX_EXTENSION_NAME)) {
+            Initializer.LOGGER.warn("VK_EXT_provoking_vertex unavailable: GL flat varyings use the first vertex.");
+            return false;
+        }
+        VkPhysicalDeviceProvokingVertexFeaturesEXT query = VkPhysicalDeviceProvokingVertexFeaturesEXT.calloc(stack).sType$Default();
+        VkPhysicalDeviceFeatures2 features = VkPhysicalDeviceFeatures2.calloc(stack).sType$Default();
+        features.pNext(query.address());
+        VK11.vkGetPhysicalDeviceFeatures2(physicalDevice, features);
+        provokingVertexLastEnabled = query.provokingVertexLast();
+        return provokingVertexLastEnabled;
     }
 
     /** True after device creation when pipelines may request GL's [-1, 1] clip-space depth. */

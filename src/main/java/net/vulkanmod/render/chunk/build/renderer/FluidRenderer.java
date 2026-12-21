@@ -63,6 +63,13 @@ public class FluidRenderer implements FluidRendering.DefaultRenderer {
         this.flatLightPipeline = flatLightPipeline;
     }
 
+    private boolean bloom;
+
+    /** The next fluids render full bright and marked by {@link net.vulkanmod.render.chunk.build.SectionBloom}. */
+    public void setBloom(boolean bloom) {
+        this.bloom = bloom;
+    }
+
     public void setResources(BuilderResources resources) {
         this.resources = resources;
     }
@@ -562,7 +569,8 @@ public class FluidRenderer implements FluidRendering.DefaultRenderer {
             final float y = yOffset + quad.getY(i);
             final float z = zOffset + quad.getZ(i);
 
-            bufferBuilder.vertex(x, y, z, this.quadColors[i], quad.getU(i), quad.getV(i), quadLightData.lm[i], packedNormal);
+            int light = this.bloom ? net.vulkanmod.render.chunk.build.SectionBloom.FLUID_LIGHT : quadLightData.lm[i];
+            bufferBuilder.vertex(x, y, z, this.quadColors[i], quad.getU(i), quad.getV(i), light, packedNormal);
 
             k += (flip ? -1 : +1);
             k &= 0b11;

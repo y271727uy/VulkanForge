@@ -16,7 +16,9 @@ public final class GlSmallState {
             CLIP_SHIFT=8;
     /** Specialization constant ids (uint) read by translated GL programs; see GlSpecialization. */
     public static final int SPEC_CLIP_MASK=net.vulkanmod.integration.opengl.shader.GlShaderSpecialization.CLIP_MASK,
-            SPEC_SRGB_RAW=net.vulkanmod.integration.opengl.shader.GlShaderSpecialization.SRGB_RAW;
+            SPEC_SRGB_RAW=net.vulkanmod.integration.opengl.shader.GlShaderSpecialization.SRGB_RAW,
+            SPEC_POINT_SIZE=net.vulkanmod.integration.opengl.shader.GlShaderSpecialization.POINT_SIZE,
+            SPEC_PROGRAM_POINT_SIZE=net.vulkanmod.integration.opengl.shader.GlShaderSpecialization.PROGRAM_POINT_SIZE;
     private final IntConsumer errors;
     private final Runnable onChange;
     private final float[] blendColor=new float[4];
@@ -25,6 +27,7 @@ public final class GlSmallState {
     private float sampleCoverage=1;
     private boolean coverageInvert,coverageEnabled,maskEnabled;
     private int provokingVertex=LAST_VERTEX;
+    private float pointSize=1;
     private boolean primitiveRestartEnabled;
     private int primitiveRestartIndex;
     private int rasterFlags;
@@ -49,12 +52,12 @@ public final class GlSmallState {
     }
     public double[] depthRange(){return new double[]{depthNear,depthFar};}
     public double depthRangeNear(){return depthNear;}public double depthRangeFar(){return depthFar;}
-    /** Fixed shader injection currently emits gl_PointSize=1.0. No fake support for other sizes. */
+    /** Translated vertex programs write this as gl_PointSize unless GL_PROGRAM_POINT_SIZE is enabled; see GlSpecialization. */
     public boolean setPointSize(float size){
-        if(size<=0)return error(0x501);
-        if(size!=1)return error(0x502);return true;
+        if(!(size>0))return error(0x501);
+        if(pointSize!=size){pointSize=size;onChange.run();}return true;
     }
-    public float pointSize(){return 1;}
+    public float pointSize(){return pointSize;}
     public boolean setSampleCoverage(float value,boolean invert){
         if(Float.isNaN(value))return error(0x502);
         value=clamp(value);

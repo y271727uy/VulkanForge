@@ -366,10 +366,23 @@ public class WorldRenderer {
         renderSectionLayer(renderType, camX, camY, camZ, modelView, projection, PipelineManager::getTerrainShader, true);
     }
 
+    /** Camera and matrices of this frame's main-target SOLID pass, for redrawing terrain into another target. */
+    public record TerrainPass(double camX, double camY, double camZ, Matrix4f modelView, Matrix4f projection) {
+    }
+
+    private @org.jetbrains.annotations.Nullable TerrainPass lastSolidPass;
+
+    public @org.jetbrains.annotations.Nullable TerrainPass getLastSolidPass() {
+        return this.lastSolidPass;
+    }
+
     public void renderSectionLayer(TerrainRenderType renderType, double camX, double camY, double camZ,
                                    Matrix4f modelView, Matrix4f projection,
                                    Function<TerrainRenderType, GraphicsPipeline> shaderGetter,
                                    boolean rebindMainTarget) {
+        if (rebindMainTarget && renderType == TerrainRenderType.SOLID) {
+            this.lastSolidPass = new TerrainPass(camX, camY, camZ, new Matrix4f(modelView), new Matrix4f(projection));
+        }
         long perfStart = PerformanceProbe.start(PerformanceProbe.Cpu.TERRAIN_SETUP);
         int perfGpu = PerformanceProbe.ENABLED ? PerformanceProbe.gpuStart("terrain_" + renderType) : -1;
         try {

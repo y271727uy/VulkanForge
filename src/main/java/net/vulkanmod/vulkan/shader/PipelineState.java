@@ -91,6 +91,11 @@ public class PipelineState {
     final net.vulkanmod.integration.opengl.GlSmallState.SampleState smallSampleState;
     /** GL depth clamp / rasterizer discard / alpha-to-coverage / framebuffer sRGB / clip plane enables. */
     final int rasterFlags;
+    /** GL_LAST_VERTEX_CONVENTION is in effect (GL's default). */
+    final boolean provokingLast;
+    /** glPointSize clamped to the device range, and GL_PROGRAM_POINT_SIZE; specialization inputs. */
+    final float pointSize;
+    final boolean programPointSize;
     final DepthStencilAttachmentState depthStencilState;
 
     public PipelineState(int assemblyRasterState, int blendState, int depthState, int logicOp, int colorMask,
@@ -121,6 +126,10 @@ public class PipelineState {
         this.samples = renderPass == null ? VK_SAMPLE_COUNT_1_BIT : renderPass.getFramebuffer().getSamples();
         this.smallSampleState = VRenderSystem.getCompatState().smallState().sampleState(this.samples);
         this.rasterFlags = VRenderSystem.getCompatState().smallState().rasterFlags();
+        this.provokingLast = VRenderSystem.getCompatState().smallState().provokingVertex()
+                == net.vulkanmod.integration.opengl.GlSmallState.LAST_VERTEX;
+        this.pointSize = net.vulkanmod.vulkan.device.DeviceManager.clampPointSize(VRenderSystem.getCompatState().pointSize());
+        this.programPointSize = VRenderSystem.getCompatState().programPointSizeEnabled();
         var compat = VRenderSystem.getCompatState();
         for (int i = 0; i < count; i++) {
             // Existing shader-pack overrides retain their established priority.
@@ -151,6 +160,9 @@ public class PipelineState {
                && this.samples == that.samples
                && this.smallSampleState.equals(that.smallSampleState)
                && this.rasterFlags == that.rasterFlags
+               && this.provokingLast == that.provokingLast
+               && Float.compare(this.pointSize, that.pointSize) == 0
+               && this.programPointSize == that.programPointSize
                && this.depthStencilState.equals(that.depthStencilState);
     }
 
@@ -163,6 +175,9 @@ public class PipelineState {
         result = 31 * result + samples;
         result = 31 * result + smallSampleState.hashCode();
         result = 31 * result + rasterFlags;
+        result = 31 * result + (provokingLast ? 1 : 0);
+        result = 31 * result + Float.floatToIntBits(pointSize);
+        result = 31 * result + (programPointSize ? 1 : 0);
         result = 31 * result + depthStencilState.hashCode();
         return result;
     }

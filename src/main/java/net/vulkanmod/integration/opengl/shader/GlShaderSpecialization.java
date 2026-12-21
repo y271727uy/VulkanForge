@@ -10,6 +10,10 @@ public final class GlShaderSpecialization {
     public static final int CLIP_MASK = 2040;
     /** Color outputs (by location) to store unencoded into an sRGB attachment. */
     public static final int SRGB_RAW = 2041;
+    /** glPointSize (float), clamped to the device's point size range. */
+    public static final int POINT_SIZE = 2042;
+    /** 1 while GL_PROGRAM_POINT_SIZE is enabled: the program's own gl_PointSize is kept. */
+    public static final int PROGRAM_POINT_SIZE = 2043;
 
     private static volatile int maxClipDistances = 8;
 

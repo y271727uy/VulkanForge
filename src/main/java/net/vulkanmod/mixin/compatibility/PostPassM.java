@@ -1,7 +1,5 @@
 package net.vulkanmod.mixin.compatibility;
 
-import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.mojang.blaze3d.pipeline.MainTarget;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -23,6 +21,9 @@ import org.lwjgl.opengl.GL11;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.util.List;
 import java.util.Objects;
@@ -40,40 +41,26 @@ public abstract class PostPassM {
     @Shadow private Matrix4f shaderOrthoMatrix;
 
     /**
-     * Restore the older Vulkan-safe post-pass flow instead of relying on vanilla GL framebuffer behavior.
+     * Vanilla {@code process} runs up to {@code effect.apply()}: it sets the samplers and uniforms, and mods inject
+     * there (Shimmer sets {@code EnableFilter} and {@code iTime} at {@code safeGetUniform}). Only the draw is
+     * replaced: through the GPU API when the pass can be routed, otherwise the older Vulkan-safe flow below.
+     * Wrapping the whole method instead dropped every such injection.
      */
-    @WrapMethod(method = "process")
-    private void vulkanmod$process(float time, Operation<Void> original) {
+    @Inject(method = "process", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/EffectInstance;apply()V"), cancellable = true)
+    private void vulkanmod$process(float time, CallbackInfo ci) {
+        ci.cancel();
         if (PostGpuRouting.process(this.effect, this.inTarget, this.outTarget, this.shaderOrthoMatrix,
                 time, this.auxAssets, this.auxNames, this.auxWidths, this.auxHeights)) {
             return;
         }
 
-        this.inTarget.unbindWrite();
-
         float outWidth = (float) this.outTarget.width;
         float outHeight = (float) this.outTarget.height;
-        RenderSystem.viewport(0, 0, (int) outWidth, (int) outHeight);
-
-        Objects.requireNonNull(this.inTarget);
-        this.effect.setSampler("DiffuseSampler", this.inTarget::getColorTextureId);
 
         if (net.vulkanmod.interfaces.PrimaryMainTarget.isPrimary(this.inTarget)) {
             this.inTarget.bindRead();
         }
-
-        for (int i = 0; i < this.auxAssets.size(); ++i) {
-            this.effect.setSampler(this.auxNames.get(i), this.auxAssets.get(i));
-            this.effect.safeGetUniform("AuxSize" + i).set(this.auxWidths.get(i).floatValue(), this.auxHeights.get(i).floatValue());
-        }
-
-        this.effect.safeGetUniform("ProjMat").set(this.shaderOrthoMatrix);
-        this.effect.safeGetUniform("InSize").set((float) this.inTarget.width, (float) this.inTarget.height);
-        this.effect.safeGetUniform("OutSize").set(outWidth, outHeight);
-        this.effect.safeGetUniform("Time").set(time);
-
-        Minecraft minecraft = Minecraft.getInstance();
-        this.effect.safeGetUniform("ScreenSize").set((float) minecraft.getWindow().getWidth(), (float) minecraft.getWindow().getHeight());
 
         this.outTarget.clear(Minecraft.ON_OSX);
         this.outTarget.bindWrite(false);

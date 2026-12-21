@@ -214,6 +214,14 @@ public final class TargetGpuRouting {
 
     /** Composites the offscreen image with the main pass's viewport and the legacy target-blit UVs. */
     public static boolean blitToScreen(int colorId, int width, int height, boolean disableBlend) {
+        return blitToScreen(colorId, width, height, disableBlend, false);
+    }
+
+    /**
+     * As {@link #blitToScreen(int, int, int, boolean)}; {@code flipY} samples the image bottom row first, for images
+     * that hold GL row order (written by post passes with the inverted viewport).
+     */
+    public static boolean blitToScreen(int colorId, int width, int height, boolean disableBlend, boolean flipY) {
         if (!active()) return false;
         GpuTexture color = texture(colorId, GpuTexture.USAGE_TEXTURE_BINDING);
         if (color == null || color.format().isDepth()) return false;
@@ -235,10 +243,11 @@ public final class TargetGpuRouting {
             GlStateManager._viewport(0, 0, width, height);
 
             ByteBuffer vertices = stack.malloc(3 * DefaultVertexFormat.POSITION_TEX.getVertexSize());
+            float v0 = flipY ? 1 : 0, v2 = flipY ? -1 : 2;
             vertices.asFloatBuffer().put(new float[]{
-                    -1, -1, 0, 0, 0,
-                     3, -1, 0, 2, 0,
-                    -1,  3, 0, 0, 2
+                    -1, -1, 0, 0, v0,
+                     3, -1, 0, 2, v0,
+                    -1,  3, 0, 0, v2
             });
             try (var pass = encoder().createRenderPass(() -> "Render target to screen")) {
                 pass.setPipeline(pipeline);

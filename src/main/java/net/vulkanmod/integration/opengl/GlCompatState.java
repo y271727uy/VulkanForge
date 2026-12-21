@@ -240,6 +240,7 @@ public final class GlCompatState {
     public double depthRangeNear() { return smallState.depthRangeNear(); }
     public double depthRangeFar() { return smallState.depthRangeFar(); }
     public float pointSize() { return smallState.pointSize(); }
+    public boolean programPointSizeEnabled() { return programPointSizeEnabled; }
     public float sampleCoverageValue() { return smallState.sampleCoverageValue(); }
     public boolean sampleCoverageInvert() { return smallState.sampleCoverageInvert(); }
     public int sampleMask(int word) { return smallState.sampleMask(word); }
@@ -327,11 +328,12 @@ public final class GlCompatState {
             case GL11.GL_SCISSOR_TEST -> { if(scissorEnabled==enabled)return true; scissorEnabled=enabled; }
             case GL11.GL_POLYGON_OFFSET_FILL -> { if(polygonOffsetEnabled==enabled)return true; polygonOffsetEnabled=enabled; }
             case GL11.GL_COLOR_LOGIC_OP -> { if(logicOpEnabled==enabled)return true; logicOpEnabled=enabled; }
+            // Selects gl_PointSize over glPointSize: a specialization input of translated vertex programs.
+            case PROGRAM_POINT_SIZE -> { if(programPointSizeEnabled==enabled)return true; programPointSizeEnabled=enabled; }
             // State only: no pipeline input depends on these, so no draw-state change is published.
             case GL11.GL_DITHER -> { ditherEnabled = enabled; return true; }
             case GL11.GL_LINE_SMOOTH -> { lineSmoothEnabled = enabled; return true; }
             case GL11.GL_POLYGON_SMOOTH -> { polygonSmoothEnabled = enabled; return true; }
-            case PROGRAM_POINT_SIZE -> { programPointSizeEnabled = enabled; return true; }
             default -> {
                 errors.record(GlCompatErrors.GL_INVALID_ENUM);
                 return false;

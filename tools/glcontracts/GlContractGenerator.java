@@ -117,6 +117,13 @@ public final class GlContractGenerator {
             if (entries.containsKey(sig)) throw fail("special " + sig + " also has a generated entry");
             entries.put(sig, new Entry(sig, null, null, "special"));
         }
+        if (table.compatibilityRemoved) {
+            for (var method : lwjgl.entrySet()) {
+                Sig sig = method.getKey();
+                if (entries.containsKey(sig) || !compatibilityOnly(method.getValue())) continue;
+                entries.put(sig, new Entry(sig, removedBody(sig), null, "compatibility"));
+            }
+        }
         for (var guard : table.guards.entrySet()) {
             Entry entry = entries.get(guard.getKey());
             if (entry == null || entry.body == null) throw fail("metadata " + guard.getKey() + " names no generated entry");
@@ -154,6 +161,32 @@ public final class GlContractGenerator {
         System.out.println("GL contracts: entries=" + entries.size() + " generated=" + generated
                 + " special=" + table.specials.size() + " handlers=" + table.handlers.size()
                 + " owners=" + table.owners.size() + " mappings=" + mappings.size());
+    }
+
+    /** Declared by a GLxx class but by no GLxxC class: a command of the compatibility profile only. */
+    static boolean compatibilityOnly(Set<String> owners) {
+        boolean compatibility = false;
+        for (String owner : owners) {
+            if (!FAMILY_MEMBER.matcher(owner).matches()) continue;
+            if (owner.endsWith("C")) return false;
+            compatibility = true;
+        }
+        return compatibility;
+    }
+
+    /** A call to GlDispatchSupport.removed with the zero result of the signature's return type. */
+    static String removedBody(Sig sig) {
+        Type result = Type.getReturnType(sig.desc);
+        return switch (result.getSort()) {
+            case Type.VOID -> "removed()";
+            case Type.BOOLEAN -> "removed(false)";
+            case Type.INT -> "removed(0)";
+            case Type.BYTE, Type.SHORT, Type.CHAR -> "(" + javaType(result) + ") removed(0)";
+            case Type.LONG -> "removed(0L)";
+            case Type.FLOAT -> "removed(0f)";
+            case Type.DOUBLE -> "removed(0d)";
+            default -> "(" + javaType(result) + ") removed((Object) null)";
+        };
     }
 
     // ---- LWJGL ----
@@ -346,6 +379,7 @@ public final class GlContractGenerator {
         final Map<Sig, String> handlers = new LinkedHashMap<>();
         final Map<Sig, String> guards = new LinkedHashMap<>();
         final Set<Sig> specials = new TreeSet<>();
+        boolean compatibilityRemoved;
 
         static Contracts read(Path file, Map<Sig, Set<String>> lwjgl) throws IOException {
             Contracts table = new Contracts();
@@ -384,6 +418,12 @@ public final class GlContractGenerator {
                         expect(parts, 2, where);
                         Sig sig = lwjglSig(parts[1], lwjgl, where);
                         if (!table.specials.add(sig)) throw fail(where + ": duplicate special " + sig);
+                    }
+                    case "compatibility" -> {
+                        expect(parts, 2, where);
+                        if (!parts[1].equals("removed")) throw fail(where + ": only 'compatibility removed' is defined");
+                        if (table.compatibilityRemoved) throw fail(where + ": duplicate compatibility line");
+                        table.compatibilityRemoved = true;
                     }
                     default -> throw fail(where + ": unknown directive " + parts[0]);
                 }

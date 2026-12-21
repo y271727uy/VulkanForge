@@ -310,11 +310,14 @@ if (!constancyMarker.isFile() || constancyMarker.text != constancyDigest ||
 }
 repositories.flatDir {
     dirs constancyDependencyDirectory
-    content { includeGroup 'localconstancy' }
+    content {
+        includeGroup 'localconstancy'
+        includeGroup 'dev.su5ed.sinytra.fabric-api'
+    }
 }
 
 dependencies {
-    // Genuine net.fabricmc Forge 1.20.1 APIs: compile/dev only, never bundled in VulkanMod.
+    // Use deobfuscated Constancy modules for compile/dev and nest the original FFAPI jars below.
     constancyFfapiVersions.each { name, version ->
         compileOnly(fg.deobf("localconstancy:${name}:${version}")) { transitive = false }
         developmentMods(fg.deobf("localconstancy:${name}:${version}")) { transitive = false }
@@ -323,12 +326,14 @@ dependencies {
     // FFAPI modules (from Forgified Fabric API 0.92.6, Apache-2.0) that Embeddium needs once Shimmer/Oculus mixin
     // its chunk classes (OpenGL backend). Nested in the shipped jar under FFAPI's own JarJar coordinates, so a full
     // FFAPI install dedupes with them instead of loading duplicate mod ids; the dev runtime gets the deobf copies.
-    def ffapiModules = [
+    def blockViewModules = [
             'fabric-block-view-api-v2': '1.0.3+53347ba977',
             'fabric-rendering-data-attachment-v1': '0.3.39+a6081afc77'
     ]
-    ffapiModules.each { name, version ->
+    blockViewModules.each { name, version ->
         developmentMods fg.deobf("blank:${name}:${version}")
+    }
+    (constancyFfapiVersions + blockViewModules).each { name, version ->
         jarJar("dev.su5ed.sinytra.fabric-api:${name}:${version}") {
             transitive = false
             // Gradle rejects "+build" in a range; the bare version is the same lower bound.

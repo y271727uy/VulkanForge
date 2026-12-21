@@ -40,6 +40,7 @@ public class BuildTask extends ChunkTask {
     @Nullable
     protected RenderRegion region;
     private float[] pointLights = net.vulkanmod.render.chunk.build.SectionPointLights.NONE;
+    private boolean hasBloom;
     @Nullable private final RenderChunk vanillaChunk;
 
     private final SceneSectionKey sceneKey;
@@ -85,6 +86,7 @@ public class BuildTask extends ChunkTask {
         compiledSection.transparencyState = compileResult.transparencyState;
         compiledSection.isCompletelyEmpty = !compileResult.hasTerrainGeometry();
         compiledSection.pointLights = this.pointLights;
+        compiledSection.hasBloom = this.hasBloom;
         compileResult.compiledSection = compiledSection;
 
         if (this.cancelled.get()) {
@@ -147,6 +149,8 @@ public class BuildTask extends ChunkTask {
         BlockEntityCollector collector = null;
         var lightCollector = net.vulkanmod.render.chunk.build.SectionPointLights.collector();
         var lightSink = lightCollector != null ? new net.vulkanmod.render.chunk.build.SectionPointLights.Sink() : null;
+        var bloomMarker = net.vulkanmod.render.chunk.build.SectionBloom.marker();
+        boolean hasBloom = false;
 
         for (int y = 0; y < 16; ++y) {
             for (int z = 0; z < 16; ++z) {
@@ -173,6 +177,13 @@ public class BuildTask extends ChunkTask {
                     if (lightCollector != null) {
                         lightCollector.collect(this.region, blockPos, blockState, fluidState, lightSink);
                     }
+                    if (bloomMarker != null) {
+                        boolean fluidBloom = !fluidState.isEmpty() && bloomMarker.fluid(fluidState);
+                        boolean blockBloom = bloomMarker.block(blockState);
+                        fluidRenderer.setBloom(fluidBloom);
+                        blockRenderer.setBloom(blockBloom);
+                        hasBloom |= fluidBloom | blockBloom;
+                    }
                     if (terrainSurfaceCapture != null
                             && TerrainSurfaceSemantics.isCandidate(blockState, fluidState)
                             && terrainSurfaceCapture.shouldReplace(x, y, z)) {
@@ -196,6 +207,11 @@ public class BuildTask extends ChunkTask {
 
         if (lightSink != null) {
             this.pointLights = lightSink.toArray();
+        }
+        if (bloomMarker != null) {
+            fluidRenderer.setBloom(false);
+            blockRenderer.setBloom(false);
+            this.hasBloom = hasBloom;
         }
 
         if (collector != null) {

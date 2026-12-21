@@ -18,10 +18,6 @@ import java.nio.FloatBuffer;
 /** The calls into Shimmer; loaded only when it is present. */
 final class ShimmerLights {
     private static volatile boolean collectFailed;
-    // TEMP diagnostics
-    static final java.util.concurrent.atomic.AtomicInteger CANDIDATES = new java.util.concurrent.atomic.AtomicInteger();
-    static final java.util.concurrent.atomic.AtomicInteger COLLECTED = new java.util.concurrent.atomic.AtomicInteger();
-    static int lastVisible, lastWithLights, lastBudget = Integer.MIN_VALUE;
 
     private ShimmerLights() {
     }
@@ -31,7 +27,6 @@ final class ShimmerLights {
                         SectionPointLights.Sink sink) {
         LightManager manager = LightManager.INSTANCE;
         if (!manager.isBlockHasLight(state.getBlock(), fluid)) return;
-        CANDIDATES.incrementAndGet();
         ColorPointLight light;
         try {
             light = manager.getBlockStateLight(region, pos, state, fluid);
@@ -42,7 +37,6 @@ final class ShimmerLights {
             }
             return;
         }
-        if (light != null) COLLECTED.incrementAndGet();
         if (light != null) sink.add(light.r, light.g, light.b, light.a, light.x, light.y, light.z, light.radius);
     }
 
@@ -53,15 +47,9 @@ final class ShimmerLights {
     static int appendVisible(int budget) {
         WorldRenderer renderer = WorldRenderer.getInstance();
         ResettableQueue<RenderSection> sections = renderer == null ? null : renderer.getVisibleSections();
-        lastBudget = sections == null ? -99999 : budget;
         if (sections == null || budget <= 0) return 0;
         FloatBuffer buffer = LightManager.INSTANCE.getBuffer();
         int added = 0;
-        lastVisible = sections.size();
-        lastWithLights = 0;
-        for (int i = 0, n = sections.size(); i < n; i++) {
-            if (sections.get(i).getCompiledSection().getPointLights().length > 0) lastWithLights++;
-        }
         for (int i = 0, n = sections.size(); i < n && added < budget; i++) {
             float[] lights = sections.get(i).getCompiledSection().getPointLights();
             int count = Math.min(lights.length / SectionPointLights.FLOATS_PER_LIGHT, budget - added);

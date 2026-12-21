@@ -82,8 +82,6 @@ final class GlProgramCompiler implements AutoCloseable {
             try {check(result,"OpenGL preprocess");preprocessLog=shaderc_result_get_error_message(result);ByteBuffer bytes=shaderc_result_get_bytes(result);byte[] copy=new byte[bytes.remaining()];bytes.get(copy);preprocessed=new String(copy,StandardCharsets.UTF_8);}
             finally {if(result!=0)shaderc_result_release(result);}
             preprocessed = LegacyGlsl.translate(preprocessed, type == 0x8B31);
-            if(type==0x8B31&&GlUniformBlocks.word(preprocessed,"gl_PointSize"))
-                throw new Failure("user gl_PointSize is unsupported; fixed-size points only (1.0), GL_PROGRAM_POINT_SIZE is not supported");
             var audited=declarations(preprocessed); // Audit block layouts before native validation; no guessed layouts.
             for(var d:audited.ordinary())if(d.location!=null) {
                 boolean vertexInput=type==0x8B31&&d.storage.equals("in");
@@ -447,12 +445,13 @@ final class GlProgramCompiler implements AutoCloseable {
         }
         String body=translated.replaceAll("(?m)^\\s*#version[^\\n]*","").replaceAll("(?m)^\\s*#line[^\\n]*","");
         body=body.replaceAll("\\bgl_VertexID\\b","gl_VertexIndex").replaceAll("\\bgl_InstanceID\\b","gl_InstanceIndex");
+        StringBuilder state=new StringBuilder(),epilogue=new StringBuilder(),preamble=new StringBuilder();
+        if(vertex)pointSize(body,state,epilogue);
         if(vertex) {
             Matcher main=Pattern.compile("\\bvoid\\s+main\\s*\\(\\s*(?:void\\s*)?\\)\\s*\\{").matcher(body);
             if(!main.find())throw new Failure("unsupported vertex main signature");
-            body=body.substring(0,main.end())+"\ngl_PointSize=1.0;\n"+body.substring(main.end());
+            body=body.substring(0,main.end())+"\ngl_PointSize=vulkanmod_PointSize;\n"+body.substring(main.end());
         }
-        StringBuilder state=new StringBuilder(),epilogue=new StringBuilder(),preamble=new StringBuilder();
         body=rectangleSamplers(body,stage,state);
         if(vertex&&GlUniformBlocks.word(body,"gl_ClipDistance"))clipDistances(body,state,preamble,epilogue);
         // Final translation only (outputIndices given): the active-output probe must see the author's own uses.
@@ -532,6 +531,19 @@ final class GlProgramCompiler implements AutoCloseable {
         preamble.append("for(int vulkanmod_i=0;vulkanmod_i<").append(count).append(";vulkanmod_i++)gl_ClipDistance[vulkanmod_i]=1.0;\n");
         epilogue.append("for(int vulkanmod_i=0;vulkanmod_i<").append(count).append(";vulkanmod_i++)")
                 .append("if(((vulkanmod_ClipMask>>uint(vulkanmod_i))&1u)==0u)gl_ClipDistance[vulkanmod_i]=1.0;\n");
+    }
+    /**
+     * Vulkan rasterizes points with the size the vertex stage writes; GL uses glPointSize unless GL_PROGRAM_POINT_SIZE
+     * is enabled. Every vertex program starts from glPointSize; a program that writes gl_PointSize itself keeps its
+     * value only while GL_PROGRAM_POINT_SIZE is enabled.
+     */
+    private static void pointSize(String body,StringBuilder state,StringBuilder epilogue) {
+        state.append("layout(constant_id=").append(GlShaderSpecialization.POINT_SIZE)
+                .append(") const float vulkanmod_PointSize=1.0;\n");
+        if(!GlUniformBlocks.word(body,"gl_PointSize"))return;
+        state.append("layout(constant_id=").append(GlShaderSpecialization.PROGRAM_POINT_SIZE)
+                .append(") const uint vulkanmod_ProgramPointSize=0u;\n");
+        epilogue.append("if(vulkanmod_ProgramPointSize==0u)gl_PointSize=vulkanmod_PointSize;\n");
     }
     /**
      * GL stores color unencoded into an sRGB attachment while GL_FRAMEBUFFER_SRGB is disabled; Vulkan always encodes.

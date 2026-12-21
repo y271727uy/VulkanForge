@@ -1066,6 +1066,8 @@ public final class GlCoreFunctions {
     public static void glBeginQuery(int target, int id) { GlQueryObjects.begin(target, id); }
     public static void glEndQuery(int target) { GlQueryObjects.end(target); }
     public static void glQueryCounter(int id, int target) { GlQueryObjects.counter(id, target); }
+    public static void glBeginConditionalRender(int id, int mode) { GlQueryObjects.beginConditionalRender(id, mode); }
+    public static void glEndConditionalRender() { GlQueryObjects.endConditionalRender(); }
     public static int glGetQueryi(int target, int pname) { return GlQueryObjects.queryTargetInt(target, pname); }
     public static void glGetQueryiv(int target, int pname, IntBuffer params) { GlQueryObjects.queryTarget(target, pname, params); }
     public static void glGetQueryiv(int target, int pname, int[] params) { GlQueryObjects.queryTarget(target, pname, params); }

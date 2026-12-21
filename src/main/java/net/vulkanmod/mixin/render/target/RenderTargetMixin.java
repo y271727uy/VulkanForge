@@ -238,6 +238,16 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
                 Renderer.getInstance().beginFrameOnDemand();
             }
             VkGlFramebuffer.bindFramebuffer(GL30.GL_FRAMEBUFFER, this.frameBufferId);
+            if (!setViewport) {
+                // Binding a render target leaves a flipped viewport behind (VkGlFramebuffer.beginRendering), which
+                // bindWrite(true) replaces with its own rectangle. Without a viewport update GL keeps the current
+                // rectangle; re-emit it so both forms draw with the same orientation (Shimmer's particle bloom
+                // binds its target this way and came out upside down).
+                var compat = net.vulkanmod.vulkan.VRenderSystem.getCompatState();
+                if (compat.viewportWidth() > 0 && compat.viewportHeight() > 0) {
+                    GlStateManager._viewport(compat.viewportX(), compat.viewportY(), compat.viewportWidth(), compat.viewportHeight());
+                }
+            }
         }
 
         if (setViewport) {

@@ -12,6 +12,9 @@
 #                                       passed through as p0..pN) or a full call expression over p0..pN
 #   metadata <name(desc)> <expr>        immutable context metadata: <expr> over p0..pN true skips the Renderer check
 #   special  <name(desc)>               hand-written in GlDispatchSupport; the generator only maps it
+#   compatibility removed               every signature declared by GLxx classes but by no GLxxC class (a command of
+#                                       the compatibility profile only) that has no entry above becomes a removed
+#                                       command: GL_INVALID_OPERATION and a zero result, like MC's 3.2 core context
 
 # --- extension classes whose calls are redirected ---
 owner org/lwjgl/opengl/GL
@@ -33,6 +36,9 @@ owner org/lwjgl/opengl/EXTDirectStateAccess
 owner org/lwjgl/opengl/EXTGPUShader4
 owner org/lwjgl/opengl/KHRDebug
 owner org/lwjgl/opengl/NVTextureBarrier
+
+# --- compatibility-profile commands (glBegin, display lists, client arrays, ...) ---
+compatibility removed
 
 # --- vanilla wrappers that bypass the GL* call sites ---
 source com/mojang/blaze3d/platform/GlStateManager glCreateShader(I)I

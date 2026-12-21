@@ -129,6 +129,28 @@ public final class GlQueryObjects {
         return query != null && query.target != 0;
     }
 
+    // --- conditional rendering (GL 3.0) ---------------------------------------------------------------------------
+    // Drawing is never discarded. For the NO_WAIT modes the spec lets the implementation render when the result is
+    // not yet available, which is always the case here; for the WAIT modes rendering anyway costs fill rate but keeps
+    // every pixel the application expects to see (conditional rendering is an occlusion-culling optimisation).
+    private static final int QUERY_WAIT = 0x8E13, QUERY_BY_REGION_NO_WAIT = 0x8E16;
+    private static int conditionalQuery;
+
+    public static void beginConditionalRender(int name, int mode) {
+        if (mode < QUERY_WAIT || mode > QUERY_BY_REGION_NO_WAIT) { error(GlCompatErrors.GL_INVALID_ENUM); return; }
+        Query query = QUERIES.get(name);
+        if (conditionalQuery != 0 || query == null || query.active || !isOcclusion(query.target)) {
+            error(GlCompatErrors.GL_INVALID_OPERATION);
+            return;
+        }
+        conditionalQuery = name;
+    }
+
+    public static void endConditionalRender() {
+        if (conditionalQuery == 0) { error(GlCompatErrors.GL_INVALID_OPERATION); return; }
+        conditionalQuery = 0;
+    }
+
     // --- begin / end / counter -------------------------------------------------------------------------------------
 
     public static void begin(int target, int name) {
@@ -568,6 +590,7 @@ public final class GlQueryObjects {
         OPEN.clear();
         PENDING_STAMPS.clear();
         passBuffer = null;
+        conditionalQuery = 0;
     }
 
     // --- policy ----------------------------------------------------------------------------------------------------

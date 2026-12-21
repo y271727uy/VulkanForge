@@ -60,6 +60,13 @@ public class BlockRenderer extends AbstractBlockRenderContext {
         this.random = new SingleThreadedRandomSource(42L);
     }
 
+    /** {@link net.vulkanmod.render.chunk.build.SectionBloom#LIGHT_FLAG} for the current block's vertices, or 0. */
+    private int bloomLight;
+
+    public void setBloom(boolean bloom) {
+        this.bloomLight = bloom ? net.vulkanmod.render.chunk.build.SectionBloom.LIGHT_FLAG : 0;
+    }
+
     public void renderBlock(BlockState blockState, BlockPos blockPos, Vector3f pos) {
         this.pos = pos;
         this.blockPos = blockPos;
@@ -174,7 +181,7 @@ public class BlockRenderer extends AbstractBlockRenderContext {
             final float z = pos.z() + quad.getZ(idx);
 
             final int quadColor = quad.getColor(idx);
-            final int light = lights[idx];
+            final int light = lights[idx] | this.bloomLight;
             int color = IceWaterProbe.debugChunkParity(this.blockPos)
                     && this.blockState.is(Blocks.ICE)
                     ? ColorUtil.ARGB.toRGBA(IceWaterProbe.diagnosticChunkColor(this.blockPos))

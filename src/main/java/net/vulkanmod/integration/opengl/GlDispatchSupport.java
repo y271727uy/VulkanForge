@@ -237,6 +237,19 @@ public class GlDispatchSupport {
     record Snapshot(long entered, long delegatedReturned, long wrongThread, long rendererNotReady, long faults) {
     }
 
+    // --- compatibility-profile commands ---------------------------------------------------------------------------
+    // Minecraft runs a 3.2 core, forward-compatible context: a command that exists only in the compatibility profile
+    // (glBegin, display lists, client arrays, lighting, ...) generates GL_INVALID_OPERATION and changes nothing
+    // (GL 3.0 spec, appendix E). The generator routes every such LWJGL signature here; the zero results match what the
+    // caller sees from that context, and the class stays redirectable instead of keeping a call into native GL.
+    static void removed() { VRenderSystem.getCompatState().errors().record(GlCompatErrors.GL_INVALID_OPERATION); }
+    static int removed(int none) { removed(); return none; }
+    static long removed(long none) { removed(); return none; }
+    static float removed(float none) { removed(); return none; }
+    static double removed(double none) { removed(); return none; }
+    static boolean removed(boolean none) { removed(); return none; }
+    static Object removed(Object none) { removed(); return none; }
+
     private static final class Counters {
         final AtomicLong entered = new AtomicLong();
         final AtomicLong wrongThread = new AtomicLong();

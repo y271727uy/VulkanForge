@@ -206,6 +206,12 @@ public class GraphicsPipeline extends Pipeline {
             int rasterFlags = state.rasterFlags;
             rasterizer.depthClampEnable((rasterFlags & net.vulkanmod.integration.opengl.GlSmallState.FLAG_DEPTH_CLAMP) != 0
                     && net.vulkanmod.vulkan.device.DeviceManager.depthClampEnabled());
+            if (state.provokingLast && net.vulkanmod.vulkan.device.DeviceManager.provokingVertexLastEnabled) {
+                rasterizer.pNext(org.lwjgl.vulkan.VkPipelineRasterizationProvokingVertexStateCreateInfoEXT.calloc(stack)
+                        .sType$Default()
+                        .provokingVertexMode(org.lwjgl.vulkan.EXTProvokingVertex.VK_PROVOKING_VERTEX_MODE_LAST_VERTEX_EXT)
+                        .address());
+            }
             rasterizer.rasterizerDiscardEnable((rasterFlags & net.vulkanmod.integration.opengl.GlSmallState.FLAG_RASTERIZER_DISCARD) != 0);
             net.vulkanmod.integration.opengl.GlSmallStateDescription.rasterization(rasterizer,polygonMode);
             rasterizer.lineWidth(1.0f);

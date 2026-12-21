@@ -113,7 +113,8 @@ public interface VertexBuilder {
 
         @Override
         public void light(long ptr, int light) {
-            MemoryUtil.memPutShort(ptr + 6, (short) (((light >>> 8) & 0xFF00) | (light & 0xFF)));
+            // Bit 0 of the block byte carries SectionBloom.LIGHT_FLAG (bit 8); the lightmap reads only the high nibble.
+            MemoryUtil.memPutShort(ptr + 6, (short) (((light >>> 8) & 0xFF00) | (light & 0xFE) | ((light >>> 8) & 1)));
         }
 
         @Override

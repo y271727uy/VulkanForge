@@ -29,8 +29,9 @@ final class ShimmerTerrain {
 
     private static StorageBuffer[] buffers;
     private static GraphicsPipeline terrain, terrainEarlyZ;
+    /** Opaque terrain again, keeping only bloom-marked geometry: {@link ShimmerBloom}. Null if it failed to build. */
+    private static GraphicsPipeline bloom;
     private static boolean failed;
-    static String lastEnv = "-"; // TEMP
 
     private ShimmerTerrain() {
     }
@@ -57,9 +58,13 @@ final class ShimmerTerrain {
             MemoryUtil.memPutInt(dst + 8, useLightMap ? 1 : 0);
         }
 
-        lastEnv = MemoryUtil.memGetInt(dst) + "/" + MemoryUtil.memGetInt(dst + 4); // TEMP
         point(terrain, buffer);
         point(terrainEarlyZ, buffer);
+        if (bloom != null) point(bloom, buffer);
+    }
+
+    static GraphicsPipeline bloomPipeline() {
+        return ensurePipelines() ? bloom : null;
     }
 
     private static void point(GraphicsPipeline pipeline, StorageBuffer buffer) {
@@ -85,10 +90,11 @@ final class ShimmerTerrain {
 
     private static boolean ensurePipelines() {
         // A renderer reinit destroys extra pipelines and restores the default getter: build them again.
+        if (failed) return false;
         if (terrain != null && PipelineManager.getTerrainShader(TerrainRenderType.SOLID) == terrain) return true;
-        terrain = terrainEarlyZ = null;
+        terrain = terrainEarlyZ = bloom = null;
+        StorageBuffer initial = frameBuffer();
         try {
-            StorageBuffer initial = frameBuffer();
             terrain = PipelineManager.createExtraPipeline("basic", "terrain_shimmer", PipelineManager.terrainVertexFormat,
                     builder -> builder.addStorageBuffer(BINDING, VK_SHADER_STAGE_VERTEX_BIT, initial));
             terrainEarlyZ = PipelineManager.createExtraPipeline("basic", "terrain_shimmer_early_z",
@@ -99,6 +105,14 @@ final class ShimmerTerrain {
             terrain = terrainEarlyZ = null;
             Initializer.LOGGER.error("VULKANMOD_SHIMMER terrain pipelines failed; terrain keeps the default shaders", e);
             return false;
+        }
+        try {
+            bloom = PipelineManager.createExtraPipeline("basic", "terrain_shimmer_bloom",
+                    PipelineManager.terrainVertexFormat,
+                    builder -> builder.addStorageBuffer(BINDING, VK_SHADER_STAGE_VERTEX_BIT, initial));
+        } catch (RuntimeException e) {
+            bloom = null;
+            Initializer.LOGGER.error("VULKANMOD_SHIMMER terrain_shimmer_bloom pipeline failed; block bloom stays off", e);
         }
         GraphicsPipeline solid = terrain, translucent = terrainEarlyZ;
         PipelineManager.setShaderGetter(renderType ->

@@ -78,7 +78,8 @@ public final class GlCompatQueries {
             case 0x8005:{float[] c=s.blendColor();return GlQueryValues.normalized(c[0],c[1],c[2],c[3]);}
             case 0x0B70:return GlQueryValues.normalized(s.depthRangeNear(),s.depthRangeFar());
             case 0x0B11:return GlQueryValues.real(s.pointSize());
-            case 0x0B12,0x846D:return GlQueryValues.real(1.0,1.0); // Fixed shader point-size implementation, not the raw device range.
+            case 0x0B12,0x846D:return GlQueryValues.real(net.vulkanmod.vulkan.device.DeviceManager.pointSizeMin(),
+                    net.vulkanmod.vulkan.device.DeviceManager.pointSizeMax());
             case 0x80A9:return ints(VkGlFramebuffer.drawSamples()); // GL_SAMPLES
             case 0x80A8:return ints(VkGlFramebuffer.drawSamples()>0?1:0); // GL_SAMPLE_BUFFERS
             case 0x8128:return GlQueryValues.real(s.pointFadeThresholdSize()); // GL_POINT_FADE_THRESHOLD_SIZE

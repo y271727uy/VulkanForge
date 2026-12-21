@@ -41,7 +41,6 @@ public class VkGlProgram {
         VkGlProgram program = map.get(id);
         if (program == null) return;
         program.uniformBlockNames = names.clone();
-        if (names.length > 0) net.vulkanmod.Initializer.LOGGER.info("VULKANMOD_UBO_DEBUG blocks program={} names={}", id, java.util.Arrays.toString(names)); // TEMP
         program.uniformBlockBindings = initialBindings.clone();
     }
 
@@ -61,7 +60,6 @@ public class VkGlProgram {
         VkGlProgram program = map.get(id);
         if (program == null || index < 0 || index >= program.uniformBlockBindings.length || binding < 0) return false;
         program.uniformBlockBindings[index] = binding;
-        net.vulkanmod.Initializer.LOGGER.info("VULKANMOD_UBO_DEBUG bind program={} block={} glBinding={}", id, program.uniformBlockNames[index], binding); // TEMP
         return true;
     }
 

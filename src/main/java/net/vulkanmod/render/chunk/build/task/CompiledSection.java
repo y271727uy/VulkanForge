@@ -15,6 +15,8 @@ public class CompiledSection {
     @Nullable QuadSorter.SortState transparencyState;
     /** {@link net.vulkanmod.render.chunk.build.SectionPointLights} layout. */
     float[] pointLights = net.vulkanmod.render.chunk.build.SectionPointLights.NONE;
+    /** Holds geometry marked by {@link net.vulkanmod.render.chunk.build.SectionBloom}. */
+    boolean hasBloom;
 
     public boolean hasTransparencyState() {
         return this.transparencyState != null;
@@ -26,5 +28,9 @@ public class CompiledSection {
 
     public float[] getPointLights() {
         return this.pointLights;
+    }
+
+    public boolean hasBloom() {
+        return this.hasBloom;
     }
 }
