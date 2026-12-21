@@ -104,7 +104,7 @@ public abstract class WindowMixin {
         boolean undecoratedWayland = (Platform.isGnome() | Platform.isWeston() | Platform.isGeneric()) && Platform.isWayLand();
         GLFW.glfwWindowHint(GLFW_DECORATED, undecoratedWayland ? GLFW_FALSE : GLFW_TRUE);
         // While Forge's early window shows the loading screen, keep this window hidden; it is shown once
-        // loading finishes (EarlyDisplayBridge.handOver) so startup looks the same as with OpenGL.
+        // loading finishes so startup looks the same as with OpenGL.
         GLFW.glfwWindowHint(GLFW.GLFW_VISIBLE, EarlyDisplayBridge.isEarlyDisplayActive() ? GLFW_FALSE : GLFW_TRUE);
         GLFW.glfwWindowHint(GLFW.GLFW_MAXIMIZED, EarlyDisplayBridge.isEarlyWindowMaximized() ? GLFW_TRUE : GLFW_FALSE);
 
@@ -159,6 +159,7 @@ public abstract class WindowMixin {
     @WrapMethod(method = "updateDisplay")
     private void vulkanmod$updateDisplay(Operation<Void> original) {
         RenderSystem.flipFrame(this.window);
+        EarlyDisplayBridge.afterFrame();
 
         if (Options.fullscreenDirty) {
             Options.fullscreenDirty = false;

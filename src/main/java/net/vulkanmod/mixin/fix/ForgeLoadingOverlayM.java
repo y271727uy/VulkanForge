@@ -56,6 +56,31 @@ public abstract class ForgeLoadingOverlayM {
     @Unique private int vulkanmod$framesDrawn;
     @Unique private boolean vulkanmod$retired;
 
+    @Inject(method = "<init>", at = @At("RETURN"), remap = false)
+    private void vulkanmod$watchHandoff(CallbackInfo ci) {
+        EarlyDisplayBridge.watchHandoff(this::vulkanmod$afterFrame);
+    }
+
+    @Unique
+    private boolean vulkanmod$afterFrame() {
+        boolean removed = this.minecraft.getOverlay() != (Object) this;
+        // Normally wait for the fade. If another mod removed us, keep counting frames independently.
+        if (!this.vulkanmod$captured && !(removed && this.reload.isDone())) return false;
+        if (!this.vulkanmod$retired) {
+            this.vulkanmod$framesDrawn++;
+            if (this.vulkanmod$framesDrawn == VULKANMOD$SHOW_AFTER_FRAMES) {
+                EarlyDisplayBridge.showMinecraftWindow(this.minecraft.getWindow().getWindow(), this.displayWindow);
+            }
+            if (this.vulkanmod$framesDrawn >= VULKANMOD$RETIRE_AFTER_FRAMES) {
+                this.vulkanmod$retired = true;
+                EarlyDisplayBridge.retire(this.displayWindow);
+            }
+        }
+        if (!removed || !this.vulkanmod$retired) return false;
+        this.vulkanmod$releaseSnapshot();
+        return true;
+    }
+
     @WrapOperation(method = "<init>", at = @At(value = "INVOKE",
             target = "Lnet/minecraftforge/fml/earlydisplay/DisplayWindow;addMojangTexture(I)V", remap = false), remap = false)
     private void vulkanmod$addMojangLogoToEarlyContext(DisplayWindow window, int minecraftTextureId, Operation<Void> original) {
@@ -143,24 +168,19 @@ public abstract class ForgeLoadingOverlayM {
             this.vulkanmod$drawSnapshot(guiGraphics, fade);
         }
 
-        this.vulkanmod$framesDrawn++;
-        if (this.vulkanmod$framesDrawn == VULKANMOD$SHOW_AFTER_FRAMES) {
-            EarlyDisplayBridge.showMinecraftWindow(this.minecraft.getWindow().getWindow(), this.displayWindow);
-        }
-        if (this.vulkanmod$framesDrawn >= VULKANMOD$RETIRE_AFTER_FRAMES && !this.vulkanmod$retired) {
-            this.vulkanmod$retired = true;
-            EarlyDisplayBridge.retire(this.displayWindow);
-        }
-
-        if (fade <= 0.0F && this.vulkanmod$retired) {
+        if (fade <= 0.0F && this.vulkanmod$retired && this.minecraft.getOverlay() == (Object) this) {
             this.minecraft.setOverlay(null);
-            if (this.vulkanmod$snapshot != null) {
-                this.minecraft.getTextureManager().release(VULKANMOD$SNAPSHOT);
-                if (this.vulkanmod$snapshot.animation() != null) {
-                    this.minecraft.getTextureManager().release(VULKANMOD$ANIMATION);
-                }
-                this.vulkanmod$snapshot = null;
+        }
+    }
+
+    @Unique
+    private void vulkanmod$releaseSnapshot() {
+        if (this.vulkanmod$snapshot != null) {
+            this.minecraft.getTextureManager().release(VULKANMOD$SNAPSHOT);
+            if (this.vulkanmod$snapshot.animation() != null) {
+                this.minecraft.getTextureManager().release(VULKANMOD$ANIMATION);
             }
+            this.vulkanmod$snapshot = null;
         }
     }
 

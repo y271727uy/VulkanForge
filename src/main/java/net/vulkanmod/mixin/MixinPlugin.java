@@ -12,7 +12,10 @@ import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.fml.loading.FMLLoader;
 import net.minecraftforge.fml.loading.LoadingModList;
 import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.InsnNode;
+import org.objectweb.asm.tree.MethodInsnNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 
@@ -158,7 +161,18 @@ public class MixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public void postApply(String targetClassName, ClassNode targetClass, String mixinClassName, IMixinInfo mixinInfo) {
-
+        if (!mixinClassName.equals("net.vulkanmod.mixin.fix.ForgeLoadingOverlayM")) return;
+        // Also cover close calls in merged overlay methods. Only EarlyDisplayBridge.retire may
+        // close the display: it runs on Forge's scheduler with the early GL context current.
+        for (var method : targetClass.methods) {
+            for (var insn : method.instructions.toArray()) {
+                if (insn instanceof MethodInsnNode call && call.getOpcode() == Opcodes.INVOKEVIRTUAL
+                        && call.owner.equals("net/minecraftforge/fml/earlydisplay/DisplayWindow")
+                        && call.name.equals("close") && call.desc.equals("()V")) {
+                    method.instructions.set(call, new InsnNode(Opcodes.POP));
+                }
+            }
+        }
     }
 
     private static boolean isModLoaded(String modId) {

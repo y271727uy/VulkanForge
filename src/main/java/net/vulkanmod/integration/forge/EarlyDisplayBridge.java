@@ -26,6 +26,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 /**
  * Keeps Forge's early loading window on screen for the whole startup under the Vulkan backend.
@@ -45,6 +46,19 @@ public final class EarlyDisplayBridge {
     private static final long SHUTDOWN_TIMEOUT_MS = 2000L;
 
     private EarlyDisplayBridge() {
+    }
+
+    // Render thread only. The overlay may stop receiving render calls before the window handoff.
+    private static BooleanSupplier pendingHandoff;
+
+    public static void watchHandoff(BooleanSupplier completed) {
+        pendingHandoff = completed;
+    }
+
+    public static void afterFrame() {
+        if (pendingHandoff != null && pendingHandoff.getAsBoolean()) {
+            pendingHandoff = null;
+        }
     }
 
     /** Whether Forge's early loading window is in use (it is replaced by a dummy provider when disabled). */
