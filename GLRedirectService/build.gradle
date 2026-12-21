@@ -20,9 +20,9 @@ sourceSets {
 
 // SERVICE and GAME cannot share a runtime package. Compile the same ASM resolver into both.
 def serviceHierarchy = tasks.register('serviceHierarchy', Sync) {
-    from(rootProject.file('src/main/java/net/vulkanmod/integration/mixincompat/analysis/Hierarchy.java')) {
+    from(rootProject.file('src/main/java/net/vulkanmod/integration/mixinrepair/analysis/Hierarchy.java')) {
         into 'net/vulkanmod/glredirect'
-        filter { line -> line.replace('package net.vulkanmod.integration.mixincompat.analysis;', 'package net.vulkanmod.glredirect;') }
+        filter { line -> line.replace('package net.vulkanmod.integration.mixinrepair.analysis;', 'package net.vulkanmod.glredirect;') }
     }
     into layout.buildDirectory.dir('generated/serviceHierarchy')
 }

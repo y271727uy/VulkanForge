@@ -1,4 +1,4 @@
-package net.vulkanmod.integration.mixincompat;
+package net.vulkanmod.integration.mixinrepair;
 
 import com.bawnorton.mixinsquared.adjuster.tools.AdjustableAtNode;
 import com.bawnorton.mixinsquared.adjuster.tools.AdjustableInjectNode;
@@ -81,7 +81,7 @@ public final class StaticMixinAdjusterTest {
                 .getCodeSource().getLocation().toURI());
         var byId = new MixinExclusions(MixinCompat.read("glredirect/vulkanmod_gl_redirect_exclusions.json"));
         check(byId.excludes("foreign.Example", () -> null), "unresolved sources");
-        check(byId.excludes("integration.mixincompat.StaticMixinAdjusterTest",
+        check(byId.excludes("integration.mixinrepair.StaticMixinAdjusterTest",
                 () -> List.of(new MixinExclusions.Source(List.of("other", "oculus"), root.resolve("net/vulkanmod")))),
                 "secondary mod id with unrelated package");
         check(!byId.excludes("foreign.Example", List::of), "unknown file");

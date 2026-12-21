@@ -9,8 +9,8 @@
   "redirect_mappings": [
     {
       "type_adapters": [
-        "Lnet/vulkanmod/integration/mixincompat/InvocationAdapters;swapInterval(Z)I",
-        "Lnet/vulkanmod/integration/mixincompat/InvocationAdapters;vsyncEnabled(I)Z"
+        "Lnet/vulkanmod/integration/mixinrepair/InvocationAdapters;swapInterval(Z)I",
+        "Lnet/vulkanmod/integration/mixinrepair/InvocationAdapters;vsyncEnabled(I)Z"
       ],
       "target_class": "com.mojang.blaze3d.platform.Window",
       "methods": ["updateVsync(Z)V", "m_85409_(Z)V"],

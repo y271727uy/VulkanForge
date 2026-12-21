@@ -22,7 +22,7 @@ public final class TestService extends MixinServiceAbstract implements IClassPro
         public boolean shouldApplyMixin(String target, String mixin) { return true; }
         public void acceptTargets(Set<String> mine, Set<String> others) {}
         public List<String> getMixins() {
-            var generated = net.vulkanmod.integration.mixincompat.MixinCompat.companions(this);
+            var generated = net.vulkanmod.integration.mixinrepair.MixinCompat.companions(this);
             if (generated.size() > 1) throw new AssertionError("missing or duplicate target registered");
             return generated;
         }

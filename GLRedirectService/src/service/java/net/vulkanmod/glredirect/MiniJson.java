@@ -9,7 +9,7 @@ import java.util.Map;
  * Strict minimal JSON reader for the bundled redirect tables. The service layer cannot rely on a JSON library
  * being visible, and the tables are small, so objects become maps, arrays lists, numbers Long/Double.
  */
-final class MiniJson {
+public final class MiniJson {
     private final String text;
     private int position;
 
@@ -17,7 +17,7 @@ final class MiniJson {
         this.text = text;
     }
 
-    static Object parse(String text) {
+    public static Object parse(String text) {
         MiniJson reader = new MiniJson(text);
         Object value = reader.value();
         reader.whitespace();

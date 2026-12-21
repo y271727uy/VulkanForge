@@ -1,9 +1,9 @@
-package net.vulkanmod.integration.mixincompat;
+package net.vulkanmod.integration.mixinrepair;
 
 import com.bawnorton.mixinsquared.MixinSquaredBootstrap;
-import net.vulkanmod.integration.mixincompat.analysis.DynamicPatches;
-import net.vulkanmod.integration.mixincompat.analysis.CaptureLayout;
-import net.vulkanmod.integration.mixincompat.analysis.LocalVariablePatch;
+import net.vulkanmod.integration.mixinrepair.analysis.DynamicPatches;
+import net.vulkanmod.integration.mixinrepair.analysis.CaptureLayout;
+import net.vulkanmod.integration.mixinrepair.analysis.LocalVariablePatch;
 import com.bawnorton.mixinsquared.adjuster.tools.AdjustableModifyVariableNode;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.tree.AnnotationNode;
@@ -217,7 +217,7 @@ public final class LiveTest extends ClassLoader {
 
     private static void checkCaptures(ClassNode clean, Path file, DynamicPatches pair) throws Exception {
         checkExtraRejections(clean);
-        String call = "Lnet/vulkanmod/integration/mixincompat/LiveTest;anchor()V";
+        String call = "Lnet/vulkanmod/integration/mixinrepair/LiveTest;anchor()V";
         var dirty = read(file);
         var all = pair.captures(dirty, "repeated", call, -1);
         var selected = pair.captures(dirty, "repeated", call, 1);
@@ -313,7 +313,7 @@ public final class LiveTest extends ClassLoader {
             node.visit("index", reason.equals("wrongIndex") ? 2 : 1);
             var at = node.visitAnnotation("at", "Lorg/spongepowered/asm/mixin/injection/At;");
             at.visit("value", "INVOKE");
-            at.visit("target", "Lnet/vulkanmod/integration/mixincompat/LiveTest;measure(I)I");
+            at.visit("target", "Lnet/vulkanmod/integration/mixinrepair/LiveTest;measure(I)I");
             at.visitEnum("shift", "Lorg/spongepowered/asm/mixin/injection/At$Shift;", "BY");
             at.visit("by", reason.equals("wrongShift") ? 1 : 2);
             var copy = new ClassNode();
@@ -322,7 +322,7 @@ public final class LiveTest extends ClassLoader {
                 var method = copy.methods.stream().filter(m -> m.name.equals("assigned")).findFirst().orElseThrow();
                 var duplicate = new org.objectweb.asm.tree.InsnList();
                 duplicate.add(new org.objectweb.asm.tree.InsnNode(4));
-                duplicate.add(new MethodInsnNode(184, "net/vulkanmod/integration/mixincompat/LiveTest", "measure", "(I)I", false));
+                duplicate.add(new MethodInsnNode(184, "net/vulkanmod/integration/mixinrepair/LiveTest", "measure", "(I)I", false));
                 duplicate.add(new VarInsnNode(54, 1));
                 method.instructions.insert(duplicate);
             }
@@ -355,8 +355,8 @@ public final class LiveTest extends ClassLoader {
         new RedirectMappings(production);
         var window = production.getAsJsonArray("redirect_mappings").get(0).getAsJsonObject();
         window.addProperty("target_class", NAME);
-        window.addProperty("invoke", "Lnet/vulkanmod/integration/mixincompat/LiveTest;oldInterval(I)V");
-        window.addProperty("replace_invoke", "Lnet/vulkanmod/integration/mixincompat/LiveTest;newVsync(Z)V");
+        window.addProperty("invoke", "Lnet/vulkanmod/integration/mixinrepair/LiveTest;oldInterval(I)V");
+        window.addProperty("replace_invoke", "Lnet/vulkanmod/integration/mixinrepair/LiveTest;newVsync(Z)V");
         fixture.getAsJsonArray("redirect_mappings").add(window);
         for (String invalid : List.of("missing", "duplicate", "outOfRange")) {
             var bad = fixture.deepCopy();
@@ -375,8 +375,8 @@ public final class LiveTest extends ClassLoader {
             }
         }
         var global = new com.google.gson.JsonObject();
-        global.addProperty("Lnet/vulkanmod/integration/mixincompat/LiveTest$Legacy;",
-                "Lnet/vulkanmod/integration/mixincompat/LiveTest$Modern;");
+        global.addProperty("Lnet/vulkanmod/integration/mixinrepair/LiveTest$Legacy;",
+                "Lnet/vulkanmod/integration/mixinrepair/LiveTest$Modern;");
         fixture.add("global_types", global);
         fixture.add("generated_mixins", com.google.gson.JsonParser.parseString("""
                 [{"mixin":"probe.mixins.Parts","target_class":"com.mojang.blaze3d.probe.RenderProbe$Fresh",
@@ -405,7 +405,7 @@ public final class LiveTest extends ClassLoader {
                 """));
         fixture.add("member_mappings", com.google.gson.JsonParser.parseString("""
                 [
-                  {"target_class":"net.vulkanmod.integration.mixincompat.LiveTest","from":"previous:I","to":"current:Ljava/lang/Integer;"},
+                  {"target_class":"net.vulkanmod.integration.mixinrepair.LiveTest","from":"previous:I","to":"current:Ljava/lang/Integer;"},
                   {"target_class":"com.mojang.blaze3d.probe.RenderProbe","from":"previousLevel:I","to":"currentLevel:I"},
                   {"target_class":"com.mojang.blaze3d.probe.RenderProbe","from":"previousQuery()I","to":"currentQuery()I"},
                   {"target_class":"com.mojang.blaze3d.probe.RenderProbe","from":"wrapOld(I)I","to":"wrapNew(I)I"},
@@ -440,7 +440,7 @@ public final class LiveTest extends ClassLoader {
 
     private static void verifyStructure() throws Exception {
         var ints = org.objectweb.asm.Type.getArgumentTypes("(II)V");
-        var diff = net.vulkanmod.integration.mixincompat.analysis.EnhancedParamsDiff.match(
+        var diff = net.vulkanmod.integration.mixinrepair.analysis.EnhancedParamsDiff.match(
                 ints, List.of("", ""), ints, List.of("", ""), org.objectweb.asm.Type::equals);
         if (!java.util.Arrays.equals(diff, new int[]{-1, -1})) throw new AssertionError("ambiguous integer arguments");
         var configEmpty = new com.google.gson.JsonObject();
@@ -472,7 +472,7 @@ public final class LiveTest extends ClassLoader {
             graph.put(name, node);
         }
         graph.get("Leaf").interfaces.addAll(List.of("Left", "Right"));
-        var search = new net.vulkanmod.integration.mixincompat.analysis.Hierarchy(graph::get);
+        var search = new net.vulkanmod.integration.mixinrepair.analysis.Hierarchy(graph::get);
         for (String name : List.of("Left", "Right")) {
             graph.get(name).interfaces.add("Root");
             graph.get(name).visitMethod(1, "value", "()I", null, null);
@@ -525,18 +525,18 @@ public final class LiveTest extends ClassLoader {
                   "schema_version": 1,
                   "anchor_mappings": [],
                   "type_adapters": [
-                    "Lnet/vulkanmod/integration/mixincompat/LiveTest;legacy(Lnet/vulkanmod/integration/mixincompat/LiveTest$Modern;)Lnet/vulkanmod/integration/mixincompat/LiveTest$Legacy;",
-                    "Lnet/vulkanmod/integration/mixincompat/LiveTest;modern(Lnet/vulkanmod/integration/mixincompat/LiveTest$Legacy;)Lnet/vulkanmod/integration/mixincompat/LiveTest$Modern;"
+                    "Lnet/vulkanmod/integration/mixinrepair/LiveTest;legacy(Lnet/vulkanmod/integration/mixinrepair/LiveTest$Modern;)Lnet/vulkanmod/integration/mixinrepair/LiveTest$Legacy;",
+                    "Lnet/vulkanmod/integration/mixinrepair/LiveTest;modern(Lnet/vulkanmod/integration/mixinrepair/LiveTest$Legacy;)Lnet/vulkanmod/integration/mixinrepair/LiveTest$Modern;"
                   ],
                   "redirect_mappings": [
                     {
                       "target_class": "com.mojang.blaze3d.probe.RenderProbe",
                       "methods": [
-                        "cross(Lnet/vulkanmod/integration/mixincompat/LiveTest$Modern;I)I"
+                        "cross(Lnet/vulkanmod/integration/mixinrepair/LiveTest$Modern;I)I"
                       ],
-                      "invoke": "Lnet/vulkanmod/integration/mixincompat/LiveTest$Legacy;apply(I)I",
+                      "invoke": "Lnet/vulkanmod/integration/mixinrepair/LiveTest$Legacy;apply(I)I",
                       "invoke_opcode": "INVOKEVIRTUAL",
-                      "replace_invoke": "Lnet/vulkanmod/integration/mixincompat/LiveTest$Modern;paint(JLjava/lang/Integer;)Ljava/lang/Integer;",
+                      "replace_invoke": "Lnet/vulkanmod/integration/mixinrepair/LiveTest$Modern;paint(JLjava/lang/Integer;)Ljava/lang/Integer;",
                       "replacement_opcode": "INVOKEVIRTUAL",
                       "old_from_new": [
                         0,

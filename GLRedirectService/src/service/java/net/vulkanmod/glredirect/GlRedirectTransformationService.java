@@ -1,5 +1,6 @@
 package net.vulkanmod.glredirect;
 
+import net.vulkanmod.glredirect.earlydisplay.EarlyLoadingAnimation;
 import cpw.mods.jarhandling.SecureJar;
 import cpw.mods.modlauncher.api.IEnvironment;
 import cpw.mods.modlauncher.api.ITransformationService;

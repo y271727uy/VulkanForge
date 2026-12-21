@@ -77,8 +77,6 @@ sourceSets.main.resources {
 }
 
 sourceSets.main.java {
-    // The Java dispatch uses the main mod's compatibility layer and is compiled with it.
-    srcDir 'GLRedirectService/src/main/java'
     exclude 'com/mojang/blaze3d/**'
     exclude 'net/minecraft/**'
     exclude 'net/minecraft/client/input/KeyEvent.java'
@@ -534,7 +532,7 @@ def generateImpact = tasks.register('generateMixinImpact', JavaExec) {
     dependsOn impactTool, tasks.named('compileJava')
     classpath = files(impactTool.flatMap { it.destinationDirectory }, compiled) + sourceSets.main.compileClasspath
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
-    mainClass = 'net.vulkanmod.integration.mixincompat.ImpactScanner'
+    mainClass = 'net.vulkanmod.integration.mixinrepair.ImpactScanner'
     inputs.files(mixinRefmap, mixinMembers, 'src/main/resources/vulkanmod.mixins.json',
             'src/main/resources/vulkanmod.common.mixins.json')
     outputs.file(impactResource)
@@ -722,7 +720,7 @@ tasks.register('verifyReleaseJar') {
                                     mod.getInputStream(mod.getEntry(exclusions)).bytes))
                         throw new GradleException('SERVICE and GAME must contain identical GL/Mixin exclusions')
                     ['vulkanmod_mixin_compat.json', 'META-INF/licenses/Sinytra-Adapter-MIT.txt',
-                     'net/vulkanmod/integration/mixincompat/StaticMixinAdjuster.class'].each { path ->
+                     'net/vulkanmod/integration/mixinrepair/StaticMixinAdjuster.class'].each { path ->
                         if (!mod.getEntry(path)) throw new GradleException("Missing Mixin compatibility entry: ${path}")
                     }
                     if (mod.getEntry('META-INF/mods.toml') == null) throw new GradleException('embedded jar has no mods.toml')
@@ -893,7 +891,7 @@ tasks.register('analyzeMixinCompat', JavaExec) {
     description = 'Compare clean and transformed bytecode (-PcleanClasses, -PdirtyClasses, -PtargetClasses).'
     dependsOn tasks.named('classes')
     classpath = sourceSets.main.output + sourceSets.main.compileClasspath
-    mainClass = 'net.vulkanmod.integration.mixincompat.analysis.MixinConflictReport'
+    mainClass = 'net.vulkanmod.integration.mixinrepair.analysis.MixinConflictReport'
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
     doFirst {
         ['cleanClasses', 'dirtyClasses', 'targetClasses'].each { key ->
@@ -921,7 +919,7 @@ def liveMixinChecks = ['auto', 'manual', 'replay', 'excluded', 'disabled'].colle
                 sourceSets.main.output + sourceSets.main.compileClasspath.filter {
                     it.name ==~ /(?:asm(?:-\w+)?|mixin|mixinextras-common|mixinsquared-common|gson|guava|fastutil|computatio|log4j-api|log4j-core)-[0-9].*\.jar/
                 }
-        mainClass = 'net.vulkanmod.integration.mixincompat.LiveTest'
+        mainClass = 'net.vulkanmod.integration.mixinrepair.LiveTest'
         javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
         jvmArgs '-Xverify:all'
         args mode
@@ -934,7 +932,7 @@ tasks.register('verifyMixinCompat', JavaExec) {
     dependsOn liveMixinChecks
     dependsOn mixinCompatTests
     classpath = files(mixinCompatTests.flatMap { it.destinationDirectory }) + sourceSets.main.output + sourceSets.main.compileClasspath
-    mainClass = 'net.vulkanmod.integration.mixincompat.StaticMixinAdjusterTest'
+    mainClass = 'net.vulkanmod.integration.mixinrepair.StaticMixinAdjusterTest'
     args file('libs/farmerstales-1.0.0-nojij.jar')
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
 }

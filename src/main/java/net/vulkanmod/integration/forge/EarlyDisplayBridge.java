@@ -192,7 +192,7 @@ public final class EarlyDisplayBridge {
         }
     }
 
-    private static final String ANIMATION_CLASS = "net.vulkanmod.glredirect.EarlyLoadingAnimation";
+    private static final String ANIMATION_CLASS = "net.vulkanmod.glredirect.earlydisplay.EarlyLoadingAnimation";
     private static Class<?> animationClass;
     private static boolean animationClassLooked;
 

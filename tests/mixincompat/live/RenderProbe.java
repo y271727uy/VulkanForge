@@ -1,6 +1,6 @@
 package com.mojang.blaze3d.probe;
 
-import net.vulkanmod.integration.mixincompat.LiveTest;
+import net.vulkanmod.integration.mixinrepair.LiveTest;
 
 public class RenderProbe extends LiveTest.Mid {
     public static class Other {}

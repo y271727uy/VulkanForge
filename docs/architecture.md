@@ -92,7 +92,7 @@ flowchart TD
 
 ## 3. Coremod 重定位裸 GL 调用
 
-项目通过 ModLauncher 的 `ITransformationService` 注册 ASM 转换器。候选扫描与后端判断分开执行。转换时读取 [GlRedirectLaunchState](../GLRedirectService/src/main/java/net/vulkanmod/integration/opengl/GlRedirectLaunchState.java) 发布的 `vulkanmod.glRedirect.*` 属性。状态尚未就绪时，当前类直接返回，之后不会重试。
+项目通过 ModLauncher 的 `ITransformationService` 注册 ASM 转换器。候选扫描与后端判断分开执行。转换时读取 [GlRedirectLaunchState](../src/main/java/net/vulkanmod/integration/opengl/GlRedirectLaunchState.java) 发布的 `vulkanmod.glRedirect.*` 属性。状态尚未就绪时，当前类直接返回，之后不会重试。
 
 ```mermaid
 flowchart TD
@@ -152,4 +152,4 @@ OpenGL 模式下，`shouldApplyMixin` 拒绝本插件管理的 Mixin，`getMixin
 | 调用指令 | `GLFW.glfwSwapInterval(I)V` | `Vulkan.setVsync(Z)V` |
 | 参数适配 | 布尔值转整数用 `swapInterval(Z)I` | 整数转布尔值用 `vsyncEnabled(I)Z` |
 
-源码入口为 [MixinCompat](../src/main/java/net/vulkanmod/integration/mixincompat/MixinCompat.java)、[StaticMixinAdjuster](../src/main/java/net/vulkanmod/integration/mixincompat/StaticMixinAdjuster.java) 和 [LiveSnapshots](../src/main/java/net/vulkanmod/integration/mixincompat/LiveSnapshots.java)。
+源码入口为 [MixinCompat](../src/main/java/net/vulkanmod/integration/mixinrepair/MixinCompat.java)、[StaticMixinAdjuster](../src/main/java/net/vulkanmod/integration/mixinrepair/StaticMixinAdjuster.java) 和 [LiveSnapshots](../src/main/java/net/vulkanmod/integration/mixinrepair/LiveSnapshots.java)。

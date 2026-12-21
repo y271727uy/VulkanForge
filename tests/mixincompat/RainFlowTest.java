@@ -1,8 +1,8 @@
-package net.vulkanmod.integration.mixincompat;
+package net.vulkanmod.integration.mixinrepair;
 
 import com.bawnorton.mixinsquared.adjuster.tools.AdjustableModifyVariableNode;
-import net.vulkanmod.integration.mixincompat.analysis.DynamicPatches;
-import net.vulkanmod.integration.mixincompat.analysis.LocalVariablePatch;
+import net.vulkanmod.integration.mixinrepair.analysis.DynamicPatches;
+import net.vulkanmod.integration.mixinrepair.analysis.LocalVariablePatch;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.tree.*;

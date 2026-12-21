@@ -5,7 +5,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
-import net.vulkanmod.integration.mixincompat.LiveTest;
+import net.vulkanmod.integration.mixinrepair.LiveTest;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.injection.At;
@@ -109,7 +109,7 @@ abstract class Callbacks {
     @org.spongepowered.asm.mixin.gen.Accessor("oldCount") public abstract void setCountCompat(int n);
     @org.spongepowered.asm.mixin.gen.Invoker("oldAdd") public abstract int invokeOldAdd(int n);
     public int exerciseShadow() { return ++oldCount; }
-    private static final String TEST = "Lnet/vulkanmod/integration/mixincompat/LiveTest;";
+    private static final String TEST = "Lnet/vulkanmod/integration/mixinrepair/LiveTest;";
 
     @Inject(method = {"rejectA", "rejectB"}, require = 2,
             at = @At(value = "INVOKE", target = TEST + "anchor()V"))
@@ -150,24 +150,24 @@ abstract class Callbacks {
     private void onExit(boolean early, CallbackInfo ci, Object value) { LiveTest.captured(value); }
 
     @Inject(method = "repeated", require = 2, at = @At(value = "INVOKE",
-            target = "Lnet/vulkanmod/integration/mixincompat/LiveTest;anchor()V"))
+            target = "Lnet/vulkanmod/integration/mixinrepair/LiveTest;anchor()V"))
     private void repeatedProbe(CallbackInfo ci, @Local(index = 1) Object value) { LiveTest.captured(value); }
 
     @Inject(method = "repeated", require = 1, locals = LocalCapture.CAPTURE_FAILHARD,
             at = @At(value = "INVOKE", ordinal = 1,
-                    target = "Lnet/vulkanmod/integration/mixincompat/LiveTest;anchor()V"))
+                    target = "Lnet/vulkanmod/integration/mixinrepair/LiveTest;anchor()V"))
     private void selectedProbe(CallbackInfo ci, Object value) { LiveTest.captured(value); }
 
     @Inject(method = "conflict", require = 2, at = {
-            @At(value = "INVOKE", target = "Lnet/vulkanmod/integration/mixincompat/LiveTest;anchor()V"),
-            @At(value = "INVOKE", target = "Lnet/vulkanmod/integration/mixincompat/LiveTest;nextAnchor()V")})
+            @At(value = "INVOKE", target = "Lnet/vulkanmod/integration/mixinrepair/LiveTest;anchor()V"),
+            @At(value = "INVOKE", target = "Lnet/vulkanmod/integration/mixinrepair/LiveTest;nextAnchor()V")})
     private void conflictProbe(boolean first, CallbackInfo ci, @Local(index = 2) Object value) {
         LiveTest.captured(value);
     }
 
     @Inject(method = "mixed", locals = LocalCapture.CAPTURE_FAILHARD, require = 2, at = {
-            @At(value = "INVOKE", target = "Lnet/vulkanmod/integration/mixincompat/LiveTest;anchor()V"),
-            @At(value = "INVOKE", target = "Lnet/vulkanmod/integration/mixincompat/LiveTest;nextAnchor()V")})
+            @At(value = "INVOKE", target = "Lnet/vulkanmod/integration/mixinrepair/LiveTest;anchor()V"),
+            @At(value = "INVOKE", target = "Lnet/vulkanmod/integration/mixinrepair/LiveTest;nextAnchor()V")})
     private void mixedProbe(CallbackInfo ci, Object captured, @Local(ordinal = 0) LocalRef<Object> value,
                             @Local(index = 2) LocalIntRef number, @Local(index = 2) int readOnly,
                             @Share("calls") LocalIntRef calls) {
@@ -189,7 +189,7 @@ abstract class Callbacks {
     }
 
     @Inject(method = "wide", at = @At(value = "INVOKE",
-            target = "Lnet/vulkanmod/integration/mixincompat/LiveTest;anchor()V"))
+            target = "Lnet/vulkanmod/integration/mixinrepair/LiveTest;anchor()V"))
     private void localPair(CallbackInfo ci, @Local(index = 3) Object value, @Local(index = 4) long number) {
         LiveTest.captured(value);
         LiveTest.checkWide(9, number);
@@ -199,11 +199,11 @@ abstract class Callbacks {
     private Object branchProbe(Object value) { LiveTest.captured(value); return value; }
 
     @Inject(method = "capture", locals = LocalCapture.CAPTURE_FAILHARD,
-            at = @At(value = "INVOKE", target = "Lnet/vulkanmod/integration/mixincompat/LiveTest;anchor()V"))
+            at = @At(value = "INVOKE", target = "Lnet/vulkanmod/integration/mixinrepair/LiveTest;anchor()V"))
     private void captureProbe(CallbackInfo ci, Object value) { LiveTest.captured(value); }
 
     @Inject(method = "sugar", at = @At(value = "INVOKE",
-            target = "Lnet/vulkanmod/integration/mixincompat/LiveTest;anchor()V"))
+            target = "Lnet/vulkanmod/integration/mixinrepair/LiveTest;anchor()V"))
     private void sugarProbe(CallbackInfo ci, @Local(ordinal = 0) Object value) { LiveTest.captured(value); }
 
     @ModifyVariable(method = "object", at = @At("STORE"), ordinal = 0)
@@ -231,19 +231,19 @@ abstract class Callbacks {
     private int singleArgProbe(int n) { return n * 2; }
 
     @ModifyArg(method = "changedReceiver", at = @At(value = "INVOKE",
-            target = "Lnet/vulkanmod/integration/mixincompat/LiveTest$Api;combine(IJ)I"), index = 0, require = 0)
+            target = "Lnet/vulkanmod/integration/mixinrepair/LiveTest$Api;combine(IJ)I"), index = 0, require = 0)
     private int wrongReceiver(int n) { throw new AssertionError("receiver changed"); }
 
     @ModifyArg(method = "virtualUpgrade", at = @At(value = "INVOKE",
-            target = "Lnet/vulkanmod/integration/mixincompat/LiveTest$Receiver;combine(IJ)I"), index = 0, require = 0)
+            target = "Lnet/vulkanmod/integration/mixinrepair/LiveTest$Receiver;combine(IJ)I"), index = 0, require = 0)
     private int modifyVirtual(int n, long l) { return n + (int) l; }
 
     @ModifyArg(method = "interfaceUpgrade", at = @At(value = "INVOKE",
-            target = "Lnet/vulkanmod/integration/mixincompat/LiveTest$Api;combine(IJ)I"), index = 0, require = 0)
+            target = "Lnet/vulkanmod/integration/mixinrepair/LiveTest$Api;combine(IJ)I"), index = 0, require = 0)
     private int modifyInterface(int n) { return n + 9; }
 
     @org.spongepowered.asm.mixin.injection.Redirect(method = "redirected", at = @At(value = "INVOKE",
-            target = "Lnet/vulkanmod/integration/mixincompat/LiveTest$Receiver;invoke(J)I"))
+            target = "Lnet/vulkanmod/integration/mixinrepair/LiveTest$Receiver;invoke(J)I"))
     private int redirectVirtual(LiveTest.Receiver r, long n) {
         long value = LiveTest.increment(n);
         return r.invoke(value) + 5;
@@ -258,7 +258,7 @@ abstract class Callbacks {
     private void invertInterval(int interval) { LiveTest.oldInterval(interval == 0 ? -1 : 0); }
 
     @org.spongepowered.asm.mixin.injection.Redirect(method = "cross", require = 0,
-            at = @At(value = "INVOKE", target = "Lnet/vulkanmod/integration/mixincompat/LiveTest$Legacy;apply(I)I"))
+            at = @At(value = "INVOKE", target = "Lnet/vulkanmod/integration/mixinrepair/LiveTest$Legacy;apply(I)I"))
     private int crossCallback(LiveTest.Legacy receiver, int n) {
         if (n < 0) return 77;
         return receiver.other().apply(n + 2) + 3;
@@ -280,28 +280,28 @@ abstract class Callbacks {
     }
 
     @WrapOperation(method = "operationInstance", require = 0, at = @At(value = "INVOKE",
-            target = "Lnet/vulkanmod/integration/mixincompat/LiveTest$Receiver;combine(IJ)I"))
+            target = "Lnet/vulkanmod/integration/mixinrepair/LiveTest$Receiver;combine(IJ)I"))
     private int changeOperationInstance(LiveTest.Receiver r, int n, long l, Operation<Integer> op) {
         return op.call(r, n + (int) l, l);
     }
 
     @org.spongepowered.asm.mixin.injection.Redirect(method = "readBox", at = @At(value = "FIELD",
-            target = "Lnet/vulkanmod/integration/mixincompat/LiveTest$Box;value:J", opcode = org.objectweb.asm.Opcodes.GETFIELD))
+            target = "Lnet/vulkanmod/integration/mixinrepair/LiveTest$Box;value:J", opcode = org.objectweb.asm.Opcodes.GETFIELD))
     private long redirectreadBox(LiveTest.Box b) { return b.value + 1; }
 
     @org.spongepowered.asm.mixin.injection.Redirect(method = "writeBox", at = @At(value = "FIELD",
-            target = "Lnet/vulkanmod/integration/mixincompat/LiveTest$Box;value:J", opcode = org.objectweb.asm.Opcodes.PUTFIELD))
+            target = "Lnet/vulkanmod/integration/mixinrepair/LiveTest$Box;value:J", opcode = org.objectweb.asm.Opcodes.PUTFIELD))
     private void redirectwriteBox(LiveTest.Box b, long n) { b.value = n + 2; }
 
     @org.spongepowered.asm.mixin.injection.Redirect(method = "readGlobal", at = @At(value = "FIELD",
-            target = "Lnet/vulkanmod/integration/mixincompat/LiveTest$Box;global:J", opcode = org.objectweb.asm.Opcodes.GETSTATIC))
+            target = "Lnet/vulkanmod/integration/mixinrepair/LiveTest$Box;global:J", opcode = org.objectweb.asm.Opcodes.GETSTATIC))
     private long redirectreadGlobal() { return LiveTest.Box.global + 3; }
 
     @org.spongepowered.asm.mixin.injection.Redirect(method = "writeGlobal", at = @At(value = "FIELD",
-            target = "Lnet/vulkanmod/integration/mixincompat/LiveTest$Box;global:J", opcode = org.objectweb.asm.Opcodes.PUTSTATIC))
+            target = "Lnet/vulkanmod/integration/mixinrepair/LiveTest$Box;global:J", opcode = org.objectweb.asm.Opcodes.PUTSTATIC))
     private static void redirectwriteGlobal(long n) { LiveTest.Box.global = n + 4; }
 
-    @org.spongepowered.asm.mixin.injection.Redirect(method = "makeBox", at = @At(value = "NEW", target = "(J)Lnet/vulkanmod/integration/mixincompat/LiveTest$Box;"))
+    @org.spongepowered.asm.mixin.injection.Redirect(method = "makeBox", at = @At(value = "NEW", target = "(J)Lnet/vulkanmod/integration/mixinrepair/LiveTest$Box;"))
     private LiveTest.Box redirectBox(long n) {
         if (n < 0) return null;
         return new LiveTest.Box(n + 5);
@@ -325,7 +325,7 @@ abstract class Callbacks {
     }
 
     @WrapOperation(method = "redirected", at = @At(value = "INVOKE",
-            target = "Lnet/vulkanmod/integration/mixincompat/LiveTest$Receiver;invoke(J)I"))
+            target = "Lnet/vulkanmod/integration/mixinrepair/LiveTest$Receiver;invoke(J)I"))
     private int chained(LiveTest.Receiver r, long n, Operation<Integer> original) {
         return original.call(r, n) * 2;
     }
@@ -343,22 +343,22 @@ abstract class Callbacks {
     private int onStore(int value) { return value + 4; }
 
     @ModifyArg(method = {"modify", "modifyAlt"}, at = @At(value = "INVOKE",
-            target = "Lnet/vulkanmod/integration/mixincompat/LiveTest;draw(I)V", ordinal = 0))
+            target = "Lnet/vulkanmod/integration/mixinrepair/LiveTest;draw(I)V", ordinal = 0))
     private int modifyValue(int value) { return value + 2; }
 
     @WrapOperation(method = {"wrap", "wrapAlt"}, at = @At(value = "INVOKE",
-            target = "Lnet/vulkanmod/integration/mixincompat/LiveTest;draw(I)V", ordinal = 0))
+            target = "Lnet/vulkanmod/integration/mixinrepair/LiveTest;draw(I)V", ordinal = 0))
     private void wrapValue(int value, Operation<Void> original) { original.call(value + 4); }
 
     @Inject(method = "draw", at = @At(value = "INVOKE",
-            target = "Lnet/vulkanmod/integration/mixincompat/LiveTest;draw(I)V", ordinal = 0))
+            target = "Lnet/vulkanmod/integration/mixinrepair/LiveTest;draw(I)V", ordinal = 0))
     private void mark(boolean show, CallbackInfo ci) { LiveTest.mark(); }
 
     @Inject(method = "finish", at = @At(value = "RETURN", ordinal = 0))
     private void leave(boolean show, CallbackInfo ci) { LiveTest.mark(); }
 
     @Inject(method = "inherited", require = 0, at = @At(value = "INVOKE",
-            target = "Lnet/vulkanmod/integration/mixincompat/LiveTest$Base;signal()V"))
+            target = "Lnet/vulkanmod/integration/mixinrepair/LiveTest$Base;signal()V"))
     private void signal(LiveTest.Child child, CallbackInfo ci) { LiveTest.mark(); }
 }
 

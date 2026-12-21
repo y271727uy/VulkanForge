@@ -1,7 +1,7 @@
-package net.vulkanmod.integration.mixincompat;
+package net.vulkanmod.integration.mixinrepair;
 
 import com.bawnorton.mixinsquared.adjuster.tools.*;
-import net.vulkanmod.integration.mixincompat.analysis.DynamicPatches;
+import net.vulkanmod.integration.mixinrepair.analysis.DynamicPatches;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.tree.AnnotationNode;

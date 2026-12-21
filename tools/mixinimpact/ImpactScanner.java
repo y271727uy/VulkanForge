@@ -1,4 +1,4 @@
-package net.vulkanmod.integration.mixincompat;
+package net.vulkanmod.integration.mixinrepair;
 
 import com.google.gson.*;
 import org.objectweb.asm.ClassReader;
@@ -6,7 +6,7 @@ import org.objectweb.asm.tree.*;
 import org.objectweb.asm.Type;
 import java.nio.file.*;
 import java.util.*;
-import net.vulkanmod.integration.mixincompat.ImpactIndex.Site;
+import net.vulkanmod.integration.mixinrepair.ImpactIndex.Site;
 
 /** Build tool only. Reads actual class annotations without loading the game or optional mods. */
 public final class ImpactScanner {

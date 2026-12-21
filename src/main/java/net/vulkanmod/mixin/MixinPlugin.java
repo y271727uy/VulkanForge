@@ -4,8 +4,8 @@ import net.vulkanmod.backend.BackendSelection;
 
 import net.vulkanmod.integration.CompatEnvironment;
 import net.vulkanmod.integration.CompatModDetection;
-import net.vulkanmod.integration.OpenGlOnlyMixinGate;
-import net.vulkanmod.integration.mixincompat.MixinCompat;
+import net.vulkanmod.integration.mixingate.OpenGlOnlyMixinGate;
+import net.vulkanmod.integration.mixinrepair.MixinCompat;
 import net.vulkanmod.integration.embeddium.EmbeddiumCompat;
 import net.vulkanmod.integration.flywheel.FlywheelCompatAdapter;
 import net.minecraftforge.api.distmarker.Dist;
