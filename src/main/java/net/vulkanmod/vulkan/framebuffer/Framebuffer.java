@@ -127,7 +127,8 @@ public class Framebuffer {
                         VulkanImage.builder(this.width, this.height)
                                    .setName(this.name != null ? String.format("%s Color %d", this.name, i) : null)
                                    .setFormat(format)
-                                   .setUsage(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)
+                                   .setUsage(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
+                                           | VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
                                    .setLinearFiltering(linearFiltering)
                                    .setClamp(true)
                                    .createVulkanImage();
@@ -156,7 +157,8 @@ public class Framebuffer {
                 this.stencilAttachment = VulkanImage.builder(width, height)
                                                      .setName(this.name != null ? String.format("%s Stencil", this.name) : null)
                                                      .setFormat(stencilFormat)
-                                                     .setUsage(VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)
+                                                     .setUsage(VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
+                                                             | VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
                                                      .setLinearFiltering(false)
                                                      .setClamp(true)
                                                      .createVulkanImage();

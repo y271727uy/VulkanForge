@@ -335,12 +335,17 @@ public abstract class DeviceManager {
             deviceFeatures.features().fillModeNonSolid(device.availableFeatures.features().fillModeNonSolid());
             // GL point sizes other than 1.0 (glPointSize / gl_PointSize).
             deviceFeatures.features().largePoints(device.availableFeatures.features().largePoints());
+            // gl_SampleID: blits between multisample images, GL_ARB_sample_shading.
+            deviceFeatures.features().sampleRateShading(device.availableFeatures.features().sampleRateShading());
             // GL 3.2 GL_DEPTH_CLAMP and GL 3.0 gl_ClipDistance.
             deviceFeatures.features().depthClamp(device.availableFeatures.features().depthClamp());
             deviceFeatures.features().shaderClipDistance(device.availableFeatures.features().shaderClipDistance());
             deviceFeatures.features().shaderStorageImageExtendedFormats(
                     device.availableFeatures.features().shaderStorageImageExtendedFormats());
             deviceFeatures.features().geometryShader(device.availableFeatures.features().geometryShader());
+            boolean geometryPointSize = device.availableFeatures.features().shaderTessellationAndGeometryPointSize();
+            deviceFeatures.features().shaderTessellationAndGeometryPointSize(geometryPointSize);
+            net.vulkanmod.integration.opengl.shader.GlShaderSpecialization.setGeometryPointSize(geometryPointSize);
             deviceFeatures.features().tessellationShader(device.availableFeatures.features().tessellationShader());
             // Preserve independent per-attachment blend state whenever the
             // selected device exposes it instead of silently disabling it.
@@ -533,6 +538,15 @@ public abstract class DeviceManager {
         VK11.vkGetPhysicalDeviceFeatures2(physicalDevice, features);
         transformFeedbackEnabled = query.transformFeedback();
         return transformFeedbackEnabled;
+    }
+
+    public static boolean sampleRateShadingEnabled() {
+        return device != null && device.availableFeatures.features().sampleRateShading();
+    }
+
+    /** Whether pipelines may have a geometry stage; the feature is enabled wherever the device has it. */
+    public static boolean geometryShaderEnabled() {
+        return device != null && device.availableFeatures.features().geometryShader();
     }
 
     /** True after device creation when pipelines may request GL's [-1, 1] clip-space depth. */

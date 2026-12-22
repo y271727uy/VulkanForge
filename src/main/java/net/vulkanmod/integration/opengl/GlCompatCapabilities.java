@@ -8,8 +8,7 @@ import java.util.Set;
  * only true when every entry point it promises is implemented: claiming more would steer a mod onto a path the layer
  * cannot execute. A version flag ({@code OpenGLxx}) may be added only when the regression suite proves that every
  * function of the matching LWJGL {@code GLxxC} class is mapped. OpenGL30 additionally
- * needs a device that can do transform feedback. OpenGL32 has all its entry points but stays false because it also
- * promises geometry shaders, which the program linker does not accept.
+ * needs a device that can do transform feedback, OpenGL32 one that has geometry shaders.
  */
 public final class GlCompatCapabilities {
     static final Set<String> SUPPORTED = Set.of(
@@ -23,6 +22,7 @@ public final class GlCompatCapabilities {
 
     public static boolean isSupported(String name) {
         return SUPPORTED.contains(name)
-                || "OpenGL30".equals(name) && net.vulkanmod.vulkan.device.DeviceManager.transformFeedbackEnabled;
+                || "OpenGL30".equals(name) && net.vulkanmod.vulkan.device.DeviceManager.transformFeedbackEnabled
+                || "OpenGL32".equals(name) && net.vulkanmod.vulkan.device.DeviceManager.geometryShaderEnabled();
     }
 }

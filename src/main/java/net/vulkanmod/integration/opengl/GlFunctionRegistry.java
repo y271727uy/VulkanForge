@@ -478,7 +478,7 @@ public final class GlFunctionRegistry {
         add("glGetFragDataIndex", GlNativeSignature.of(GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.POINTER), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlNativeCall.returnInt(ret, GlFramebufferFunctions.getFragDataIndex(GlNativeCall.intArg(args, 0), GlNativeCall.pointerArg(args, 1))));
         add("glBindFramebuffer", voidTwoInt, GlContractStatus.VULKAN_TRANSLATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> net.vulkanmod.gl.VkGlFramebuffer.bindFramebuffer(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1)));
+                (context, args, ret) -> net.vulkanmod.gl.VkGlFramebuffer.glBindFramebuffer(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1)));
         add("glCheckFramebufferStatus", intInt, GlContractStatus.EXACT, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlNativeCall.returnInt(ret, net.vulkanmod.gl.VkGlFramebuffer.glCheckFramebufferStatus(GlNativeCall.intArg(args, 0))));
 
@@ -905,7 +905,6 @@ public final class GlFunctionRegistry {
         add("glVertexBindingDivisor", voidTwoInt, GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlCoreFunctions.glVertexBindingDivisor(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1)));
 
-        // Readback: same colour (RGBA/BGRA UNSIGNED_BYTE) and 1x1 depth contracts as the call-site overloads.
         add("glReadPixels", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32,
                         GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.POINTER), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> readPixels(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1), GlNativeCall.intArg(args, 2),

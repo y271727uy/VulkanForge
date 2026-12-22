@@ -65,7 +65,7 @@ public class GL30M {
      */
     @Overwrite(remap = false)
     public static void glBindFramebuffer(@NativeType("GLenum") int target, @NativeType("GLuint") int framebuffer) {
-        VkGlFramebuffer.bindFramebuffer(target, framebuffer);
+        VkGlFramebuffer.glBindFramebuffer(target, framebuffer);
     }
 
     /**

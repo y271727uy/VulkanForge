@@ -16,6 +16,7 @@ public final class GlShaderSpecialization {
     public static final int PROGRAM_POINT_SIZE = 2043;
 
     private static volatile int maxClipDistances = 8;
+    private static volatile boolean geometryPointSize = true;
 
     private GlShaderSpecialization() { }
 
@@ -23,4 +24,9 @@ public final class GlShaderSpecialization {
     public static int maxClipDistances() { return maxClipDistances; }
 
     public static void setMaxClipDistances(int value) { maxClipDistances = Math.max(0, value); }
+
+    /** Whether geometry shaders may write gl_PointSize (shaderTessellationAndGeometryPointSize). */
+    public static boolean geometryPointSize() { return geometryPointSize; }
+
+    public static void setGeometryPointSize(boolean value) { geometryPointSize = value; }
 }

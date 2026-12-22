@@ -39,6 +39,8 @@ public class VulkanImage {
     public final int viewType;
     /** Actual Vulkan sample-count bit; single-sample is 1, never GL query zero. */
     public final int samples;
+    /** The alpha channel only pads a GL RGB format: it holds one, and draws, clears and transfers must keep it so. */
+    public boolean opaque;
     public final long size;
     /** Null for uncompressed formats; formatSize is zero for block-compressed images. */
     public final GlCompressedFormats.BlockInfo blockInfo;
@@ -420,12 +422,18 @@ public class VulkanImage {
      */
     public void uploadSubresourceTightlyPacked(int mip, int baseLayer, int layerCount, int x, int y, int z,
                                               int width, int height, int depth, ByteBuffer bytes) {
+        uploadSubresourceTightlyPacked(aspect,formatSize,mip,baseLayer,layerCount,x,y,z,width,height,depth,bytes);
+    }
+
+    /** One aspect only; {@code texelBytes} is its size in a buffer copy. */
+    public void uploadSubresourceTightlyPacked(int aspect, int texelBytes, int mip, int baseLayer, int layerCount, int x, int y, int z,
+                                              int width, int height, int depth, ByteBuffer bytes) {
         description().requireHostTransfer();
-        if ((usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0 || Integer.bitCount(aspect) != 1)
+        if ((usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0 || Integer.bitCount(aspect) != 1 || (this.aspect & aspect) == 0)
             throw new IllegalArgumentException("Transfer destination requires one supported image aspect");
         ImageTransferPlan region = new ImageTransferPlan(mip,baseLayer,layerCount,x,y,z,width,height,depth);
         region.validate(description(), blockInfo);
-        int length = Math.toIntExact(region.byteSize(formatSize, blockInfo));
+        int length = Math.toIntExact(region.byteSize(texelBytes, blockInfo));
         if (bytes == null || bytes.remaining() < length) throw new IllegalArgumentException("Insufficient tightly packed source bytes");
         ByteBuffer source = bytes.duplicate();
         source.limit(source.position()+length);
@@ -434,7 +442,7 @@ public class VulkanImage {
             if (owned != null) source = owned;
             StagingBuffer staging = Vulkan.getStagingBuffer();
             if (length > staging.getBufferSize()) { staging = new StagingBuffer(length); staging.scheduleFree(); }
-            staging.align(ImageTransferPlan.stagingAlignment(formatSize,blockInfo));
+            staging.align(ImageTransferPlan.stagingAlignment(texelBytes,blockInfo));
             staging.copyBuffer(length, MemoryUtil.memAddress(source));
             VkCommandBuffer commands = ImageUploadHelper.INSTANCE.getOrStartCommandBuffer().getHandle();
             try (MemoryStack stack = stackPush()) {

@@ -223,11 +223,12 @@ public final class GlProgramRuntime {
             String component=input.columns()>1 ? "vec"+input.componentsPerColumn() : input.type();
             for(int column=0;column<input.locationWidth();column++) inputs.add(new GlVertexDraw.Input(input.location()+column,component));
         }
-        if((mode<0 || mode>6) && rejectedModes.add(mode))
+        if((mode<0 || mode>0xD || mode>6 && mode<0xA) && rejectedModes.add(mode))
             net.vulkanmod.Initializer.LOGGER.warn("GL native draw rejects unsupported primitive mode {}",mode);
-        if(!GlTransformFeedback.acceptsMode(mode))return;
+        var geometry=valid?executable.geometry():null;
+        if(!GlTransformFeedback.acceptsMode(mode,geometry))return;
         int previousTopology=VRenderSystem.topology;
-        try(var packet=GlVertexDraw.prepare(inputs,valid,mode,first,count,indexed,type,offset,instanceCount,baseVertex,baseInstance)) {
+        try(var packet=GlVertexDraw.prepare(inputs,valid,mode,first,count,indexed,type,offset,instanceCount,baseVertex,baseInstance,geometry)) {
             if(packet==null || packet.empty())return;
             Renderer renderer=Renderer.getInstance();
             if(renderer==null || !Renderer.isRecording() || renderer.getBoundRenderPass()==null || !renderer.getBoundRenderPass().isActive()) {
@@ -236,6 +237,7 @@ public final class GlProgramRuntime {
             if(pipelines==null)pipelines=new GlProgramPipelines();
             VRenderSystem.restorePrimitiveTopology(packet.topology);
             if(pipelines.prepareNative(store(),executable,packet.layout)==null)return;
+            if(geometry!=null)GlQueryObjects.geometryDraw(packet.primitives());
             boolean captured=GlTransformFeedback.beginDraw(executable,packet);
             try {
                 Renderer.getDrawer().drawExplicit(packet.vertices,packet.instances,packet.indices,
@@ -539,6 +541,13 @@ public final class GlProgramRuntime {
         if (executable == null) {
             Renderer.getInstance().restoreGraphicsPipeline(null);
             throw new IllegalStateException("No executable for selected custom GL program");
+        }
+        // Quads reach the pipeline as triangles.
+        int mode = state.mode().asGLMode == 7 ? 4 : state.mode().asGLMode;
+        if (executable.geometry() != null && !executable.geometry().accepts(mode)) {
+            VRenderSystem.getCompatState().errors().record(GlCompatErrors.GL_INVALID_OPERATION);
+            Renderer.getInstance().restoreGraphicsPipeline(null);
+            return true;
         }
         if (pipelines == null) pipelines = new GlProgramPipelines();
         VRenderSystem.setPrimitiveTopologyGL(state.mode().asGLMode);

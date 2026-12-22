@@ -11,20 +11,27 @@ import static net.vulkanmod.integration.opengl.GlFramebufferPlan.*;
  * formats must match and require NEAREST. Layered blits operate on layer zero.
  * The p227 original first specifies N->1 resolve / 1->N replication, then has a
  * contradictory blanket SAMPLES-equality clause. N->1 here follows its explicit
- * resolve paragraph; 1->N is an explicit backend limitation, never a plain copy.
+ * resolve paragraph. RASTER transfers have no Vulkan command and are drawn.
  */
 public final class GlBlitPlan {
     public static final int COLOR_BIT=0x4000,DEPTH_BIT=0x100,STENCIL_BIT=0x400;
     public static final int NEAREST=0x2600,LINEAR=0x2601;
     /** RESOLVE_BLIT: resolve into an intermediate image, then blit; Vulkan resolves neither mirror nor convert. */
-    public enum Mode { COPY, BLIT, RESOLVE, RESOLVE_BLIT }
+    public enum Mode { COPY, BLIT, RESOLVE, RESOLVE_BLIT, RASTER }
     public record Rect(int x0,int y0,int x1,int y1){
         public long width(){return Math.abs((long)x1-x0);}public long height(){return Math.abs((long)y1-y0);}
         public int left(){return Math.min(x0,x1);}public int bottom(){return Math.min(y0,y1);}
         public boolean inside(Attachment a){return left()>=0&&bottom()>=0&&Math.max(x0,x1)<=a.width()&&Math.max(y0,y1)<=a.height();}
         public boolean overlaps(Rect b){return left()<Math.max(b.x0,b.x1)&&b.left()<Math.max(x0,x1)&&bottom()<Math.max(b.y0,b.y1)&&b.bottom()<Math.max(y0,y1);}
     }
-    public record Transfer(Mode mode,Attachment source,Attachment destination,int aspect,Rect from,Rect to,int filter){
+    /** {@code clip}: the part of {@code to} that may be written, for RASTER; the other modes write all of it. */
+    public record Transfer(Mode mode,Attachment source,Attachment destination,int aspect,Rect from,Rect to,int filter,Rect clip){
+        public Transfer drawn(){return new Transfer(Mode.RASTER,source,destination,aspect,from,to,filter,clip);}
+        /** RASTER, first half: part of the source to an image of that size. */
+        public void describeSourceCopy(VkImageCopy out,int x,int y,int width,int height){
+            sub(out.srcSubresource(),source,aspect);out.dstSubresource().aspectMask(aspect).mipLevel(0).baseArrayLayer(0).layerCount(1);
+            out.srcOffset().set(x,y,z(source));out.dstOffset().set(0,0,0);out.extent().set(width,height,1);
+        }
         private static int layer(Attachment a){return a.layered()?0:a.layer();}
         private static int z(Attachment a){return a.textureTarget()==0x806F?layer(a):0;} // GL_TEXTURE_3D
         private static int arrayLayer(Attachment a){return a.textureTarget()==0x806F?0:layer(a);}
@@ -112,27 +119,35 @@ public final class GlBlitPlan {
         if(multisample){
             if(!equalExtent||!sameGlFormat(source.format(),destination.format()))return fail(INVALID_OPERATION,null);
             if(source.samples()>0&&destination.samples()>0&&source.samples()!=destination.samples())return fail(INVALID_OPERATION,null);
-            if(source.samples()==0&&destination.samples()>0)return fail(INVALID_OPERATION,"Single-to-multisample replication needs a real shader path");
-            if(source.samples()>0&&destination.samples()==0){
-                if(!color)return fail(INVALID_OPERATION,"Core Vulkan image resolve cannot resolve depth/stencil; an enabled depth/stencil resolve path is required");
-                mode=flipped||source.format()!=destination.format()?Mode.RESOLVE_BLIT:Mode.RESOLVE;
-            }else{
-                if(flipped||source.format()!=destination.format())return fail(INVALID_OPERATION,"Flipped or converting multisample copies need an explicit backend path");
-                mode=Mode.COPY;
-            }
+            if(source.samples()==0)mode=Mode.RASTER;
+            // vkCmdResolveImage averages, which it can do for neither integers nor depth/stencil.
+            else if(destination.samples()==0)mode=!color||source.category().integer()?Mode.RASTER:flipped||source.format()!=destination.format()?Mode.RESOLVE_BLIT:Mode.RESOLVE;
+            else mode=flipped||source.format()!=destination.format()?Mode.RASTER:Mode.COPY;
         }else mode=source.format()==destination.format()&&equalExtent&&!flipped?Mode.COPY:Mode.BLIT;
         // GL defines overlapping copies as undefined rather than a GL error.
         if(sameImage(source,destination)&&from.overlaps(to))return fail(0,"Overlapping identical-image blit is undefined in GL3.3 p226; Vulkan overlap is not submitted");
         if(from.width()==0||from.height()==0||to.width()==0||to.height()==0)return null;
-        if(!from.inside(source)||!to.inside(destination))return fail(INVALID_OPERATION,"Out-of-bounds GL clipping must preserve the original affine mapping; unsupported until exact clipping is integrated");
+        // Pixels outside the scissor or the destination are not written, nor are those whose source does not exist.
+        long left=Math.max(0,to.left()),bottom=Math.max(0,to.bottom()),right=Math.min(destination.width(),Math.max(to.x0,to.x1)),top=Math.min(destination.height(),Math.max(to.y0,to.y1));
         if(scissor!=null){
-            long right=(long)scissor.x()+Math.max(0,scissor.width()),top=(long)scissor.y()+Math.max(0,scissor.height());
-            if(scissor.width()<=0||scissor.height()<=0||right<=to.left()||top<=to.bottom()||scissor.x()>=Math.max(to.x0,to.x1)||scissor.y()>=Math.max(to.y0,to.y1))return null;
-            if(scissor.x()>to.left()||scissor.y()>to.bottom()||right<Math.max(to.x0,to.x1)||top<Math.max(to.y0,to.y1))
-                return fail(INVALID_OPERATION,"Partial scissor blit needs affine-preserving clipping; cannot submit the unclipped Vulkan transfer");
+            left=Math.max(left,scissor.x());bottom=Math.max(bottom,scissor.y());
+            right=Math.min(right,(long)scissor.x()+Math.max(0,scissor.width()));top=Math.min(top,(long)scissor.y()+Math.max(0,scissor.height()));
+        }
+        if(left>=right||bottom>=top)return null;
+        Rect clip=new Rect((int)left,(int)bottom,(int)right,(int)top);
+        if(!from.inside(source)||clip.width()!=to.width()||clip.height()!=to.height()){
+            if(!equalExtent||flipped)mode=Mode.RASTER; // Trimming a scaled blit would shift its sample positions.
+            else{
+                // Every pixel keeps its counterpart, so both rectangles shrink alike.
+                long dx=(long)from.left()-to.left(),dy=(long)from.bottom()-to.bottom();
+                left=Math.max(left,-dx);bottom=Math.max(bottom,-dy);right=Math.min(right,source.width()-dx);top=Math.min(top,source.height()-dy);
+                if(left>=right||bottom>=top)return null;
+                to=clip=new Rect((int)left,(int)bottom,(int)right,(int)top);
+                from=new Rect((int)(left+dx),(int)(bottom+dy),(int)(right+dx),(int)(top+dy));
+            }
         }
         // Device BLIT_SRC/BLIT_DST and linear-format features must be checked by
         // the recorder before calling describeBlit; plan never claims GPU support.
-        operations.add(new Transfer(mode,source,destination,aspect,from,to,filter));return null;
+        operations.add(new Transfer(mode,source,destination,aspect,from,to,filter,clip));return null;
     }
 }

@@ -37,6 +37,7 @@ public final class ImageBlitPlan {
                 selectedLayer(transfer.source())==selectedLayer(transfer.destination()) && transfer.from().overlaps(transfer.to()))
             return "Overlapping same-subresource transfer is not submitted";
         return switch (transfer.mode()) {
+            case RASTER -> throw new IllegalArgumentException("Drawn transfers are checked by RasterTransfer");
             case COPY -> source.samples()!=destination.samples() || sourceFormat!=destinationFormat || !equal || flipped ?
                     "Copy requires equal samples, identical formats, equal extents and no relative flip" : null;
             case RESOLVE -> source.samples()==VK_SAMPLE_COUNT_1_BIT || destination.samples()!=VK_SAMPLE_COUNT_1_BIT ||

@@ -26,14 +26,33 @@ public abstract class ImageUtil {
      */
     public static java.nio.ByteBuffer downloadSubresourceTightlyPacked(VulkanImage image, int mip, int baseLayer,
             int layerCount, int x, int y, int z, int width, int height, int depth) {
+        if (Integer.bitCount(image.aspect) != 1) throw new IllegalArgumentException("Packed read requires a single image aspect");
+        if (image.getCurrentLayout(mip) == VK_IMAGE_LAYOUT_UNDEFINED) throw new IllegalStateException("Cannot read undefined image contents");
+        return download(image, image.aspect, image.formatSize, mip, baseLayer, layerCount, x, y, z, width, height, depth);
+    }
+
+    /** Bytes of one texel in a copy of this aspect alone, which leaves a D24 texel its unused byte. */
+    public static int aspectBytes(int format, int aspect) {
+        return aspect == VK_IMAGE_ASPECT_STENCIL_BIT ? 1 : format == VK_FORMAT_D16_UNORM ? 2 : 4;
+    }
+
+    /** One layer (or 3D slice) of one aspect of a colour, depth or stencil image; zeros if nothing was ever written to it. The caller frees it. */
+    public static java.nio.ByteBuffer downloadAspect(VulkanImage image, int aspect, int mip, int layer, int x, int y, int z, int width, int height) {
+        int texel = aspect == VK_IMAGE_ASPECT_COLOR_BIT ? image.formatSize : aspectBytes(image.format, aspect);
+        if (image.getCurrentLayout(mip) == VK_IMAGE_LAYOUT_UNDEFINED)
+            return org.lwjgl.system.MemoryUtil.memCalloc(Math.multiplyExact(Math.multiplyExact(width, height), texel));
+        return download(image, aspect, texel, mip, layer, 1, x, y, z, width, height, 1);
+    }
+
+    private static java.nio.ByteBuffer download(VulkanImage image, int aspect, int texelBytes, int mip, int baseLayer,
+            int layerCount, int x, int y, int z, int width, int height, int depth) {
         image.description().requireHostTransfer();
-        if ((image.usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) == 0 || Integer.bitCount(image.aspect) != 1)
-            throw new IllegalArgumentException("Packed read requires transfer source usage and a single image aspect");
+        if ((image.usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) == 0)
+            throw new IllegalArgumentException("Packed read requires transfer source usage");
         ImageTransferPlan plan = new ImageTransferPlan(mip,baseLayer,layerCount,x,y,z,width,height,depth);
         plan.validate(image.description(),image.blockInfo);
-        int bytes = Math.toIntExact(plan.byteSize(image.formatSize,image.blockInfo));
+        int bytes = Math.toIntExact(plan.byteSize(texelBytes,image.blockInfo));
         int previous = image.getCurrentLayout(mip);
-        if (previous == VK_IMAGE_LAYOUT_UNDEFINED) throw new IllegalStateException("Cannot read undefined image contents");
         long buffer = 0, allocation = 0;
         CommandPool.CommandBuffer commands = null;
         boolean submitted = false, completed = false;
@@ -47,7 +66,7 @@ public abstract class ImageUtil {
             VkCommandBuffer handle = commands.getHandle();
             image.transitionImageLayout(stack,handle,mip,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
             VkBufferImageCopy.Buffer copy = VkBufferImageCopy.calloc(1,stack);
-            plan.describe(copy.get(0),image.aspect,0);
+            plan.describe(copy.get(0),aspect,0);
             vkCmdCopyImageToBuffer(handle,image.getId(),VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,buffer,copy);
             VkBufferMemoryBarrier.Buffer host = VkBufferMemoryBarrier.calloc(1,stack);
             host.sType$Default().srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT).dstAccessMask(VK_ACCESS_HOST_READ_BIT)
@@ -141,6 +160,10 @@ public abstract class ImageUtil {
                 transfer.source().image()!=source.getId() || transfer.destination().image()!=destination.getId())
             return "Transfer has stale or absent physical images";
         if (DeviceManager.physicalDevice==null || DeviceManager.vkDevice==null) return "Vulkan device is unavailable";
+        if (transfer.mode()==net.vulkanmod.integration.opengl.GlBlitPlan.Mode.RASTER) return RasterTransfer.limitation(transfer,source,destination);
+        // Transfer commands would copy the source's alpha over the constant one; drawing masks it.
+        if (destination.opaque && !source.opaque && transfer.aspect()==VK_IMAGE_ASPECT_COLOR_BIT
+                && RasterTransfer.limitation(transfer.drawn(),source,destination)==null) return "Destination has no alpha of its own";
         int sourceFeatures=0,destinationFeatures=0;
         if (transfer.mode()==net.vulkanmod.integration.opengl.GlBlitPlan.Mode.BLIT
                 || transfer.mode()==net.vulkanmod.integration.opengl.GlBlitPlan.Mode.RESOLVE_BLIT) {
@@ -165,6 +188,7 @@ public abstract class ImageUtil {
                                                VulkanImage source, VulkanImage destination) {
         String limitation=framebufferBlitLimitation(transfer,source,destination);
         if (limitation!=null) throw new IllegalArgumentException(limitation);
+        if (transfer.mode()==net.vulkanmod.integration.opengl.GlBlitPlan.Mode.RASTER) {RasterTransfer.blit(transfer,source,destination);return;}
         int sourceMip=transfer.source().mip(),destinationMip=transfer.destination().mip();
         int oldSource=source.getCurrentLayout(sourceMip),oldDestination=destination.getCurrentLayout(destinationMip);
         int restoreSource=oldSource==VK_IMAGE_LAYOUT_UNDEFINED?sampledLayout(source):oldSource;
@@ -187,6 +211,7 @@ public abstract class ImageUtil {
             ImageTransferPlan.visibility(before.get(0),true);
             vkCmdPipelineBarrier(handle,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,before,null,null);
             switch(transfer.mode()) {
+                case RASTER -> throw new IllegalStateException("Drawn above");
                 case COPY -> {
                     VkImageCopy.Buffer region=VkImageCopy.calloc(1,stack);
                     if (!transfer.describeCopy(region.get(0))) throw new IllegalStateException("Copy plan changed");
@@ -267,14 +292,14 @@ public abstract class ImageUtil {
         return ImageSubresourcePlan.restingLayout(image.aspect,image.usage);
     }
 
-    private static void submitChecked(MemoryStack stack, CommandPool.CommandBuffer commands) {
+    static void submitChecked(MemoryStack stack, CommandPool.CommandBuffer commands) {
         checkDepthResult(vkEndCommandBuffer(commands.getHandle()),"end image transfer");
         checkDepthResult(vkResetFences(DeviceManager.vkDevice,commands.getFence()),"reset image transfer fence");
         VkSubmitInfo submit = VkSubmitInfo.calloc(stack).sType$Default().pCommandBuffers(stack.pointers(commands.getHandle()));
         checkDepthResult(vkQueueSubmit(DeviceManager.getGraphicsQueue().vkQueue(),submit,commands.getFence()),"submit image transfer");
     }
 
-    private static void recycle(CommandPool.CommandBuffer commands) {
+    static void recycle(CommandPool.CommandBuffer commands) {
         if (commands == null) return;
         checkDepthResult(vkResetCommandBuffer(commands.getHandle(),0),"reset image transfer command buffer");
         commands.reset();
@@ -333,87 +358,6 @@ public abstract class ImageUtil {
                                      (data) -> VUtil.memcpy(data.getByteBuffer(0, (int) imageSize), ptr));
 
             MemoryManager.freeBuffer(pStagingBuffer.get(0), pStagingAllocation.get(0));
-        }
-    }
-
-    /**
-     * Synchronous depth-aspect-only copy. Caller must first submit all rendering that writes this image.
-     * Combined depth/stencil formats copy only the depth plane (D32 -> 4 bytes, D24 -> 4, D16 -> 2).
-     * Coordinates are Vulkan image coordinates, not GL coordinates. No renderer/pass is started here.
-     */
-    public static java.nio.ByteBuffer downloadDepthPixel(VulkanImage image, int x, int y) {
-        if (image == null || image.samples != VK_SAMPLE_COUNT_1_BIT || (image.aspect & VK_IMAGE_ASPECT_DEPTH_BIT) == 0)
-            throw new IllegalArgumentException("A real depth image is required");
-        if ((image.usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) == 0)
-            throw new IllegalStateException("Depth image lacks TRANSFER_SRC usage: " + image.name);
-        if (x < 0 || y < 0 || x >= image.width || y >= image.height)
-            throw new IndexOutOfBoundsException("Depth pixel is outside the image");
-        int bytes = switch (image.format) {
-            case VK_FORMAT_D32_SFLOAT, VK_FORMAT_D32_SFLOAT_S8_UINT, VK_FORMAT_D24_UNORM_S8_UINT -> 4;
-            case VK_FORMAT_D16_UNORM -> 2;
-            default -> throw new UnsupportedOperationException("Unsupported depth copy format: " + image.format);
-        };
-        int previousLayout = image.getCurrentLayout(0);
-        if (previousLayout == VK_IMAGE_LAYOUT_UNDEFINED)
-            throw new IllegalStateException("Cannot read undefined depth image contents");
-        long buffer = 0L;
-        long allocation = 0L;
-        CommandPool.CommandBuffer commands = null;
-        boolean submitted = false;
-        boolean completed = false;
-        try (MemoryStack stack = stackPush()) {
-            LongBuffer pBuffer = stack.mallocLong(1);
-            PointerBuffer pAllocation = stack.mallocPointer(1);
-            MemoryManager.getInstance().createBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, pBuffer, pAllocation);
-            buffer = pBuffer.get(0);
-            allocation = pAllocation.get(0);
-            commands = DeviceManager.getGraphicsQueue().beginCommands();
-            VkCommandBuffer commandBuffer = commands.getHandle();
-            // Combined depth/stencil layout transitions cover both aspects, while the copy covers DEPTH only.
-            image.transitionImageLayout(stack, commandBuffer, 0, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-            VkBufferImageCopy.Buffer region = VkBufferImageCopy.calloc(1, stack);
-            region.bufferOffset(0).bufferRowLength(0).bufferImageHeight(0);
-            region.imageSubresource().aspectMask(VK_IMAGE_ASPECT_DEPTH_BIT).mipLevel(0).baseArrayLayer(0).layerCount(1);
-            region.imageOffset().set(x, y, 0);
-            region.imageExtent().set(1, 1, 1);
-            vkCmdCopyImageToBuffer(commandBuffer, image.getId(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, region);
-            VkBufferMemoryBarrier.Buffer hostBarrier = VkBufferMemoryBarrier.calloc(1, stack);
-            hostBarrier.sType$Default().srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT).dstAccessMask(VK_ACCESS_HOST_READ_BIT)
-                    .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
-                    .buffer(buffer).offset(0).size(bytes);
-            vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
-                    0, null, hostBarrier, null);
-            image.transitionImageLayout(stack, commandBuffer, 0, previousLayout);
-            checkDepthResult(vkEndCommandBuffer(commandBuffer), "end depth copy command buffer");
-            checkDepthResult(vkResetFences(DeviceManager.vkDevice, commands.getFence()), "reset depth copy fence");
-            VkSubmitInfo submit = VkSubmitInfo.calloc(stack).sType$Default().pCommandBuffers(stack.pointers(commandBuffer));
-            checkDepthResult(vkQueueSubmit(DeviceManager.getGraphicsQueue().vkQueue(), submit, commands.getFence()),
-                    "submit depth copy");
-            submitted = true;
-            checkDepthResult(vkWaitForFences(DeviceManager.vkDevice, commands.getFence(), true, VUtil.UINT64_MAX),
-                    "wait depth copy fence");
-            completed = true;
-            PointerBuffer mapped = stack.mallocPointer(1);
-            checkDepthResult(org.lwjgl.util.vma.Vma.vmaMapMemory(net.vulkanmod.vulkan.Vulkan.getAllocator(), allocation, mapped),
-                    "map depth staging");
-            try {
-                java.nio.ByteBuffer result = java.nio.ByteBuffer.allocate(bytes).order(java.nio.ByteOrder.nativeOrder());
-                result.put(org.lwjgl.system.MemoryUtil.memByteBuffer(mapped.get(0), bytes)).flip();
-                return result;
-            } finally {
-                org.lwjgl.util.vma.Vma.vmaUnmapMemory(net.vulkanmod.vulkan.Vulkan.getAllocator(), allocation);
-            }
-        } finally {
-            // Never free a staging allocation or recycle a command buffer while a submitted copy may still use it.
-            // A failed fence wait is fatal; retain those resources for device teardown rather than use-after-free.
-            if (!submitted || completed) {
-                if (buffer != 0L) MemoryManager.freeBuffer(buffer, allocation);
-                if (commands != null) {
-                    vkResetCommandBuffer(commands.getHandle(), 0);
-                    commands.reset();
-                }
-            }
         }
     }
 

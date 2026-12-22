@@ -384,6 +384,21 @@ public final class Gl33Check extends ClassLoader {
         int marker=GlPrimitiveRestart.MARKER;int[] loops={5,6,7,marker,9,marker,3,4};var closed=new ArrayList<Integer>();
         GlPrimitiveRestart.emit(loops,loops.length,0,2,true,false,closed::add);
         check(closed.equals(List.of(5,6,6,7,7,5,3,4,4,3)) && GlPrimitiveRestart.outputCount(loops,loops.length,2)==10,"line loop restart: "+closed);
+        // Adjacency primitives: whole for a geometry shader, without their adjacent vertices otherwise.
+        record Adjacent(int mode,int count,List<Integer> whole,List<Integer> plain){}
+        for(var c:List.of(new Adjacent(0xA,9,List.of(0,1,2,3,4,5,6,7),List.of(1,2,5,6)),new Adjacent(0xB,5,List.of(0,1,2,3,1,2,3,4),List.of(1,2,2,3)),
+                new Adjacent(0xC,7,List.of(0,1,2,3,4,5),List.of(0,2,4)),new Adjacent(0xD,5,List.of(),List.of()),
+                new Adjacent(0xD,6,List.of(0,1,2,5,4,3),List.of(0,2,4)),
+                new Adjacent(0xD,10,List.of(0,1,2,6,4,3, 4,0,2,5,6,8, 4,2,6,9,8,7),List.of(0,2,4,4,2,6,4,6,8)))) {
+            for(boolean whole:new boolean[]{true,false}) {
+                var emitted=new ArrayList<Integer>();var expectedOrder=whole?c.whole:c.plain;
+                GlPrimitiveRestart.emit(null,c.count,0,c.mode,true,false,whole,emitted::add);
+                check(emitted.equals(expectedOrder)&&GlPrimitiveRestart.outputCount(null,c.count,c.mode,whole)==emitted.size(),"adjacency "+c+": "+emitted);
+            }
+            var rotated=new ArrayList<Integer>();int size=c.mode<0xC?2:3;
+            GlPrimitiveRestart.emit(null,c.count,0,c.mode,true,true,false,rotated::add);
+            for(int v=0;v<rotated.size();v++)check(rotated.get((int)GlPrimitiveRestart.unrotated(v,size)).equals(c.plain.get(v)),"rotated adjacency "+c+": "+rotated);
+        }
         System.out.println("Transform feedback bindings, errors and vertex order OK");
     }
 
@@ -447,6 +462,9 @@ public final class Gl33Check extends ClassLoader {
         storageBindings();
         feedbackState();
         net.vulkanmod.integration.opengl.shader.FeedbackShaderCheck.verify();
+        net.vulkanmod.integration.opengl.shader.GeometryShaderCheck.verify();
+        net.vulkanmod.integration.opengl.shader.GlslFormsCheck.verify();
+        PixelPathCheck.verify();
         if (args.length > 0) {
             dh(args[0], baseline(debugSites), now);
             net.vulkanmod.integration.opengl.shader.DhShaderCheck.verify(args[0]);

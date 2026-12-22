@@ -268,7 +268,7 @@ public class GraphicsPipeline extends Pipeline {
             dynamicStates.sType(VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO);
 
             dynamicStates.pDynamicStates(stack.ints(net.vulkanmod.integration.opengl.GlSmallStateDescription.dynamicStates(
-                    topology == VK_PRIMITIVE_TOPOLOGY_LINE_LIST || polygonMode == VK_POLYGON_MODE_LINE)));
+                    topology == VK_PRIMITIVE_TOPOLOGY_LINE_LIST || geomShaderModule != 0 || polygonMode == VK_POLYGON_MODE_LINE)));
 
             VkGraphicsPipelineCreateInfo.Buffer pipelineInfo = VkGraphicsPipelineCreateInfo.calloc(1, stack);
             pipelineInfo.sType(VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO);

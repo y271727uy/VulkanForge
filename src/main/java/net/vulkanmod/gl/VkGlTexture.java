@@ -27,6 +27,9 @@ public class VkGlTexture {
     private static VkGlTexture boundTexture;
     private final GlTextureObjectState objectState = new GlTextureObjectState(VkGlTexture::compatError);
     private boolean genericParameters;
+    private boolean legacyParameters;
+    /** What the channels of storage allocated by the general path hold; null for storage of the MC path or of others. */
+    private net.vulkanmod.integration.opengl.GlTextureFormats.Format storage;
     private int allocatedLevels;
     private static void drawResourceChanged(){net.vulkanmod.integration.opengl.GlDrawStateVersion.resourceChanged();}
     private static void compatError(int code) { VRenderSystem.getCompatState().errors().record(code); }
@@ -171,6 +174,11 @@ public class VkGlTexture {
         if (checkParams(level, width, height))
             return;
 
+        if (!legacyImage(internalFormat, format, type, pixels != 0L)) {
+            boundTexture.generalImage(() -> texImage(target, level, internalFormat, width, height, 1, border, format, type, pixels, 2));
+            return;
+        }
+
         boundTexture.updateParams(level, width, height, internalFormat, type);
         boundTexture.allocateIfNeeded();
 
@@ -184,12 +192,45 @@ public class VkGlTexture {
         if (checkParams(level, width, height))
             return;
 
+        if (!legacyImage(internalFormat, format, type, pixels != null)) {
+            boundTexture.generalImage(() -> texImage(target, level, internalFormat, width, height, 1, border, format, type, pixels, 2));
+            return;
+        }
+
         boundTexture.updateParams(level, width, height, internalFormat, type);
         boundTexture.allocateIfNeeded();
 
         VTextureSelector.bindTexture(vulkanmod$activeTextureIndex(), boundTexture.vulkanImage);
 
         texSubImage2D(target, level, 0, 0, width, height, format, type, pixels);
+    }
+
+    /** Whether the MC upload path stores this image, and any pixels given for it, as GL would. */
+    private static boolean legacyImage(int internal,int format,int type,boolean pixels) {
+        if(boundTexture==null)return true;
+        if(internal==GL11.GL_RGB)return false; // the MC path would leave the stored alpha to whoever draws to it
+        try {
+            int storage=GlUtil.vulkanFormat(internal,type);
+            return !pixels&&VkGlBuffer.getPixelUnpackBufferBound()==null||internal==GL30.GL_BGRA||legacyPixels(storage,format,type);
+        } catch(IllegalArgumentException|IllegalStateException unknown) {return false;}
+    }
+    private static boolean legacyPixels(int storage,int format,int type) {
+        return switch(storage) {
+            case VK_FORMAT_R8G8B8A8_UNORM -> switch(format) {
+                case GL11.GL_RGBA -> type==GL11.GL_UNSIGNED_BYTE||type==GL30.GL_UNSIGNED_INT_8_8_8_8_REV;
+                case GL30.GL_BGRA -> type==GL30.GL_UNSIGNED_INT_8_8_8_8;
+                case GL11.GL_RGB,GL30.GL_RG,GL11.GL_LUMINANCE_ALPHA,GL11.GL_LUMINANCE -> type==GL11.GL_UNSIGNED_BYTE;
+                default -> false;
+            };
+            case VK_FORMAT_R8_UNORM -> (format==GL11.GL_RED||format==GL11.GL_LUMINANCE)&&type==GL11.GL_UNSIGNED_BYTE;
+            case VK_FORMAT_B8G8R8A8_UNORM -> format==GL30.GL_BGRA&&(type==GL11.GL_UNSIGNED_BYTE||type==GL30.GL_UNSIGNED_INT_8_8_8_8_REV);
+            default -> false;
+        };
+    }
+    /** Runs a general-path definition of this texture, then gives the image the sampler MC draws use. */
+    private void generalImage(Runnable definition) {
+        definition.run();
+        if(vulkanImage!=null)updateSampler();
     }
 
     /** Uploads a tightly packed full image without inheriting ambient GL_UNPACK skips/row length. */
@@ -251,6 +292,11 @@ public class VkGlTexture {
         if (width == 0 || height == 0)
             return;
 
+        if (boundTexture != null && boundTexture.vulkanImage != null && !(boundTexture.storage == null && legacyPixels(boundTexture.vulkanImage.format, format, type))) {
+            if (pixels != 0L || VkGlBuffer.getPixelUnpackBufferBound() != null) texSubImage(target, level, xOffset, yOffset, 0, width, height, 1, format, type, pixels, 2);
+            return;
+        }
+
         VkGlBuffer glBuffer = VkGlBuffer.getPixelUnpackBufferBound();
         UploadPixels src;
         if (glBuffer != null) {
@@ -294,6 +340,12 @@ public class VkGlTexture {
         if (width == 0 || height == 0)
             return;
 
+        if (boundTexture != null && boundTexture.vulkanImage != null && !(boundTexture.storage == null && legacyPixels(boundTexture.vulkanImage.format, format, type))) {
+            if (pixels != null) texSubImage(target, level, xOffset, yOffset, 0, width, height, 1, format, type, pixels, 2);
+            else if (VkGlBuffer.getPixelUnpackBufferBound() != null) texSubImage(target, level, xOffset, yOffset, 0, width, height, 1, format, type, 0L, 2);
+            return;
+        }
+
         VkGlBuffer glBuffer = VkGlBuffer.getPixelUnpackBufferBound();
         UploadPixels src;
         if (glBuffer != null) {
@@ -317,6 +369,8 @@ public class VkGlTexture {
         if (boundTexture == null)
             return;
 
+        boundTexture.legacyParameters = true;
+        if (boundTexture.genericParameters) boundTexture.objectState.parameter(pName, param);
         switch (pName) {
             case GL30.GL_TEXTURE_MAX_LEVEL -> boundTexture.setMaxLevel(param);
             case GL30.GL_TEXTURE_MAX_LOD -> boundTexture.setMaxLod(param);
@@ -416,18 +470,7 @@ public class VkGlTexture {
     }
 
     public static void copyTexSubImage2D(int target, int level, int xOffset, int yOffset, int x, int y, int width, int height) {
-        if (target != GL11.GL_TEXTURE_2D) { compatError(0x500); return; }
-
-        if (boundTexture == null || boundTexture.vulkanImage == null || width == 0 || height == 0) {
-            return;
-        }
-
-        VulkanImage srcImage = VkGlFramebuffer.getReadColorAttachment();
-        if (srcImage == null) {
-            throw new IllegalStateException("No framebuffer color attachment is available for glCopyTexSubImage2D");
-        }
-
-        ImageUtil.copyImage(srcImage, boundTexture.vulkanImage, 0, level, xOffset, yOffset, x, y, width, height);
+        copyTexSubImage(target, level, xOffset, yOffset, 0, x, y, width, height, 2);
     }
 
     public static void setVulkanImage(int id, VulkanImage vulkanImage) {
@@ -493,9 +536,10 @@ public class VkGlTexture {
         }
 
         if (level == 0) {
+            this.storage = null;
             int vkFormat = GlUtil.vulkanFormat(internalFormat, type);
 
-            if (this.vulkanImage == null || this.width != width || this.height != height || vkFormat != vulkanImage.format) {
+            if (this.vulkanImage == null || this.width != width || this.height != height || vkFormat != vulkanImage.format || vulkanImage.opaque) {
                 this.width = width;
                 this.height = height;
                 this.vkFormat = vkFormat;
@@ -543,6 +587,7 @@ public class VkGlTexture {
 
         boolean retireOldImage = !this.borrowedImage;
         this.borrowedImage = false;
+        this.storage = null;
         this.vulkanImage = newImage;
         drawResourceChanged();
         VkGlFramebuffer.onImageReplaced(oldImage, newImage, retireOldImage);
@@ -769,6 +814,7 @@ public class VkGlTexture {
         VulkanImage oldImage = this.vulkanImage;
         boolean retireOldImage = !this.borrowedImage;
         this.borrowedImage = borrowed || (this.borrowedImage && oldImage == vulkanImage);
+        if (oldImage != vulkanImage) this.storage = null;
         this.vulkanImage = vulkanImage;
         drawResourceChanged();
         this.width = vulkanImage.width;
@@ -792,16 +838,54 @@ public class VkGlTexture {
     private static int viewType(int target) {
         return switch(target) { case 0x0DE0->VK_IMAGE_VIEW_TYPE_1D;case 0x806F->VK_IMAGE_VIEW_TYPE_3D;case 0x8C1A,0x9102->VK_IMAGE_VIEW_TYPE_2D_ARRAY;case 0x8C18->VK_IMAGE_VIEW_TYPE_1D_ARRAY;case 0x8513->VK_IMAGE_VIEW_TYPE_CUBE;default->VK_IMAGE_VIEW_TYPE_2D;};
     }
+    private static final java.util.concurrent.ConcurrentHashMap<Integer,Boolean> COLOR_ATTACHMENTS=new java.util.concurrent.ConcurrentHashMap<>();
+    /** Whether the device renders to a colour format; textures of the others can only be sampled. */
+    private static boolean colorAttachment(int format) {
+        if(net.vulkanmod.vulkan.device.DeviceManager.physicalDevice==null)return true;
+        return COLOR_ATTACHMENTS.computeIfAbsent(format,f->{
+            try(var stack=org.lwjgl.system.MemoryStack.stackPush()) {
+                var properties=org.lwjgl.vulkan.VkFormatProperties.calloc(stack);
+                vkGetPhysicalDeviceFormatProperties(net.vulkanmod.vulkan.device.DeviceManager.physicalDevice,f,properties);
+                return (properties.optimalTilingFeatures()&VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT)!=0;
+            }
+        });
+    }
     private static int imageUsage(int format) {
         int usage=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-        if(net.vulkanmod.vulkan.texture.GlCompressedFormats.forVk(format)==null)
-            usage|=VulkanImage.isDepthOrStencilFormat(format)?VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT:VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        if(net.vulkanmod.vulkan.texture.GlCompressedFormats.forVk(format)==null) {
+            if(VulkanImage.isDepthOrStencilFormat(format))usage|=VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+            else if(colorAttachment(format))usage|=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        }
         return usage;
+    }
+    /** The Vulkan format to store a colour format in: a renderable candidate if there is one; 0 if the device has none. */
+    static int selectStorage(net.vulkanmod.integration.opengl.GlTextureFormats.Format format,int viewType) {
+        int sampled=0;
+        for(int candidate:format.candidates()) {
+            if(!VulkanImage.isFormatSupported(candidate,viewType,imageUsage(candidate),1,1,1,viewType==VK_IMAGE_VIEW_TYPE_CUBE?6:1,1))continue;
+            if(colorAttachment(candidate))return candidate;
+            if(sampled==0)sampled=candidate;
+        }
+        return sampled;
+    }
+    /** Vulkan format of a texture image of {@code internal}; 0 when it is no (or no supported) internal format. */
+    private static int storageFormat(net.vulkanmod.integration.opengl.GlTextureFormats.Format format,int internal,int target) {
+        if(format==null)return 0;
+        if(!format.depth())return selectStorage(format,viewType(target));
+        try{return VkGlRenderbuffer.storageFormat(internal);}catch(IllegalArgumentException|IllegalStateException unsupported){return 0;}
     }
     /** True when sampling needs no component remapping, so the image's default view is equivalent. */
     public boolean hasIdentitySwizzle() {
-        int[] s=swizzle();
+        int[] s=effectiveSwizzle();
         return s[0]==0x1903&&s[1]==0x1904&&s[2]==0x1905&&s[3]==0x1906;
+    }
+    /** The GL swizzle applied after the one that makes the storage look like the internal format. */
+    private int[] effectiveSwizzle() {
+        int[] s=swizzle(),stored=storage==null?null:storage.swizzle();
+        if(stored==null)return s;
+        int[] result=s.clone();
+        for(int i=0;i<4;i++)if(s[i]>=0x1903&&s[i]<=0x1906)result[i]=stored[s[i]-0x1903];
+        return result;
     }
     /** First sampled mip level of {@link #getSampledView()}. */
     public int sampledBaseLevel() { return genericParameters?baseLevel():0; }
@@ -816,7 +900,7 @@ public class VkGlTexture {
         int base=genericParameters?baseLevel():0;
         int last=genericParameters?Math.min(maxLevel(),vulkanImage.mipLevels-1):vulkanImage.mipLevels-1;
         if(base>last){compatError(0x502);return 0;}
-        int[] s=swizzle();
+        int[] s=effectiveSwizzle();
         try {return vulkanImage.getSubresourceView(vulkanImage.viewType,VulkanImage.isDepthOrStencilFormat(vulkanImage.format)?VK_IMAGE_ASPECT_DEPTH_BIT:vulkanImage.aspect,base,last-base+1,0,vulkanImage.arrayLayers,
                 vkSwizzle(s[0]),vkSwizzle(s[1]),vkSwizzle(s[2]),vkSwizzle(s[3]));}
         catch(IllegalArgumentException failure){compatError(0x502);return 0;}
@@ -824,82 +908,37 @@ public class VkGlTexture {
     private static int vkSwizzle(int value) {
         return switch(value){case 0->VK_COMPONENT_SWIZZLE_ZERO;case 1->VK_COMPONENT_SWIZZLE_ONE;case 0x1903->VK_COMPONENT_SWIZZLE_R;case 0x1904->VK_COMPONENT_SWIZZLE_G;case 0x1905->VK_COMPONENT_SWIZZLE_B;case 0x1906->VK_COMPONENT_SWIZZLE_A;default->VK_COMPONENT_SWIZZLE_IDENTITY;};
     }
-    private static int genericFormat(int internal,int format,int type) {
-        // Only byte-exact transfers are accepted. Unsupported conversion is rejected, never reinterpreted.
-        // 8-bit RGBA channel orders (BGRA, UNSIGNED_INT_8_8_8_8[_REV]) are reordered byte-exactly by reorderRgba.
-        if(rgbaTransfer(format,type)&&(internal==0x1908||internal==0x8058||internal==0x8C43)){format=0x1908;type=0x1401;}
-        if(type==0x1401) return switch(internal) {
-            case 0x1908,0x8058 -> format==0x1908?VK_FORMAT_R8G8B8A8_UNORM:0;
-            case 0x1907,0x8051 -> format==0x1907?VK_FORMAT_R8G8B8_UNORM:0;
-            case 0x1903,0x8229 -> format==0x1903?VK_FORMAT_R8_UNORM:0;
-            case 0x8227,0x822B -> format==0x8227?VK_FORMAT_R8G8_UNORM:0;
-            case 0x8C43 -> format==0x1908?VK_FORMAT_R8G8B8A8_SRGB:0;
-            case 0x8D7C -> format==0x8D99?VK_FORMAT_R8G8B8A8_UINT:0;
-            default -> 0;
-        };
-        if(type==0x1406) return switch(internal) {
-            case 0x8814 -> format==0x1908?VK_FORMAT_R32G32B32A32_SFLOAT:0;
-            case 0x822E -> format==0x1903?VK_FORMAT_R32_SFLOAT:0;
-            case 0x8230 -> format==0x8227?VK_FORMAT_R32G32_SFLOAT:0;
-            case 0x8CAC -> format==0x1902?VK_FORMAT_D32_SFLOAT:0;
-            default -> 0;
-        };
-        if(type==0x1403&&internal==0x81A5&&format==0x1902)return VK_FORMAT_D16_UNORM;
-        if(type==0x1405) return switch(internal) {
-            case 0x8D70 -> format==0x8D99?VK_FORMAT_R32G32B32A32_UINT:0;
-            case 0x8236 -> format==0x8D94?VK_FORMAT_R32_UINT:0;
-            default->0;
-        };
-        if(type==0x1404) return switch(internal) {
-            case 0x8D82 -> format==0x8D99?VK_FORMAT_R32G32B32A32_SINT:0;
-            case 0x8235 -> format==0x8D94?VK_FORMAT_R32_SINT:0;
-            default->0;
-        };
-        return 0;
+    /** What the stored channels hold: R, G, B, A in order for storage that the MC path allocated. */
+    private int[] storedChannels() {
+        if(storage!=null)return storage.channels();
+        var level=objectState.level(getTarget()==0x8513?GlTextureObjectState.POSITIVE_X:getTarget(),0);
+        var format=level==null?null:net.vulkanmod.integration.opengl.GlTextureFormats.of(level.internalFormat());
+        return new int[]{0,1,2,format!=null&&(format.base()==net.vulkanmod.integration.opengl.GlTextureFormats.RGB||format.base()==0x1909)?-1:3};
     }
-    private static boolean rgbaTransfer(int format,int type) {
-        return (format==0x1908||format==0x80E1)&&(type==0x1401||type==0x8035||type==0x8367);
-    }
-    /** Client byte index holding R,G,B,A for an 8-bit RGBA-family transfer; null when memory order is already RGBA. */
-    private static int[] rgbaOrder(int format,int type) {
-        if(format==0x1908) return type==0x8035?new int[]{3,2,1,0}:null;          // 8_8_8_8 packs R high: bytes A,B,G,R
-        if(format==0x80E1) return type==0x8035?new int[]{1,2,3,0}:new int[]{2,1,0,3}; // 8_8_8_8: A,R,G,B; UB/_REV: B,G,R,A
-        return null;
-    }
-    /** In place: client order -> RGBA (upload), or RGBA -> client order (readback). Little-endian host, as LWJGL. */
-    private static void reorderRgba(ByteBuffer pixels,int format,int type,boolean toClient) {
-        int[] order=pixels==null||!rgbaTransfer(format,type)?null:rgbaOrder(format,type);
-        if(order==null)return;
-        long base=MemoryUtil.memAddress(pixels);int count=pixels.remaining()/4;byte[] px=new byte[4];
-        for(int i=0;i<count;i++) {
-            long p=base+i*4L;
-            for(int k=0;k<4;k++)px[k]=MemoryUtil.memGetByte(p+k);
-            for(int k=0;k<4;k++) {
-                if(toClient)MemoryUtil.memPutByte(p+order[k],px[k]);
-                else MemoryUtil.memPutByte(p+k,px[order[k]]);
-            }
-        }
-    }
-    private static int pixelBytes(int format,int type) {
-        if(type==0x8035||type==0x8367) return format==0x1908||format==0x80E1?4:0;
-        int components=switch(format){case 0x1903,0x1902,0x8D94->1;case 0x8227,0x8228->2;case 0x1907,0x8D98->3;case 0x1908,0x80E1,0x8D99->4;default->0;};
-        int bytes=switch(type){case 0x1400,0x1401->1;case 0x1402,0x1403,0x140B->2;case 0x1404,0x1405,0x1406->4;default->0;};
-        return components*bytes;
+    private static int pixelBytes(int format,int type) {return net.vulkanmod.integration.opengl.GlPixelTransfer.uploadBytes(format,type);}
+    /** Records the GL error, if any, for client pixels given to an image of {@code format}. */
+    private static boolean uploadable(int format,int type,int texels) {
+        boolean depth=VulkanImage.isDepthOrStencilFormat(texels);
+        int wrong=net.vulkanmod.integration.opengl.GlPixelTransfer.uploadError(format,type,depth,!depth&&net.vulkanmod.integration.opengl.GlPixelTransfer.integerTexels(texels));
+        if(wrong!=0)compatError(wrong);
+        return wrong==0;
     }
     private static void texImageAfterCompletion(int target,int level,int internal,int w,int h,int d,int border,int format,int type,long pixels,int dims) {
         VkGlTexture t=editable(target);if(t==null)return;
         if(!t.objectState.validateImage(target,level,w,h,d,border,dims))return;
-        int vk=genericFormat(internal,format,type);
-        if(vk==0){compatError(0x500);return;}
+        var wanted=net.vulkanmod.integration.opengl.GlTextureFormats.of(internal);
+        int vk=storageFormat(wanted,internal,t.getTarget());
+        if(vk==0){compatError(wanted==null?0x501:0x500);return;}
+        if(!uploadable(format,type,vk))return;
         ByteBuffer packed=packPixels(w,h,d,format,type,pixels,true);
         if(packed==null&&pixels!=0)return;
-        reorderRgba(packed,format,type,false);
         if(packed==null&&VkGlBuffer.getPixelUnpackBufferBound()!=null)return;
         try {
-            if(!t.allocateGeneric(target,level,w,h,d,vk))return;
-            if(packed!=null)t.uploadGeneric(target,level,0,0,0,w,h,d,packed);
+            if(!t.allocateGeneric(target,level,w,h,d,vk,wanted.opaque(vk)))return;
+            t.storage=wanted;
+            if(packed!=null)t.uploadPixels(target,level,0,0,0,w,h,d,format,type,packed);
             t.objectState.define(target,level,new GlTextureObjectState.Level(w,h,d,internal,false,0));
-            t.genericParameters=true;
+            t.takeParameters();
         } finally {MemoryUtil.memFree(packed);}
     }
     public static void texImage(int target,int level,int internal,int w,int h,int d,int border,int format,int type,ByteBuffer pixels,int dims) {
@@ -940,7 +979,8 @@ public class VkGlTexture {
         for(int z=0;z<d;z++)for(int y=0;y<h;y++)MemoryUtil.memCopy(start+z*image+y*row,MemoryUtil.memAddress(out)+((long)z*h+y)*w*bytes,(long)w*bytes);
         return out;
     }
-    private boolean allocateGeneric(int target,int level,int w,int h,int d,int format) {
+    /** {@code opaque}: see VulkanImage.opaque. */
+    private boolean allocateGeneric(int target,int level,int w,int h,int d,int format,boolean opaque) {
         if(w==0||h==0||d==0)return true;
         boolean rowLayers=GlTextureObjectState.layersInRows(getTarget());
         long bw=(long)w<<level,bh=getTarget()==GlTextureObjectState.TEXTURE_1D||rowLayers?1:(long)h<<level,bd=getTarget()==0x806F?(long)d<<level:d;
@@ -951,12 +991,15 @@ public class VkGlTexture {
         int usage=imageUsage(format);
         if(!VulkanImage.isFormatSupported(format,viewType(getTarget()),usage,(int)bw,(int)bh,depth,layers,levels)){compatError(0x501);return false;}
         VulkanImage old=vulkanImage;
-        if(old!=null&&old.width==(int)bw&&old.height==(int)bh&&old.depth==depth&&old.arrayLayers==layers&&old.format==format&&old.mipLevels>=levels)return true;
+        if(old!=null&&level!=0)opaque=old.opaque;
+        if(old!=null&&old.opaque==opaque&&old.width==(int)bw&&old.height==(int)bh&&old.depth==depth&&old.arrayLayers==layers&&old.format==format&&old.mipLevels>=levels)return true;
         if(old!=null&&!borrowedImage&&(old.width!=(int)bw||old.height!=(int)bh||old.depth!=depth||old.arrayLayers!=layers||old.format!=format)&&level!=0){compatError(0x502);return false;}
         VulkanImage replacement=new VulkanImage.Builder((int)bw,(int)bh).setDepth(depth).setArrayLayers(layers).setMipLevels(levels)
                 .setFormat(format).setViewType(viewType(getTarget())).setUsage(usage).setName("GlTexture "+id).createVulkanImage();
+        replacement.opaque=opaque;
         try {
-            if(old!=null&&old.width==replacement.width&&old.height==replacement.height&&old.depth==replacement.depth&&old.format==replacement.format&&old.arrayLayers==replacement.arrayLayers) {
+            if(opaque)ImageUtil.clearToOpaqueBlack(replacement);
+            if(old!=null&&old.opaque==opaque&&old.width==replacement.width&&old.height==replacement.height&&old.depth==replacement.depth&&old.format==replacement.format&&old.arrayLayers==replacement.arrayLayers) {
                 for(int m=0;m<Math.min(old.mipLevels,replacement.mipLevels);m++) {
                     int face=getTarget()==0x8513?GlTextureObjectState.POSITIVE_X:getTarget();
                     if(objectState.level(face,m)==null||old.getCurrentLayout(m)==VK_IMAGE_LAYOUT_UNDEFINED)continue;
@@ -974,18 +1017,50 @@ public class VkGlTexture {
         if(getTarget()==GL11.GL_TEXTURE_2D)VTextureSelector.bindTexture(vulkanmod$activeTextureIndex(),replacement);
         return true;
     }
+    /** Sampler parameters set through the MC path keep applying once the general path owns the texture. */
+    private void takeParameters() {
+        if(!genericParameters&&legacyParameters)objectState.sampler(samplerParameters());
+        genericParameters=true;
+    }
+    /** Tightly packed client pixels, converted to the texels of the image. */
+    private void uploadPixels(int target,int level,int x,int y,int z,int w,int h,int d,int format,int type,ByteBuffer packed) {
+        int count=Math.multiplyExact(Math.multiplyExact(w,h),d);
+        if(count==0)return;
+        packed.order(java.nio.ByteOrder.nativeOrder());
+        if(!VulkanImage.isDepthOrStencilFormat(vulkanImage.format)) {
+            ByteBuffer texels=MemoryUtil.memAlloc(Math.multiplyExact(count,vulkanImage.formatSize));
+            try {
+                net.vulkanmod.integration.opengl.GlPixelTransfer.upload(packed,count,format,type,texels,vulkanImage.format,storedChannels());
+                uploadGeneric(target,level,x,y,z,w,h,d,texels);
+            } finally {MemoryUtil.memFree(texels);}
+            return;
+        }
+        for(int aspect:new int[]{VK_IMAGE_ASPECT_DEPTH_BIT,VK_IMAGE_ASPECT_STENCIL_BIT}) {
+            boolean stencil=aspect==VK_IMAGE_ASPECT_STENCIL_BIT;
+            if((vulkanImage.aspect&aspect)==0||stencil&&format!=0x84F9)continue;
+            int bytes=ImageUtil.aspectBytes(vulkanImage.format,aspect);
+            ByteBuffer texels=MemoryUtil.memAlloc(Math.multiplyExact(count,bytes));
+            try {
+                net.vulkanmod.integration.opengl.GlPixelTransfer.uploadDepth(packed,count,format,type,texels,vulkanImage.format,stencil);
+                uploadGeneric(aspect,bytes,target,level,x,y,z,w,h,d,texels);
+            } finally {MemoryUtil.memFree(texels);}
+        }
+    }
     private void uploadGeneric(int target,int level,int x,int y,int z,int w,int h,int d,ByteBuffer packed) {
+        uploadGeneric(vulkanImage.aspect,vulkanImage.formatSize,target,level,x,y,z,w,h,d,packed);
+    }
+    private void uploadGeneric(int aspect,int texelBytes,int target,int level,int x,int y,int z,int w,int h,int d,ByteBuffer packed) {
         if(w==0||h==0||d==0)return;
         if(GlTextureObjectState.layersInRows(getTarget())) {
             // Rows are layers: h layers of w texels each have exactly the tightly packed row layout.
-            vulkanImage.uploadSubresourceTightlyPacked(level,y,h,x,0,0,w,1,1,packed);
+            vulkanImage.uploadSubresourceTightlyPacked(aspect,texelBytes,level,y,h,x,0,0,w,1,1,packed);
             SpriteUpdateUtil.addTransitionedLayout(vulkanImage);
             drawResourceChanged();
             return;
         }
         int layer=GlTextureObjectState.cubeFace(target)?GlTextureObjectState.face(target):getTarget()==0x8C1A?z:0;
         int count=getTarget()==0x8C1A?d:1;
-        vulkanImage.uploadSubresourceTightlyPacked(level,layer,count,x,y,getTarget()==0x806F?z:0,w,h,getTarget()==0x806F?d:1,packed);
+        vulkanImage.uploadSubresourceTightlyPacked(aspect,texelBytes,level,layer,count,x,y,getTarget()==0x806F?z:0,w,h,getTarget()==0x806F?d:1,packed);
         SpriteUpdateUtil.addTransitionedLayout(vulkanImage);
         drawResourceChanged();
     }
@@ -995,10 +1070,10 @@ public class VkGlTexture {
         if(!t.objectState.subImage(target,level,x,y,z,w,h,d))return;
         var description=t.objectState.level(target,level);
         if(w==0||h==0||d==0)return;
-        if(t.vulkanImage==null||description.compressed()||genericFormat(description.internalFormat(),format,type)!=t.vulkanImage.format){compatError(0x502);return;}
+        if(t.vulkanImage==null||description.compressed()){compatError(0x502);return;}
+        if(!uploadable(format,type,t.vulkanImage.format))return;
         ByteBuffer packed=packPixels(w,h,d,format,type,pixels,false);if(packed==null)return;
-        reorderRgba(packed,format,type,false);
-        try{t.uploadGeneric(target,level,x,y,z,w,h,d,packed);}finally{MemoryUtil.memFree(packed);}
+        try{t.uploadPixels(target,level,x,y,z,w,h,d,format,type,packed);}finally{MemoryUtil.memFree(packed);}
     }
     public static void texSubImage(int target,int level,int x,int y,int z,int w,int h,int d,int format,int type,ByteBuffer pixels,int dims) {
         if(VkGlBuffer.getPixelUnpackBufferBound()!=null){compatError(0x502);return;}
@@ -1011,15 +1086,9 @@ public class VkGlTexture {
         VkGlTexture t=editable(target);if(t==null)return;
         if(!GlTextureObjectState.imageTarget(target,dims)){compatError(0x500);return;}
         if(!t.objectState.subImage(target,level,xOffset,yOffset,zOffset,w,h,1))return;
-        ReadSource source=readSource();
-        if(source==null||t.vulkanImage==null){if(source!=null)compatError(0x502);return;}
-        if(x<0||y<0||w>source.width-x||h>source.height-y||source.image.format!=t.vulkanImage.format){compatError(0x502);return;}
-        if(GlTextureObjectState.layersInRows(target)) {
-            for(int row=0;row<h;row++)copyRegion(source,x,y+row,t.vulkanImage,level,yOffset+row,xOffset,0,0,w,1);
-            return;
-        }
-        int layer=GlTextureObjectState.cubeFace(target)?GlTextureObjectState.face(target):target==0x8C1A?zOffset:0;
-        copyRegion(source,x,y,t.vulkanImage,level,layer,xOffset,yOffset,target==0x806F?zOffset:0,w,h);
+        if(t.vulkanImage==null||t.objectState.level(target,level).compressed()){compatError(0x502);return;}
+        ReadSource source=readSource(t.vulkanImage.format);
+        if(source!=null)t.copyFrom(source,target,level,xOffset,yOffset,zOffset,x,y,w,h);
     }
 
     public static void textureParameter(int target,int pname,float value) {
@@ -1083,12 +1152,15 @@ public class VkGlTexture {
         if(!family){compatError(0x500);return;}
         if(level<0||level>30||w<0||h<0||d<0||border!=0){compatError(0x501);return;}
         if(pixelBytes(format,type)==0){compatError(0x500);return;}
-        int vk=genericFormat(internal,format,type);
-        if(vk==0){compatError(0x500);return;}
+        var wanted=net.vulkanmod.integration.opengl.GlTextureFormats.of(internal);
+        int vk=storageFormat(wanted,internal,base);
+        if(wanted==null||wanted.depth()&&vk==0){compatError(wanted==null?0x501:0x500);return;}
+        if(vk!=0&&!uploadable(format,type,vk))return;
         boolean rows=GlTextureObjectState.layersInRows(base);
         long bw=(long)w<<level,bh=base==0x0DE0||rows?1:(long)h<<level,bd=base==0x806F?(long)d<<level:1;
         int layers=base==0x8513?6:base==0x8C1A?d:rows?h:1;
         boolean fits=(base!=0x84F5||level==0)&&(base!=0x8513||w==h);
+        fits&=vk!=0;
         if(fits&&w!=0&&h!=0&&d!=0)fits=bw<=Integer.MAX_VALUE&&bh<=Integer.MAX_VALUE&&bd<=Integer.MAX_VALUE
                 &&VulkanImage.isFormatSupported(vk,viewType(base),imageUsage(vk),(int)bw,(int)bh,(int)bd,layers,level+1);
         PROXIES.computeIfAbsent(target,k->new java.util.HashMap<>())
@@ -1153,18 +1225,18 @@ public class VkGlTexture {
         if(pname==0x86A0){if(l==null||!l.compressed()){compatError(0x502);return null;}return l.byteSize();}
         // Per-component sizes come from the actual Vulkan storage, never source upload format.
         int vk=t.vulkanImage==null?0:t.vulkanImage.format;
-        int component=switch(vk){case VK_FORMAT_R8_UNORM,VK_FORMAT_R8G8_UNORM,VK_FORMAT_R8G8B8_UNORM,VK_FORMAT_R8G8B8A8_UNORM,VK_FORMAT_R8G8B8A8_SRGB,VK_FORMAT_R8G8B8A8_UINT->8;
-            case VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32G32_SFLOAT,VK_FORMAT_R32G32B32A32_SFLOAT,VK_FORMAT_R32_UINT,VK_FORMAT_R32_SINT,VK_FORMAT_R32G32B32A32_UINT,VK_FORMAT_R32G32B32A32_SINT->32;default->0;};
-        int channels=switch(vk){case VK_FORMAT_R8_UNORM,VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32_UINT,VK_FORMAT_R32_SINT->1;case VK_FORMAT_R8G8_UNORM,VK_FORMAT_R32G32_SFLOAT->2;case VK_FORMAT_R8G8B8_UNORM->3;default->4;};
-        if(pname>=0x805C&&pname<=0x805F)return l==null||pname-0x805C>=channels?0:component;
-        if(pname==0x884A)return l==null?0:vk==VK_FORMAT_D16_UNORM?16:vk==VK_FORMAT_D32_SFLOAT?32:0;
-        if(pname==0x88F1)return 0;
-        if(pname>=0x8C10&&pname<=0x8C13){
-            if(l==null||pname-0x8C10>=channels)return 0;
-            return switch(vk){case VK_FORMAT_R8G8B8A8_UINT,VK_FORMAT_R32G32B32A32_UINT,VK_FORMAT_R32_UINT->0x1405;case VK_FORMAT_R32G32B32A32_SINT,VK_FORMAT_R32_SINT->0x1404;
-                case VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32G32_SFLOAT,VK_FORMAT_R32G32B32A32_SFLOAT->0x1406;default->0x8C17;};
+        var format=l==null||l.compressed()?null:net.vulkanmod.integration.opengl.GlTextureFormats.of(l.internalFormat());
+        boolean depth=vk!=0&&VulkanImage.isDepthOrStencilFormat(vk);
+        if(pname>=0x805C&&pname<=0x805F||pname>=0x8C10&&pname<=0x8C13){
+            boolean size=pname<=0x805F;int component=pname-(size?0x805C:0x8C10);
+            if(l==null||vk==0||depth||format!=null&&!format.has(component))return 0;
+            int bits=net.vulkanmod.integration.opengl.GlPixelTransfer.channelBits(vk,component);
+            return size?bits:bits==0?0:net.vulkanmod.integration.opengl.GlPixelTransfer.channelType(vk);
         }
-        if(pname==0x8C16)return l==null?0:vk==VK_FORMAT_D16_UNORM?0x8C17:vk==VK_FORMAT_D32_SFLOAT?0x1406:0;
+        if(pname==0x884A)return l==null?0:VkGlRenderbuffer.depthBits(t.vulkanImage);
+        if(pname==0x88F1)return l==null?0:VkGlRenderbuffer.stencilBits(t.vulkanImage);
+        if(pname==0x8C3F)return 0; // shared exponents are stored as half floats
+        if(pname==0x8C16)return l==null||VkGlRenderbuffer.depthBits(t.vulkanImage)==0?0:vk==VK_FORMAT_D32_SFLOAT||vk==VK_FORMAT_D32_SFLOAT_S8_UINT?0x1406:0x8C17;
         compatError(0x500);return null;
     }
     public static int[] compressedTextureFormats() {
@@ -1181,9 +1253,10 @@ public class VkGlTexture {
         if(bytes<0||bytes!=imageSize){compatError(0x501);return;}
         ByteBuffer input=compressedInput(data,imageSize,true);if(input==null&&(data!=0||VkGlBuffer.getPixelUnpackBufferBound()!=null))return;
         if(!VulkanImage.isFormatSupported(f.vkFormat(),viewType(t.getTarget()),imageUsage(f.vkFormat()),Math.max(1,w),Math.max(1,h),t.getTarget()==0x806F?Math.max(1,d):1,t.getTarget()==0x8513?6:t.getTarget()==0x8C1A?Math.max(1,d):1,level+1)){compatError(0x500);return;}
-        if(!t.allocateGeneric(target,level,w,h,d,f.vkFormat()))return;
+        if(!t.allocateGeneric(target,level,w,h,d,f.vkFormat(),false))return;
+        t.storage=null;
         if(input!=null)t.uploadGeneric(target,level,0,0,0,w,h,d,input);
-        t.objectState.define(target,level,new GlTextureObjectState.Level(w,h,d,internal,true,imageSize));t.genericParameters=true;
+        t.objectState.define(target,level,new GlTextureObjectState.Level(w,h,d,internal,true,imageSize));t.takeParameters();
     }
     private static long compressedBytes(net.vulkanmod.vulkan.texture.GlCompressedFormats.BlockInfo f,int w,int h,int d) {
         try {return Math.multiplyExact(Math.multiplyExact(Math.multiplyExact(((long)w+f.blockWidth()-1)/f.blockWidth(),((long)h+f.blockHeight()-1)/f.blockHeight()),((long)d+f.blockDepth()-1)/f.blockDepth()),f.bytesPerBlock());}
@@ -1232,7 +1305,10 @@ public class VkGlTexture {
         if(level<0||level>30){compatError(0x501);return false;}
         var l=t.objectState.level(target,level);
         if(l==null||t.vulkanImage==null||l.compressed()){compatError(0x502);return false;}
-        if(genericFormat(l.internalFormat(),format,type)!=t.vulkanImage.format){compatError(0x502);return false;}
+        boolean depth=VulkanImage.isDepthOrStencilFormat(t.vulkanImage.format);
+        int wrong=depth?net.vulkanmod.integration.opengl.GlPixelTransfer.uploadError(format,type,true,false):net.vulkanmod.integration.opengl.GlPixelTransfer.colorError(t.vulkanImage.format,format,type);
+        if(wrong==0&&format==0x84F9&&!VulkanImage.isStencilFormat(t.vulkanImage.format))wrong=0x502;
+        if(wrong!=0){compatError(wrong);return false;}
         long required=requiredPack(l.width(),l.height(),l.depth(),format,type);if(required<0)return false;
         var pbo=VkGlBuffer.getPixelPackBufferBound();long ptr=destination;
         if(pbo!=null){if(pbo.isMapped()||destination<0||destination>pbo.byteSize()||required>pbo.byteSize()-destination){compatError(0x502);return false;}ptr=MemoryUtil.memAddress(pbo.getData())+destination;}
@@ -1240,10 +1316,17 @@ public class VkGlTexture {
         int layer=GlTextureObjectState.cubeFace(target)?GlTextureObjectState.face(target):0;
         boolean rowLayers=GlTextureObjectState.layersInRows(t.getTarget());
         int count=t.getTarget()==0x8C1A?l.depth():rowLayers?l.height():1;
-        ByteBuffer bytes=nativeDownload(t.vulkanImage,level,layer,count,0,0,0,l.width(),rowLayers?1:l.height(),t.getTarget()==0x806F?l.depth():1);
+        int texels=Math.multiplyExact(Math.multiplyExact(l.width(),l.height()),l.depth());
+        if(texels==0)return true;
+        ByteBuffer bytes=MemoryUtil.memAlloc(Math.multiplyExact(texels,packedPixelBytes(format,type))).order(java.nio.ByteOrder.nativeOrder());
         try {
-            reorderRgba(bytes,format,type,true);
-            var s=VRenderSystem.getCompatState();int pixel=pixelBytes(format,type);
+            if(depth)t.readDepth(level,layer,l.width(),l.height(),l.depth(),format,type,bytes);
+            else {
+                ByteBuffer stored=nativeDownload(t.vulkanImage,level,layer,count,0,0,0,l.width(),rowLayers?1:l.height(),t.getTarget()==0x806F?l.depth():1).order(java.nio.ByteOrder.nativeOrder());
+                try {net.vulkanmod.integration.opengl.GlPixelTransfer.color(stored,0,t.vulkanImage.format,t.storedChannels(),bytes,0,texels,format,type,false);}
+                finally {MemoryUtil.memFree(stored);}
+            }
+            var s=VRenderSystem.getCompatState();int pixel=packedPixelBytes(format,type);
             long row=(long)(s.getInteger(0x0D02)==0?l.width():s.getInteger(0x0D02))*pixel;
             row=(row+s.packAlignment()-1)/s.packAlignment()*s.packAlignment();
             long image=row*(s.packImageHeight()==0?l.height():s.packImageHeight());
@@ -1252,8 +1335,24 @@ public class VkGlTexture {
         }finally{MemoryUtil.memFree(bytes);}
             return true;
     }
+    private void readDepth(int level,int layer,int w,int h,int d,int format,int type,ByteBuffer out) {
+        boolean rows=GlTextureObjectState.layersInRows(getTarget()),both=format==0x84F9;
+        int layers=rows?h:d,height=rows?1:h,pixel=packedPixelBytes(format,type),texel=ImageUtil.aspectBytes(vulkanImage.format,VK_IMAGE_ASPECT_DEPTH_BIT),count=w*height;
+        for(int n=0;n<layers;n++) {
+            ByteBuffer depth=ImageUtil.downloadAspect(vulkanImage,VK_IMAGE_ASPECT_DEPTH_BIT,level,layer+n,0,0,0,w,height).order(java.nio.ByteOrder.nativeOrder()),stencil=null;
+            try {
+                if(both)stencil=ImageUtil.downloadAspect(vulkanImage,VK_IMAGE_ASPECT_STENCIL_BIT,level,layer+n,0,0,0,w,height);
+                for(int i=0;i<count;i++)net.vulkanmod.integration.opengl.GlPixelTransfer.depth(out,(n*count+i)*pixel,type,
+                        net.vulkanmod.integration.opengl.GlDepthReadback.depth(depth,i*texel,vulkanImage.format),both?stencil.get(i)&0xFF:0);
+            } finally {MemoryUtil.memFree(depth);MemoryUtil.memFree(stencil);}
+        }
+    }
+    private static int packedPixelBytes(int format,int type) {
+        int known=pixelBytes(format,type);
+        return known!=0?known:net.vulkanmod.integration.opengl.GlPixelTransfer.clientBytes(format,type);
+    }
     private static long requiredPack(int w,int h,int d,int format,int type) {
-        int pixel=pixelBytes(format,type);if(pixel==0){compatError(0x500);return -1;}
+        int pixel=packedPixelBytes(format,type);if(pixel==0){compatError(0x500);return -1;}
         var s=VRenderSystem.getCompatState();
         try{return GlTextureObjectState.unpackBytes(w,h,d,pixel,s.packAlignment(),s.getInteger(0x0D02),s.packImageHeight(),s.getInteger(0x0D04),s.getInteger(0x0D03),s.packSkipImages());}
         catch(ArithmeticException|IllegalArgumentException e){compatError(0x501);return -1;}
@@ -1406,46 +1505,104 @@ public class VkGlTexture {
         if(out==null||out.isReadOnly()||out.remaining()<1){compatError(0x501);return false;}out.put(out.position(),value);return true;
     }
 
-    /**
-     * Copies a read-framebuffer region into a texture subresource of the same format. vkCmdCopyImage cannot
-     * pair a 1D image with a 2D one, so differing image types go through a packed host round trip instead.
-     */
-    private static void copyRegion(ReadSource source,int x,int y,VulkanImage destination,int level,int layer,int dx,int dy,int dz,int w,int h) {
-        boolean sourceOneD=source.image.viewType==VK_IMAGE_VIEW_TYPE_1D||source.image.viewType==VK_IMAGE_VIEW_TYPE_1D_ARRAY;
-        boolean destinationOneD=destination.viewType==VK_IMAGE_VIEW_TYPE_1D||destination.viewType==VK_IMAGE_VIEW_TYPE_1D_ARRAY;
-        if(sourceOneD==destinationOneD) {
-            ImageUtil.copySubresource(source.image,source.mip,source.layer,x,y,source.z,destination,level,layer,dx,dy,dz,w,h,1,1);
-            return;
-        }
-        ByteBuffer packed=ImageUtil.downloadSubresourceTightlyPacked(source.image,source.mip,source.layer,1,x,y,source.z,w,h,1);
-        try {destination.uploadSubresourceTightlyPacked(level,layer,1,dx,dy,dz,w,h,1,packed);SpriteUpdateUtil.addTransitionedLayout(destination);}
-        finally {MemoryUtil.memFree(packed);}
+    private record ReadSource(net.vulkanmod.integration.opengl.GlFramebufferPlan.Attachment attachment,VulkanImage image,boolean glRowOrder,boolean stencil) { }
+    /** What a copy into an image of {@code format} reads, or null with the GL error recorded. */
+    private static ReadSource readSource(int format) {
+        boolean depth=VulkanImage.isDepthOrStencilFormat(format);
+        var plan=VkGlFramebuffer.readPlan(!depth);
+        if(plan==null){compatError(0x506);return null;}
+        var from=depth?plan.depth():plan.readColor();
+        if(from==null||!(from.identity() instanceof VulkanImage image)||from.samples()!=0
+                ||!depth&&net.vulkanmod.integration.opengl.GlPixelTransfer.integerTexels(image.format)!=net.vulkanmod.integration.opengl.GlPixelTransfer.integerTexels(format)
+                ||!depth&&from.category().integer()&&from.category()!=categoryOf(format)){compatError(0x502);return null;}
+        boolean stencil=depth&&VulkanImage.isStencilFormat(format)&&plan.stencil()!=null&&plan.stencil().identity()==image;
+        return new ReadSource(from,image,VkGlFramebuffer.readRowsGlOrder(),stencil);
     }
-    private record ReadSource(VulkanImage image,int mip,int layer,int z,int width,int height) { }
-    private static ReadSource readSource() {
-        var selection=VkGlFramebuffer.getReadColorSelection();
-        if(selection==null || !(selection.identity() instanceof VulkanImage image)) {compatError(0x502);return null;}
-        if(selection.samples()!=0) {compatError(0x502);return null;}
-        int layer=selection.layered()?0:selection.layer();
-        boolean volume=selection.textureTarget()==GlTextureObjectState.TEXTURE_3D;
-        return new ReadSource(image,selection.mip(),volume?0:layer,volume?layer:0,selection.width(),selection.height());
+    private static net.vulkanmod.integration.opengl.GlFramebufferPlan.Category categoryOf(int format) {
+        return switch(net.vulkanmod.integration.opengl.GlPixelTransfer.channelType(format)){case 0x1404->net.vulkanmod.integration.opengl.GlFramebufferPlan.Category.SINT;
+            case 0x1405->net.vulkanmod.integration.opengl.GlFramebufferPlan.Category.UINT;default->net.vulkanmod.integration.opengl.GlFramebufferPlan.Category.UNORM;};
+    }
+    private static boolean oneDimensional(VulkanImage image) {return image.viewType==VK_IMAGE_VIEW_TYPE_1D||image.viewType==VK_IMAGE_VIEW_TYPE_1D_ARRAY;}
+    private static boolean srgb(int format) {return format==VK_FORMAT_R8G8B8A8_SRGB||format==VK_FORMAT_B8G8R8A8_SRGB;}
+
+    /**
+     * Copies a region of the read framebuffer, in GL coordinates, into this texture, whose row 0 is GL's first. Pixels outside
+     * the framebuffer are undefined in GL and left alone.
+     */
+    private void copyFrom(ReadSource source,int target,int level,int dx,int dy,int dz,int x,int y,int w,int h) {
+        var from=source.attachment();
+        int left=Math.max(x,0),bottom=Math.max(y,0);
+        int right=(int)Math.min((long)x+w,from.width()),top=(int)Math.min((long)y+h,from.height());
+        if(left>=right||bottom>=top)return;
+        dx+=left-x;dy+=bottom-y;w=right-left;h=top-bottom;
+        int storedY=source.glRowOrder()?bottom:from.height()-top;
+        boolean depth=VulkanImage.isDepthOrStencilFormat(vulkanImage.format);
+        int[] aspects=!depth?new int[]{VK_IMAGE_ASPECT_COLOR_BIT}:source.stencil()?new int[]{VK_IMAGE_ASPECT_DEPTH_BIT,VK_IMAGE_ASPECT_STENCIL_BIT}:new int[]{VK_IMAGE_ASPECT_DEPTH_BIT};
+        for(int aspect:aspects)
+            if(!copyOnDevice(source,aspect,target,level,dx,dy,dz,left,storedY,w,h))copyThroughHost(source,aspect,target,level,dx,dy,dz,left,storedY,w,h);
+        drawResourceChanged();
+    }
+
+    /** False when no Vulkan command does this copy: another channel meaning, sRGB on one side only, 1D images, missing blit support. */
+    private boolean copyOnDevice(ReadSource source,int aspect,int target,int level,int dx,int dy,int dz,int x,int storedY,int w,int h) {
+        var from=source.attachment();
+        VulkanImage image=source.image();
+        int[] channels=storedChannels();
+        if(aspect==VK_IMAGE_ASPECT_COLOR_BIT) {
+            if(srgb(image.format)!=srgb(vulkanImage.format))return false;
+            for(int i=0;i<channels.length;i++)if(channels[i]<0?!vulkanImage.opaque:channels[i]!=i)return false;
+        }
+        if(oneDimensional(image)||oneDimensional(vulkanImage))return false;
+        int layer=GlTextureObjectState.cubeFace(target)?GlTextureObjectState.face(target):getTarget()==0x8C1A||getTarget()==0x806F?dz:0;
+long view=(vulkanImage.usage&(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))==0?0:
+                vulkanImage.getSubresourceView(VK_IMAGE_VIEW_TYPE_2D,vulkanImage.aspect,level,1,layer,1,VK_COMPONENT_SWIZZLE_IDENTITY,VK_COMPONENT_SWIZZLE_IDENTITY,VK_COMPONENT_SWIZZLE_IDENTITY,VK_COMPONENT_SWIZZLE_IDENTITY);
+                var to=new net.vulkanmod.integration.opengl.GlFramebufferPlan.Attachment(0x1702,id,vulkanImage,target,level,layer,false,1,
+                Math.max(1,vulkanImage.width>>level),Math.max(1,vulkanImage.height>>level),0,true,vulkanImage.format,VkGlFramebuffer.category(vulkanImage),vulkanImage.aspect,vulkanImage.getId(),view,true);
+        var read=source.glRowOrder()?new net.vulkanmod.integration.opengl.GlBlitPlan.Rect(x,storedY,x+w,storedY+h):new net.vulkanmod.integration.opengl.GlBlitPlan.Rect(x,storedY+h,x+w,storedY);
+        var written=new net.vulkanmod.integration.opengl.GlBlitPlan.Rect(dx,dy,dx+w,dy+h);
+        var mode=source.glRowOrder()&&image.format==vulkanImage.format?net.vulkanmod.integration.opengl.GlBlitPlan.Mode.COPY:net.vulkanmod.integration.opengl.GlBlitPlan.Mode.BLIT;
+        var transfer=new net.vulkanmod.integration.opengl.GlBlitPlan.Transfer(mode,from,to,aspect,read,written,GL11.GL_NEAREST,written);
+        if(!ImageUtil.canExecuteFramebufferBlit(transfer,image,vulkanImage))transfer=transfer.drawn();
+        if(!ImageUtil.canExecuteFramebufferBlit(transfer,image,vulkanImage))return false;
+        ImageUtil.executeFramebufferBlit(transfer,image,vulkanImage);
+        return true;
+    }
+
+    private void copyThroughHost(ReadSource source,int aspect,int target,int level,int dx,int dy,int dz,int x,int storedY,int w,int h) {
+        var from=source.attachment();
+        VulkanImage image=source.image();
+        int layer=from.layered()?0:from.layer();
+        boolean volume=from.textureTarget()==GlTextureObjectState.TEXTURE_3D,color=aspect==VK_IMAGE_ASPECT_COLOR_BIT;
+        int in=color?image.formatSize:ImageUtil.aspectBytes(image.format,aspect),out=color?vulkanImage.formatSize:ImageUtil.aspectBytes(vulkanImage.format,aspect);
+        ByteBuffer read=ImageUtil.downloadAspect(image,aspect,from.mip(),volume?0:layer,x,storedY,volume?layer:0,w,h).order(java.nio.ByteOrder.nativeOrder()),texels=null;
+        try {
+            texels=MemoryUtil.memAlloc(Math.multiplyExact(Math.multiplyExact(w,h),out)).order(java.nio.ByteOrder.nativeOrder());
+            int[] channels=storedChannels();
+            for(int row=0;row<h;row++) {
+                int first=(source.glRowOrder()?row:h-1-row)*w;
+                if(color)net.vulkanmod.integration.opengl.GlPixelTransfer.convert(read,first*in,image.format,texels,row*w*out,vulkanImage.format,channels,w);
+                else if(aspect==VK_IMAGE_ASPECT_STENCIL_BIT)for(int i=0;i<w;i++)texels.put(row*w+i,read.get(first+i));
+                else for(int i=0;i<w;i++)net.vulkanmod.integration.opengl.GlPixelTransfer.storeDepth(texels,row*w+i,vulkanImage.format,
+                            net.vulkanmod.integration.opengl.GlDepthReadback.depth(read,(first+i)*in,image.format));
+            }
+            uploadGeneric(aspect,out,target,level,dx,dy,dz,w,h,1,texels);
+        } finally {MemoryUtil.memFree(read);MemoryUtil.memFree(texels);}
     }
 
     private static void copyTexImageAfterCompletion(int target,int level,int internal,int x,int y,int w,int h,int border,int dims) {
         VkGlTexture t=editable(target);if(t==null)return;
         if(!t.objectState.validateImage(target,level,w,h,1,border,dims))return;
-        ReadSource source=readSource();
-        if(source==null)return;
-        int base=switch(internal){case 0x1908,0x8058,0x8C43,0x8814->0x1908;case 0x1907,0x8051->0x1907;case 0x1903,0x8229,0x822E->0x1903;case 0x8227,0x822B,0x8230->0x8227;default->0;};
-        int type=switch(internal){case 0x8814,0x822E,0x8230->0x1406;default->0x1401;};
-        int format=genericFormat(internal,base,type);
+        var wanted=net.vulkanmod.integration.opengl.GlTextureFormats.of(internal);
+        int format=storageFormat(wanted,internal,t.getTarget());
         if(format==0){compatError(0x500);return;}
-        if(format!=source.image.format||x<0||y<0||x>source.width||y>source.height||w>source.width-x||h>source.height-y){compatError(0x502);return;}
-        if(!t.allocateGeneric(target,level,w,h,1,format))return;
-        if(w!=0&&h!=0&&GlTextureObjectState.layersInRows(target))
-            for(int row=0;row<h;row++)copyRegion(source,x,y+row,t.vulkanImage,level,row,0,0,0,w,1);
-        else if(w!=0&&h!=0)copyRegion(source,x,y,t.vulkanImage,level,GlTextureObjectState.face(target),0,0,0,w,h);
-        t.objectState.define(target,level,new GlTextureObjectState.Level(w,h,1,internal,false,0));t.genericParameters=true;
+        ReadSource source=readSource(format);
+        if(source==null)return;
+        // The image being replaced may be the one that is read; GL leaves that undefined.
+        if(source.image()==t.vulkanImage){compatError(0x502);return;}
+        if(!t.allocateGeneric(target,level,w,h,1,format,wanted.opaque(format)))return;
+        t.storage=wanted;
+        t.objectState.define(target,level,new GlTextureObjectState.Level(w,h,1,internal,false,0));t.takeParameters();
+        if(w!=0&&h!=0)t.copyFrom(source,target,level,0,0,0,x,y,w,h);
     }
     private static void generateTextureMipmapAfterCompletion(int target) {
         if(!GlTextureObjectState.supportedTarget(target)||target==GlTextureObjectState.TEXTURE_RECTANGLE
@@ -1462,7 +1619,7 @@ public class VkGlTexture {
         if(end<=base)return;
         int oldLevels=t.allocatedLevels;t.allocatedLevels=end+1;
         boolean allocated=false;
-        try {allocated=t.allocateGeneric(face,0,l.width(),l.height(),l.depth(),t.vulkanImage.format);if(!allocated)return;}
+        try {allocated=t.allocateGeneric(face,0,l.width(),l.height(),l.depth(),t.vulkanImage.format,t.vulkanImage.opaque);if(!allocated)return;}
         finally{if(!allocated)t.allocatedLevels=oldLevels;}
         ImageUtil.generateMipmaps(t.vulkanImage);
         drawResourceChanged();
@@ -1538,8 +1695,10 @@ public class VkGlTexture {
             VkGlTexture t=editable(target);if(t==null)return null;
             VulkanImage replacement=w==0||h==0||d==0?null:new VulkanImage.Builder(w,h).setArrayLayers(dims==2?1:d).setMipLevels(1)
                     .setFormat(format).setSamples(selected).setViewType(view).setUsage(usage).setName("GlTexture "+t.id).createVulkanImage();
+            var stored=net.vulkanmod.integration.opengl.GlTextureFormats.of(internal);
+            if(replacement!=null&&stored!=null&&stored.opaque(format)){replacement.opaque=true;ImageUtil.clearToOpaqueBlack(replacement);}
             VulkanImage old=t.vulkanImage;boolean retire=!t.borrowedImage;
-            t.borrowedImage=false;t.vulkanImage=replacement;t.allocatedLevels=1;t.genericParameters=true;
+            t.borrowedImage=false;t.vulkanImage=replacement;t.allocatedLevels=1;t.genericParameters=true;t.storage=net.vulkanmod.integration.opengl.GlTextureFormats.of(internal);
             t.width=w;t.height=h;t.vkFormat=format;
             t.objectState.define(target,0,new GlTextureObjectState.Level(w,h,d,internal,false,0,selected,fixedLocations));
             drawResourceChanged();

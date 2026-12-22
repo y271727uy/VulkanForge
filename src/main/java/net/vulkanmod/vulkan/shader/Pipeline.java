@@ -422,6 +422,12 @@ public abstract class Pipeline {
             this.fragShaderSPIRV = fragShaderSPIRV;
         }
 
+        /** {@code geomShaderSPIRV} may be null. */
+        public void setSPIRVs(SPIRV vertShaderSPIRV, SPIRV geomShaderSPIRV, SPIRV fragShaderSPIRV) {
+            setSPIRVs(vertShaderSPIRV, fragShaderSPIRV);
+            this.geomShaderSPIRV = geomShaderSPIRV;
+        }
+
         public void compileShaders(String name, String vsh, String fsh) {
             SPIRV vertex = SPIRVUtils.compileShader(String.format("%s.vsh", name), vsh, ShaderKind.VERTEX_SHADER);
             try {

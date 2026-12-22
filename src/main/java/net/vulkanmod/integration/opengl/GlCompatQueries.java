@@ -72,7 +72,7 @@ public final class GlCompatQueries {
             case 0x8A2F:return ints(VkGlBuffer.getUniformBufferBindingCount());
             case 0x8A34:return ints(GlBufferLimits.UNIFORM_BUFFER_OFFSET_ALIGNMENT);
             case 0x8A30:return ints(GlBufferLimits.MAX_UNIFORM_BLOCK_SIZE);
-            case 0x8A2B,0x8A2D:return ints(GlBufferLimits.MAX_STAGE_UNIFORM_BLOCKS);
+            case 0x8A2B,0x8A2C,0x8A2D:return ints(GlBufferLimits.MAX_STAGE_UNIFORM_BLOCKS);
             case 0x8A2E:return ints(GlBufferLimits.MAX_COMBINED_UNIFORM_BLOCKS);
             case 0x821B:return ints(COMPATIBILITY_MAJOR);
             case 0x821C:return ints(COMPATIBILITY_MINOR);
@@ -100,7 +100,9 @@ public final class GlCompatQueries {
             case 0x8F9D:return bools(s.primitiveRestartEnabled());
             case 0x8F9E:return GlQueryValues.unsignedIntegers(s.primitiveRestartIndex());
             case 0x891C:return ints(s.clampReadColor());
-            case 0x8073,0x851C,0x88FF,0x0D3A,0x8872,0x8B4C,0x84F8:return physicalLimit(pname);
+            case 0x826E:return ints(net.vulkanmod.integration.opengl.shader.GlShaderProgramStore.MAX_UNIFORM_LOCATIONS);
+            case 0x8073,0x851C,0x88FF,0x0D3A,0x8872,0x8B4C,0x84F8,0x8C29,0x8DE0,0x8DE1,0x9122,0x9123,0x9124,0x9125,0x8B4B,
+                 0x8B49,0x8B4A,0x8DDF,0x8A31,0x8A32,0x8A33:return physicalLimit(pname);
             case 0x0BA2:return ints(s.viewportX(),s.viewportY(),s.viewportWidth(),s.viewportHeight());
             case 0x0C10:return ints(s.scissorX(),s.scissorY(),s.scissorWidth(),s.scissorHeight());
             case 0x0C23:return bools(s.colorMaskRed(),s.colorMaskGreen(),s.colorMaskBlue(),s.colorMaskAlpha());
@@ -132,10 +134,25 @@ public final class GlCompatQueries {
             case 0x84F8->ints(limits.maxImageDimension2D()); // GL_MAX_RECTANGLE_TEXTURE_SIZE
             case 0x88FF->ints(limits.maxImageArrayLayers());
             case 0x0D3A->ints(limits.maxViewportDimensions(0),limits.maxViewportDimensions(1));
-            case 0x8872,0x8B4C->ints(Math.min(VRenderSystem.getCompatState().samplers().unitCount(),
+            case 0x8DE0->ints(limits.maxGeometryOutputVertices());
+            case 0x8DE1->ints(limits.maxGeometryTotalOutputComponents());
+            case 0x9122->ints(limits.maxVertexOutputComponents());
+            case 0x9123->ints(limits.maxGeometryInputComponents());
+            case 0x9124->ints(limits.maxGeometryOutputComponents());
+            case 0x9125->ints(limits.maxFragmentInputComponents());
+            case 0x8B4B->ints(Math.min(limits.maxVertexOutputComponents(),limits.maxFragmentInputComponents()));
+            // GL_MAX_{FRAGMENT,VERTEX,GEOMETRY}_UNIFORM_COMPONENTS and the combined forms with every uniform block of the stage.
+            case 0x8B49,0x8B4A,0x8DDF->ints(defaultUniformComponents(limits));
+            case 0x8A31,0x8A32,0x8A33->ints(defaultUniformComponents(limits)
+                    +(long)GlBufferLimits.MAX_STAGE_UNIFORM_BLOCKS*GlBufferLimits.MAX_UNIFORM_BLOCK_SIZE/4);
+            case 0x8872,0x8B4C,0x8C29->ints(Math.min(VRenderSystem.getCompatState().samplers().unitCount(),
                     Math.min(limits.maxPerStageDescriptorSampledImages(),limits.maxPerStageDescriptorSamplers())));
             default->throw new AssertionError(pname);
         };
+    }
+    /** Default-block uniforms share one std140 buffer, where an array of scalars takes 16 bytes per component. */
+    private static long defaultUniformComponents(org.lwjgl.vulkan.VkPhysicalDeviceLimits limits){
+        return Math.min(65536L,Integer.toUnsignedLong(limits.maxUniformBufferRange()))/16;
     }
     private static boolean stateScalar(int pname){
         return switch(pname){

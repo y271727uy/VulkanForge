@@ -61,22 +61,7 @@ public final class GlProgramPipelines {
         int outputLimit = Math.min(state.maxDrawBuffers(), Math.min(limits.maxFragmentOutputAttachments(), limits.maxColorAttachments()));
         if (!net.vulkanmod.integration.opengl.shader.GlFragmentOutputLimits.validateOutputLimit(executable, outputLimit))
             return invalid("Linked fragment output range or dual-source index is not supported by the current device");
-        int uniformDescriptors = executable.uniformBlocks().size() + (hasPackedUniformBlock(executable) ? 1 : 0);
-        int vertexUniforms = uniformDescriptorsForStage(executable, VK_SHADER_STAGE_VERTEX_BIT);
-        int fragmentUniforms = uniformDescriptorsForStage(executable, VK_SHADER_STAGE_FRAGMENT_BIT);
-        long vertexSamplers = executable.samplers().stream().filter(v -> (v.stages() & VK_SHADER_STAGE_VERTEX_BIT) != 0).count();
-        long fragmentSamplers = executable.samplers().stream().filter(v -> (v.stages() & VK_SHADER_STAGE_FRAGMENT_BIT) != 0).count();
-        if (executable.samplers().size() > limits.maxDescriptorSetSamplers()
-                || executable.samplers().size() > limits.maxDescriptorSetSampledImages()
-                || vertexSamplers > limits.maxPerStageDescriptorSamplers() || fragmentSamplers > limits.maxPerStageDescriptorSamplers()
-                || vertexSamplers > limits.maxPerStageDescriptorSampledImages() || fragmentSamplers > limits.maxPerStageDescriptorSampledImages()
-                || uniformDescriptors > limits.maxDescriptorSetUniformBuffersDynamic()
-                || uniformDescriptors > limits.maxDescriptorSetUniformBuffers()
-                || vertexUniforms > limits.maxPerStageDescriptorUniformBuffers()
-                || fragmentUniforms > limits.maxPerStageDescriptorUniformBuffers()
-                || vertexUniforms + vertexSamplers > limits.maxPerStageResources()
-                || fragmentUniforms + fragmentSamplers > limits.maxPerStageResources()
-                || hasPackedUniformBlock(executable) && executable.uniformSize() > limits.maxUniformBufferRange())
+        if (!descriptorsFit(executable))
             return invalid("Linked sampler/uniform descriptor layout exceeds current Vulkan device limits");
         for (var block : executable.uniformBlocks()) {
             int binding = executable.uniformBlockBinding(block.index());
@@ -243,14 +228,16 @@ public final class GlProgramPipelines {
             builder.setUniforms(blocks, images);
             builder.setTexelBuffers(texelBuffers);
             SPIRVUtils.SPIRV vertex = spirv(executable.vertexSpirv());
-            SPIRVUtils.SPIRV fragment = null;
+            SPIRVUtils.SPIRV fragment = null, geometry = null;
             try {
                 fragment = spirv(executable.fragmentSpirv());
-                builder.setSPIRVs(vertex, fragment);
+                if (executable.geometry() != null) geometry = spirv(executable.geometrySpirv());
+                builder.setSPIRVs(vertex, geometry, fragment);
                 entry = new Entry(executable, builder.createGraphicsPipeline());
             } catch (RuntimeException | Error failure) {
                 vertex.free();
                 if (fragment != null) fragment.free();
+                if (geometry != null) geometry.free();
                 throw failure;
             }
             cache.put(key, entry);
@@ -365,31 +352,31 @@ public final class GlProgramPipelines {
             VRenderSystem.getCompatState().errors().record(GlCompatErrors.GL_INVALID_OPERATION);
             return false;
         }
-        int count = executable.uniformBlocks().size() + (hasPackedUniformBlock(executable) ? 1 : 0);
-        int vertexUniforms = uniformDescriptorsForStage(executable, VK_SHADER_STAGE_VERTEX_BIT);
-        int fragmentUniforms = uniformDescriptorsForStage(executable, VK_SHADER_STAGE_FRAGMENT_BIT);
-        long vertexSamplers=executable.samplers().stream().filter(s -> (s.stages()&VK_SHADER_STAGE_VERTEX_BIT)!=0).count();
-        long fragmentSamplers=executable.samplers().stream().filter(s -> (s.stages()&VK_SHADER_STAGE_FRAGMENT_BIT)!=0).count();
-        boolean valid = executable.samplers().size() <= limits.maxDescriptorSetSamplers()
-                && executable.samplers().size() <= limits.maxDescriptorSetSampledImages()
-                && vertexSamplers <= limits.maxPerStageDescriptorSamplers()
-                && fragmentSamplers <= limits.maxPerStageDescriptorSamplers()
-                && vertexSamplers <= limits.maxPerStageDescriptorSampledImages()
-                && fragmentSamplers <= limits.maxPerStageDescriptorSampledImages()
-                && count <= limits.maxDescriptorSetUniformBuffersDynamic()
-                && count <= limits.maxDescriptorSetUniformBuffers()
-                && vertexUniforms <= limits.maxPerStageDescriptorUniformBuffers()
-                && fragmentUniforms <= limits.maxPerStageDescriptorUniformBuffers()
-                && vertexUniforms + vertexSamplers <= limits.maxPerStageResources()
-                && fragmentUniforms + fragmentSamplers <= limits.maxPerStageResources()
-                && (!hasPackedUniformBlock(executable) || executable.uniformSize() <= limits.maxUniformBufferRange());
+        boolean valid = descriptorsFit(executable);
         for (var block : executable.uniformBlocks()) valid &= block.size() <= limits.maxUniformBufferRange();
         if (!valid) {
             VRenderSystem.getCompatState().errors().record(GlCompatErrors.GL_INVALID_OPERATION);
             net.vulkanmod.Initializer.LOGGER.warn("GL compatibility program {} UBO layout exceeds Vulkan device limits (blocks={}, maxRange={})",
-                    executable.program(), count, limits.maxUniformBufferRange());
+                    executable.program(), executable.uniformBlocks().size(), limits.maxUniformBufferRange());
         }
         return valid;
+    }
+
+    private static boolean descriptorsFit(GlShaderProgramStore.Executable executable) {
+        var limits = DeviceManager.deviceProperties.limits();
+        int uniforms = executable.uniformBlocks().size() + (hasPackedUniformBlock(executable) ? 1 : 0);
+        int samplers = executable.samplers().size();
+        if (samplers > limits.maxDescriptorSetSamplers() || samplers > limits.maxDescriptorSetSampledImages()
+                || uniforms > limits.maxDescriptorSetUniformBuffersDynamic() || uniforms > limits.maxDescriptorSetUniformBuffers()
+                || hasPackedUniformBlock(executable) && executable.uniformSize() > limits.maxUniformBufferRange()) return false;
+        for (int stage : new int[]{VK_SHADER_STAGE_VERTEX_BIT, VK_SHADER_STAGE_GEOMETRY_BIT, VK_SHADER_STAGE_FRAGMENT_BIT}) {
+            int stageUniforms = uniformDescriptorsForStage(executable, stage);
+            long stageSamplers = executable.samplers().stream().filter(sampler -> (sampler.stages() & stage) != 0).count();
+            if (stageSamplers > limits.maxPerStageDescriptorSamplers() || stageSamplers > limits.maxPerStageDescriptorSampledImages()
+                    || stageUniforms > limits.maxPerStageDescriptorUniformBuffers()
+                    || stageUniforms + stageSamplers > limits.maxPerStageResources()) return false;
+        }
+        return true;
     }
 
     private static boolean hasPackedUniformBlock(GlShaderProgramStore.Executable executable) {
@@ -450,6 +437,14 @@ public final class GlProgramPipelines {
             if (!data.isDirect() || data.remaining() != getSize())
                 throw new IllegalStateException("Invalid packed program uniform block");
             MemoryUtil.memCopy(MemoryUtil.memAddress(data), ptr, getSize());
+            int frame = executable.frameUniformOffset();
+            if (frame < 0) return;
+            var target = Renderer.getInstance().getBoundFramebuffer();
+            var state = VRenderSystem.getCompatState();
+            MemoryUtil.memPutFloat(ptr + frame, target == null ? 0 : target.getHeight());
+            MemoryUtil.memPutFloat(ptr + frame + 4, target != null && target.glRowOrder ? 1 : -1);
+            MemoryUtil.memPutFloat(ptr + frame + 8, (float) state.depthRangeNear());
+            MemoryUtil.memPutFloat(ptr + frame + 12, (float) state.depthRangeFar());
         }
     }
 }

@@ -22,15 +22,15 @@ import static org.lwjgl.vulkan.VK10.*;
 /**
  * GL 1.5/3.3 query objects on Vulkan query pools.
  * <ul>
- * <li>SAMPLES_PASSED / ANY_SAMPLES_PASSED: occlusion queries; PRIMITIVES_GENERATED: input-assembly primitive
- *     statistics (exact while programs are vertex+fragment only, which is all the linker accepts).
+ * <li>SAMPLES_PASSED / ANY_SAMPLES_PASSED: occlusion queries; PRIMITIVES_GENERATED: the primitives
+ *     assembled, or those a geometry shader emitted from them (pipeline statistics).
  *     A Vulkan query must begin and end inside one render pass instance, a GL query spans target switches and
  *     mid-frame submits, so each GL query is a list of per-render-pass segments (as in Mesa Zink), opened
  *     and closed by {@link #onPassBegin}/{@link #onPassEnd} on the frame command buffer. Results are summed
  *     (ORed for ANY_SAMPLES_PASSED).</li>
  * <li>TIME_ELAPSED / TIMESTAMP: {@code vkCmdWriteTimestamp} at BOTTOM_OF_PIPE, converted to nanoseconds.</li>
- * <li>TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN: {@link GlTransformFeedback} knows on the CPU how many primitives each
- *     draw writes; no Vulkan query is involved.</li>
+ * <li>TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN: {@link GlTransformFeedback} reports how many primitives each draw writes;
+ *     no Vulkan query is involved.</li>
  * </ul>
  * Slots are reset on the host (Vulkan 1.2 hostQueryReset) right before use and only reused once the GPU is
  * done with them. A segment recorded into a command buffer that never executes stays unavailable; after a
@@ -64,10 +64,22 @@ public final class GlQueryObjects {
         final List<Segment> segments = new ArrayList<>();
         int beginStamp = -1, endStamp = -1;   // timestamp slots; -1 = not written yet
         boolean beginPending, endPending;
-        long feedbackPrimitives; // TF_PRIMITIVES_WRITTEN only
+        FeedbackCount feedback = new FeedbackCount(); // TF_PRIMITIVES_WRITTEN only
+        long geometryInputs;     // PRIMITIVES_GENERATED only: assembled primitives that a geometry shader consumed
         Long cached;
 
         Query(int name) { this.name = name; }
+    }
+
+    /** Primitives captured during one use of a query; draws with a geometry shader report theirs only after they ran. */
+    static final class FeedbackCount {
+        private long primitives;
+        private int expected;
+
+        void resolve(long count) {
+            primitives += count;
+            expected--;
+        }
     }
 
     private record Segment(Query owner, SlotPool pool, int slot) {
@@ -131,11 +143,14 @@ public final class GlQueryObjects {
     }
 
     // --- conditional rendering (GL 3.0) ---------------------------------------------------------------------------
-    // Drawing is never discarded. For the NO_WAIT modes the spec lets the implementation render when the result is
-    // not yet available, which is always the case here; for the WAIT modes rendering anyway costs fill rate but keeps
-    // every pixel the application expects to see (conditional rendering is an occlusion-culling optimisation).
+    // Clears and draws are discarded when the query counted nothing. The NO_WAIT modes only use a result that is already
+    // there; the others wait for it, which submits the frame recorded so far.
     private static final int QUERY_WAIT = 0x8E13, QUERY_BY_REGION_NO_WAIT = 0x8E16;
     private static int conditionalQuery;
+    private static boolean discarding;
+
+    /** Whether conditional rendering drops the current draw or clear. */
+    public static boolean discardsRendering() { return discarding; }
 
     public static void beginConditionalRender(int name, int mode) {
         if (mode < QUERY_WAIT || mode > QUERY_BY_REGION_NO_WAIT) { error(GlCompatErrors.GL_INVALID_ENUM); return; }
@@ -145,11 +160,14 @@ public final class GlQueryObjects {
             return;
         }
         conditionalQuery = name;
+        Long samples = result(query, (mode - QUERY_WAIT) % 2 == 0);
+        discarding = samples != null && samples == 0;
     }
 
     public static void endConditionalRender() {
         if (conditionalQuery == 0) { error(GlCompatErrors.GL_INVALID_OPERATION); return; }
         conditionalQuery = 0;
+        discarding = false;
     }
 
     // --- begin / end / counter -------------------------------------------------------------------------------------
@@ -175,7 +193,8 @@ public final class GlQueryObjects {
         query.target = target;
         query.active = true;
         query.lost = false;
-        query.feedbackPrimitives = 0;
+        query.feedback = new FeedbackCount();
+        query.geometryInputs = 0;
         ACTIVE.put(target, query);
         if (target == TIME_ELAPSED) {
             query.beginPending = true;
@@ -185,9 +204,18 @@ public final class GlQueryObjects {
         }
     }
 
-    static void feedbackPrimitivesWritten(long primitives) {
+    /** A draw is about to be captured: the count that {@link FeedbackCount#resolve} must be told about, or null. */
+    static FeedbackCount expectFeedback() {
         Query query = ACTIVE.get(TF_PRIMITIVES_WRITTEN);
-        if (query != null) query.feedbackPrimitives += primitives;
+        if (query == null) return null;
+        query.feedback.expected++;
+        return query.feedback;
+    }
+
+    /** A draw with a geometry shader: its {@code inputs} assembled primitives are replaced by the emitted ones. */
+    static void geometryDraw(long inputs) {
+        Query query = ACTIVE.get(PRIMITIVES_GENERATED);
+        if (query != null) query.geometryInputs += inputs;
     }
 
     public static void end(int target) {
@@ -435,7 +463,13 @@ public final class GlQueryObjects {
 
     /** Only draw segments can count as zero after sync. Timers always require actual GPU values. */
     private static Long read(Query query, boolean settled) {
-        if (query.target == TF_PRIMITIVES_WRITTEN) return query.feedbackPrimitives;
+        if (query.target == TF_PRIMITIVES_WRITTEN) {
+            if (query.feedback.expected > 0) {
+                GlFrameSync.finish();
+                GlTransformFeedback.countCaptured();
+            }
+            return query.feedback.primitives;
+        }
         if (query.target == TIMESTAMP || query.target == TIME_ELAPSED) {
             Long end = query.endPending ? null : stampValue(query.endStamp);
             if (end == null) return null;
@@ -453,6 +487,7 @@ public final class GlQueryObjects {
             }
             total += value[0];
         }
+        if (query.target == PRIMITIVES_GENERATED) return Math.max(0, total - query.geometryInputs);
         return query.target == ANY_SAMPLES_PASSED ? (total != 0 ? 1L : 0L) : total;
     }
 
@@ -501,10 +536,12 @@ public final class GlQueryObjects {
 
     private static final class SlotPool {
         final long handle;
+        final int values;
         final ArrayDeque<Integer> free = new ArrayDeque<>();
         final List<Integer> retired = new ArrayList<>();
 
         SlotPool(int type, int statistics) {
+            values = Math.max(1, Integer.bitCount(statistics));
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 var info = VkQueryPoolCreateInfo.calloc(stack).sType$Default().queryType(type).queryCount(POOL_CAPACITY)
                         .pipelineStatistics(statistics);
@@ -550,15 +587,18 @@ public final class GlQueryObjects {
             }
         }
 
-        /** {value} when available, else null. */
+        /** {value} when available, else null. Several statistics are added up. */
         long[] read(int slot) {
             try (MemoryStack stack = MemoryStack.stackPush()) {
-                LongBuffer data = stack.callocLong(2);
-                int result = vkGetQueryPoolResults(DeviceManager.vkDevice, handle, slot, 1, data, 16,
+                LongBuffer data = stack.callocLong(values + 1);
+                int result = vkGetQueryPoolResults(DeviceManager.vkDevice, handle, slot, 1, data, 8L * (values + 1),
                         VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
                 if (result != VK_SUCCESS && result != VK_NOT_READY)
                     throw new IllegalStateException("GL query result read failed: " + result);
-                return data.get(1) != 0 ? new long[]{data.get(0)} : null;
+                if (data.get(values) == 0) return null;
+                long sum = 0;
+                for (int i = 0; i < values; i++) sum += data.get(i);
+                return new long[]{sum};
             }
         }
 
@@ -578,7 +618,8 @@ public final class GlQueryObjects {
 
     private static SlotPool statistics() {
         if (statistics == null) statistics = new SlotPool(VK_QUERY_TYPE_PIPELINE_STATISTICS,
-                VK_QUERY_PIPELINE_STATISTIC_INPUT_ASSEMBLY_PRIMITIVES_BIT);
+                VK_QUERY_PIPELINE_STATISTIC_INPUT_ASSEMBLY_PRIMITIVES_BIT
+                        | (DeviceManager.geometryShaderEnabled() ? VK_QUERY_PIPELINE_STATISTIC_GEOMETRY_SHADER_PRIMITIVES_BIT : 0));
         return statistics;
     }
 
@@ -598,6 +639,7 @@ public final class GlQueryObjects {
         PENDING_STAMPS.clear();
         passBuffer = null;
         conditionalQuery = 0;
+        discarding = false;
     }
 
     // --- policy ----------------------------------------------------------------------------------------------------

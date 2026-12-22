@@ -64,6 +64,8 @@ public class VkGlRenderbuffer {
         if(selected==0){error(0x501);return;}
         complete(()->{
             VulkanImage replacement=width==0||height==0?null:new VulkanImage.Builder(width,height).setFormat(format).setSamples(selected).setMipLevels(1).setUsage(usage).setName("GlRenderbuffer "+r.id).createVulkanImage();
+            var stored=net.vulkanmod.integration.opengl.GlTextureFormats.of(internalFormat);
+            if(replacement!=null&&stored!=null&&stored.opaque(format)){replacement.opaque=true;net.vulkanmod.vulkan.texture.ImageUtil.clearToOpaqueBlack(replacement);}
             VulkanImage old=r.vulkanImage;
             r.vulkanImage=replacement;r.internalFormat=internalFormat;r.width=width;r.height=height;r.samples=samples==0?0:selected;
             VkGlFramebuffer.onImageReplaced(old,replacement);
@@ -71,16 +73,11 @@ public class VkGlRenderbuffer {
     }
     /** Renderable format of a sized or base internal format; throws for anything else. Shared with multisample textures. */
     static int storageFormat(int internal){
-        return switch(internal){
-            case 0x8058->VK_FORMAT_R8G8B8A8_UNORM;case 0x8C43->VK_FORMAT_R8G8B8A8_SRGB;
-            case 0x8229->VK_FORMAT_R8_UNORM;case 0x822B->VK_FORMAT_R8G8_UNORM;
-            case 0x8814->VK_FORMAT_R32G32B32A32_SFLOAT;case 0x881A->VK_FORMAT_R16G16B16A16_SFLOAT;
-            case 0x822E->VK_FORMAT_R32_SFLOAT;case 0x8230->VK_FORMAT_R32G32_SFLOAT;
-            case 0x8D70->VK_FORMAT_R32G32B32A32_UINT;case 0x8D82->VK_FORMAT_R32G32B32A32_SINT;
-            case 0x8D7C->VK_FORMAT_R8G8B8A8_UINT;case 0x8D8E->VK_FORMAT_R8G8B8A8_SINT;
-            case 0x8236->VK_FORMAT_R32_UINT;case 0x8235->VK_FORMAT_R32_SINT;
-            default->GlUtil.vulkanFormat(internal);
-        };
+        var format=net.vulkanmod.integration.opengl.GlTextureFormats.of(internal);
+        if(format==null||format.depth())return GlUtil.vulkanFormat(internal==0x84F9?0x88F0:internal);
+        int selected=VkGlTexture.selectStorage(format,VK_IMAGE_VIEW_TYPE_2D);
+        if(selected==0)throw new IllegalStateException("No storage for GL internal format "+internal);
+        return selected;
     }
     /** Device-backed global upper bound over formats this renderbuffer implementation can allocate. */
     public static int maxSamples(){
@@ -119,9 +116,7 @@ public class VkGlRenderbuffer {
     public static boolean getRenderbufferParameteriv(int target,int pname,IntBuffer out){Integer v=parameterValue(target,pname);if(v==null)return false;if(out==null||out.isReadOnly()||!out.hasRemaining()){error(0x501);return false;}out.put(out.position(),v);return true;}
     static int componentBits(VulkanImage image,int component){
         if(image==null||VulkanImage.isDepthOrStencilFormat(image.format))return 0;
-        int channels=switch(image.format){case VK_FORMAT_R8_UNORM,VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32_UINT,VK_FORMAT_R32_SINT->1;case VK_FORMAT_R8G8_UNORM,VK_FORMAT_R32G32_SFLOAT->2;case VK_FORMAT_R8G8B8_UNORM,VK_FORMAT_R8G8B8_SRGB,VK_FORMAT_B8G8R8_UNORM,VK_FORMAT_B8G8R8_SRGB->3;default->4;};
-        if(component>=channels)return 0;
-        return switch(image.format){case VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32G32_SFLOAT,VK_FORMAT_R32G32B32A32_SFLOAT,VK_FORMAT_R32_UINT,VK_FORMAT_R32_SINT,VK_FORMAT_R32G32B32A32_UINT,VK_FORMAT_R32G32B32A32_SINT->32;case VK_FORMAT_R16G16B16A16_SFLOAT->16;default->8;};
+        return net.vulkanmod.integration.opengl.GlPixelTransfer.channelBits(image.format,component);
     }
     static int depthBits(VulkanImage image){if(image==null)return 0;return switch(image.format){case VK_FORMAT_D16_UNORM,VK_FORMAT_D16_UNORM_S8_UINT->16;case VK_FORMAT_X8_D24_UNORM_PACK32,VK_FORMAT_D24_UNORM_S8_UINT->24;case VK_FORMAT_D32_SFLOAT,VK_FORMAT_D32_SFLOAT_S8_UINT->32;default->0;};}
     static int stencilBits(VulkanImage image){return image!=null&&VulkanImage.isStencilFormat(image.format)?8:0;}

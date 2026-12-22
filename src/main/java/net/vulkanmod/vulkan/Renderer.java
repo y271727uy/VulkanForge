@@ -191,6 +191,7 @@ public class Renderer {
             renderer.logDrawRejection(renderer.rejectedDrawReason, "Prepared batch remains rejected until a successful explicit bind");
             return false;
         }
+        if (net.vulkanmod.integration.opengl.GlQueryObjects.discardsRendering()) return false;
         if (renderer.graphicsPipelineRejected) {
             renderer.logDrawRejection(DrawRejection.PIPELINE_ZERO, "No valid graphics pipeline variant is bound");
             return false;
@@ -1183,6 +1184,7 @@ public class Renderer {
         net.vulkanmod.integration.opengl.GlQueryObjects.destroy();
         net.vulkanmod.integration.opengl.GlTexelBuffers.destroy();
         net.vulkanmod.integration.opengl.GlIncompleteTexture.destroy();
+        net.vulkanmod.vulkan.texture.RasterTransfer.destroy();
 
         drawer.cleanUpResources();
         mainPass.cleanUp();
@@ -1505,7 +1507,7 @@ public class Renderer {
             VkClearRect.Buffer rectangles = VkClearRect.calloc(plan.clears().size(), stack);
             for (int i = 0; i < plan.clears().size(); i++) {
                 if (!plan.describeOneInFramebuffer(i, attachment, rectangle.get(0),
-                        boundFramebuffer.getWidth(), boundFramebuffer.getHeight(), boundFramebuffer.getLayers())) {
+                        boundFramebuffer.getWidth(), boundFramebuffer.getHeight(), boundFramebuffer.getLayers(), boundFramebuffer.glRowOrder)) {
                     errors.record(0x502); return false;
                 }
                 attachments.get(i).set(attachment.get(0));
@@ -1554,6 +1556,10 @@ public class Renderer {
             //it seems it uses the same buffer: color and depth values override themselves
             VkClearValue colorValue = VkClearValue.calloc(stack);
             colorValue.color().float32(VRenderSystem.clearColor);
+            if (framebuffer != null && framebuffer.getColorOutputCount() > 0) {
+                var output = framebuffer.getColorOutputAttachment(0);
+                if (output != null && output.opaque) colorValue.color().float32(3, 1.0f);
+            }
 
             VkClearValue depthValue = VkClearValue.calloc(stack);
             depthValue.depthStencil().set(VRenderSystem.getCompatState().clearDepth(),
@@ -1564,12 +1570,15 @@ public class Renderer {
             if (clearStencil && framebuffer != null && framebuffer.getStencilAttachment() != null) {
                 GlStencilClear.Mode stencilMode = GlStencilClear.mode(
                         VRenderSystem.getCompatState().frontStencil().writeMask(), 8);
-                if (stencilMode == GlStencilClear.Mode.MASKED_UNSUPPORTED) {
-                    GlStencilClear.recordMaskedUnsupported(
-                            VRenderSystem.getCompatState().frontStencil().writeMask(),
-                            VRenderSystem.getCompatState().clearStencil());
-                    VRenderSystem.getCompatState().errors().record(
-                            net.vulkanmod.integration.opengl.GlCompatErrors.GL_INVALID_OPERATION);
+                if (stencilMode == GlStencilClear.Mode.MASKED) {
+                    // Drawn by the GL framebuffer path, which submits: record the rest into the command buffer it leaves.
+                    if (commandBuffer != INSTANCE.currentCmdBuffer) {
+                        VRenderSystem.getCompatState().errors().record(
+                                net.vulkanmod.integration.opengl.GlCompatErrors.GL_INVALID_OPERATION);
+                    } else {
+                        VkGlFramebuffer.clear(GL_STENCIL_BUFFER_BIT);
+                        commandBuffer = INSTANCE.currentCmdBuffer;
+                    }
                     attachments &= ~GL_STENCIL_BUFFER_BIT;
                     clearStencil = false;
                 }

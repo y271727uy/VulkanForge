@@ -138,6 +138,8 @@ public class PipelineState {
                     : (blendState & ~BlendState.ENABLE_BIT) | ((i < 8 ? compat.indexedBlendEnabled(i) : compat.blendEnabled()) ? BlendState.ENABLE_BIT : 0);
             this.attachmentColorMasks[i] = i < 8 ? compat.indexedColorMask(i) : colorMask;
             this.colorFormats[i] = renderPass.getFramebuffer().getColorOutputFormat(i);
+            var output = renderPass.getFramebuffer().getColorOutputAttachment(i);
+            if (output != null && output.opaque) this.attachmentColorMasks[i] &= ~VK_COLOR_COMPONENT_A_BIT;
         }
         this.depthStencilState = Objects.requireNonNull(depthStencilState);
     }

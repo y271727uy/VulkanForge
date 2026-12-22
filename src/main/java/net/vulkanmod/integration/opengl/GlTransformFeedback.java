@@ -3,6 +3,7 @@ package net.vulkanmod.integration.opengl;
 import net.vulkanmod.Initializer;
 import net.vulkanmod.gl.VkGlBuffer;
 import net.vulkanmod.integration.opengl.shader.GlFeedbackLayout;
+import net.vulkanmod.integration.opengl.shader.GlGeometryLayout;
 import net.vulkanmod.integration.opengl.shader.GlShaderProgramStore;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.VRenderSystem;
@@ -25,15 +26,47 @@ import static org.lwjgl.vulkan.VK10.*;
  * GL 3.0 transform feedback on VK_EXT_transform_feedback.
  * <p>
  * Vulkan needs begin/end inside one render pass instance while a GL feedback block may span passes, so every GL draw is
- * its own Vulkan feedback block. How much a draw writes is known on the CPU (vertex shaders only, list topologies), so
- * no counter buffer is needed. Draws capture into host-visible buffers; EndTransformFeedback completes the GPU work and
+ * its own Vulkan feedback block. Without a geometry shader the CPU knows how much a draw writes (list topologies); with
+ * one, Vulkan reports it in a counter buffer that is read when the capture is collected. Draws capture into host-visible buffers; EndTransformFeedback completes the GPU work and
  * distributes the captured vertices to the bound GL buffers, whose stores live on the CPU ({@link VkGlBuffer}).
  */
 public final class GlTransformFeedback {
     private static final long CHUNK_BYTES = 1 << 20;
 
-    /** Captured vertices of one draw. {@code rotated}: indices were reordered to put GL's last vertex first. */
-    private record Slice(Buffer buffer, long offset, long vertices, boolean rotated) { }
+    private static final int COUNTERS_PER_BUFFER = 256;
+
+    /**
+     * Captured vertices of one draw. {@code rotated}: indices were reordered to put GL's last vertex first. With a
+     * geometry shader {@code vertices} is only the space reserved, until {@link #count} reads the counter.
+     */
+    private static final class Slice {
+        final Buffer buffer;
+        final long offset;
+        final boolean rotated;
+        long vertices;
+        Buffer counter;
+        long counterOffset;
+        GlQueryObjects.FeedbackCount query;
+
+        Slice(Buffer buffer, long offset, long vertices, boolean rotated) {
+            this.buffer = buffer;
+            this.offset = offset;
+            this.vertices = vertices;
+            this.rotated = rotated;
+        }
+
+        /** Once the draw has executed. {@code room}: vertices the GL buffers can still take. */
+        void count(int stride, int verticesPerPrimitive, long room) {
+            if (counter != null) {
+                long captured = Integer.toUnsignedLong(MemoryUtil.memGetInt(counter.getDataPtr() + counterOffset)) / stride;
+                vertices = Math.min(vertices, captured);
+                counter = null;
+            }
+            vertices = Math.min(vertices, room / verticesPerPrimitive * verticesPerPrimitive);
+            if (query != null) query.resolve(vertices / verticesPerPrimitive);
+            query = null;
+        }
+    }
 
     private static final class Session {
         final GlShaderProgramStore.Executable executable;
@@ -44,6 +77,8 @@ public final class GlTransformFeedback {
         long written;
         final List<Slice> slices = new ArrayList<>();
         final List<Buffer> chunks = new ArrayList<>();
+        final List<Buffer> counters = new ArrayList<>();
+        int countersUsed;
         long chunkUsed;
 
         Session(GlShaderProgramStore.Executable executable, int verticesPerPrimitive, VkGlBuffer.FeedbackRange[] ranges, long capacity) {
@@ -68,9 +103,34 @@ public final class GlTransformFeedback {
             return slice;
         }
 
+        void addCounter(Slice slice) {
+            if (counters.isEmpty() || countersUsed == COUNTERS_PER_BUFFER) {
+                Buffer buffer = new Buffer(VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_COUNTER_BUFFER_BIT_EXT, MemoryTypes.HOST_MEM);
+                buffer.createBuffer(COUNTERS_PER_BUFFER * 4L);
+                counters.add(buffer);
+                countersUsed = 0;
+            }
+            slice.counter = counters.get(counters.size() - 1);
+            slice.counterOffset = countersUsed++ * 4L;
+            // A draw whose commands never execute captured nothing.
+            MemoryUtil.memPutInt(slice.counter.getDataPtr() + slice.counterOffset, 0);
+        }
+
+        /** The GPU is done with every slice: settle how much each of them holds. */
+        void count() {
+            long total = 0;
+            for (Slice slice : slices) {
+                slice.count(layout.stride(), verticesPerPrimitive, capacity - total);
+                total += slice.vertices;
+            }
+            written = total;
+        }
+
         void free() {
             for (Buffer chunk : chunks) chunk.scheduleFree();
+            for (Buffer counter : counters) counter.scheduleFree();
             chunks.clear();
+            counters.clear();
             slices.clear();
         }
     }
@@ -90,8 +150,8 @@ public final class GlTransformFeedback {
     private static int verticesPerPrimitive(int mode) {
         return switch (mode) {
             case 0 -> 1;          // POINTS
-            case 1, 2, 3 -> 2;    // LINES, LINE_LOOP, LINE_STRIP
-            case 4, 5, 6 -> 3;    // TRIANGLES, TRIANGLE_STRIP, TRIANGLE_FAN
+            case 1, 2, 3, 0xA, 0xB -> 2;    // LINES, LINE_LOOP, LINE_STRIP, LINES_ADJACENCY, LINE_STRIP_ADJACENCY
+            case 4, 5, 6, 0xC, 0xD -> 3;    // TRIANGLES, TRIANGLE_STRIP, TRIANGLE_FAN, TRIANGLES_ADJACENCY, TRIANGLE_STRIP_ADJACENCY
             default -> 0;
         };
     }
@@ -120,10 +180,11 @@ public final class GlTransformFeedback {
         session = new Session(executable, verticesPerPrimitive(primitiveMode), ranges, capacity);
     }
 
-    /** Draw validation: while feedback is active the draw's primitives must be of the type it was begun with. */
-    static boolean acceptsMode(int mode) {
+    /** Draw validation: what is captured, a geometry shader's output if there is one, must be of the type feedback was begun with. */
+    static boolean acceptsMode(int mode, GlGeometryLayout geometry) {
         if (session == null) return true;
-        if (verticesPerPrimitive(mode) == session.verticesPerPrimitive) return true;
+        int size = geometry == null ? verticesPerPrimitive(mode) : geometry.outputPrimitiveVertices();
+        if (size == session.verticesPerPrimitive) return true;
         error(GlCompatErrors.GL_INVALID_OPERATION);
         return false;
     }
@@ -135,10 +196,12 @@ public final class GlTransformFeedback {
     static boolean beginDraw(GlShaderProgramStore.Executable executable, GlVertexDraw.Packet packet) {
         if (session == null || session.executable != executable || !Renderer.isDrawReady()) return false;
         int size = session.verticesPerPrimitive;
-        long drawn = (long) ((packet.indices == null ? packet.vertexCount : packet.indexCount) / size) * packet.instanceCount;
+        GlGeometryLayout geometry = executable.geometry();
+        long drawn = packet.primitives() * (geometry == null ? 1 : geometry.maxPrimitives());
         long primitives = Math.min(drawn, (session.capacity - session.written) / size);
         if (primitives <= 0) return false;
         Slice slice = session.allocate(primitives * size, packet.rotated);
+        if (geometry != null) session.addCounter(slice);
         VkCommandBuffer commands = Renderer.getCommandBuffer();
         try (MemoryStack stack = MemoryStack.stackPush()) {
             vkCmdBindTransformFeedbackBuffersEXT(commands, 0, stack.longs(slice.buffer.getId()), stack.longs(slice.offset),
@@ -146,13 +209,29 @@ public final class GlTransformFeedback {
         }
         vkCmdBeginTransformFeedbackEXT(commands, 0, (java.nio.LongBuffer) null, null);
         session.slices.add(slice);
-        session.written += slice.vertices;
-        GlQueryObjects.feedbackPrimitivesWritten(primitives);
+        slice.query = GlQueryObjects.expectFeedback();
+        if (geometry == null) {
+            session.written += slice.vertices;
+            if (slice.query != null) slice.query.resolve(primitives);
+            slice.query = null;
+        }
         return true;
     }
 
     static void endDraw() {
-        vkCmdEndTransformFeedbackEXT(Renderer.getCommandBuffer(), 0, (java.nio.LongBuffer) null, null);
+        Slice slice = session.slices.get(session.slices.size() - 1);
+        if (slice.counter == null) {
+            vkCmdEndTransformFeedbackEXT(Renderer.getCommandBuffer(), 0, (java.nio.LongBuffer) null, null);
+            return;
+        }
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            vkCmdEndTransformFeedbackEXT(Renderer.getCommandBuffer(), 0, stack.longs(slice.counter.getId()), stack.longs(slice.counterOffset));
+        }
+    }
+
+    /** All submitted work has completed: a query needs the primitive counts before EndTransformFeedback. */
+    static void countCaptured() {
+        if (session != null) session.count();
     }
 
     public static void end() {
@@ -165,7 +244,7 @@ public final class GlTransformFeedback {
                 if (Renderer.isRecording()) {
                     try (MemoryStack stack = MemoryStack.stackPush()) {
                         var barrier = VkMemoryBarrier.calloc(1, stack);
-                        barrier.get(0).sType$Default().srcAccessMask(VK_ACCESS_TRANSFORM_FEEDBACK_WRITE_BIT_EXT)
+                        barrier.get(0).sType$Default().srcAccessMask(VK_ACCESS_TRANSFORM_FEEDBACK_WRITE_BIT_EXT | VK_ACCESS_TRANSFORM_FEEDBACK_COUNTER_WRITE_BIT_EXT)
                                 .dstAccessMask(VK_ACCESS_HOST_READ_BIT);
                         vkCmdPipelineBarrier(Renderer.getCommandBuffer(), VK_PIPELINE_STAGE_TRANSFORM_FEEDBACK_BIT_EXT,
                                 VK_PIPELINE_STAGE_HOST_BIT, 0, barrier, null, null);
@@ -184,6 +263,8 @@ public final class GlTransformFeedback {
 
     /** Splits the interleaved capture into the GL buffers, undoing the provoking-vertex rotation of GlPrimitiveRestart. */
     private static void store(Session finished) {
+        finished.count();
+        if (finished.written == 0) return;
         int size = finished.verticesPerPrimitive, captured = finished.layout.stride();
         for (int i = 0; i < finished.ranges.length; i++) {
             var target = finished.layout.targets().get(i);

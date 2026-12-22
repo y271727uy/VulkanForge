@@ -10,6 +10,7 @@ import net.vulkanmod.vulkan.Vulkan;
 import net.vulkanmod.vulkan.framebuffer.Framebuffer;
 import net.vulkanmod.vulkan.framebuffer.RenderPass;
 import net.vulkanmod.vulkan.texture.ImageUtil;
+import net.vulkanmod.vulkan.texture.RasterTransfer;
 import net.vulkanmod.vulkan.texture.VulkanImage;
 import org.lwjgl.system.MemoryUtil;
 import java.nio.IntBuffer;
@@ -53,6 +54,19 @@ public class VkGlFramebuffer {
     public static void preserveBindingBegin(){preserveBinding++;}
     public static void preserveBindingEnd(){if(preserveBinding>0)preserveBinding--;}
     public static void resetBoundFramebuffer(){if(preserveBinding>0)return;boundFramebuffer=null;VRenderSystem.getCompatState().bindDrawFramebuffer(0);drawResourceChanged();}
+    /**
+     * glBindFramebuffer: beginning a pass resets viewport and scissor to the whole target, but in GL both outlive the binding.
+     * Targets shared with vanilla RenderTargets keep the flipped viewport that beginRendering gives them.
+     */
+    public static void glBindFramebuffer(int t,int name){
+        GlCompatState state=VRenderSystem.getCompatState();
+        int x=state.viewportX(),y=state.viewportY(),w=state.viewportWidth(),h=state.viewportHeight();
+        int sx=state.scissorX(),sy=state.scissorY(),sw=state.scissorWidth(),sh=state.scissorHeight();
+        bindFramebuffer(t,name);
+        if(t==READ||!target(t)||!Renderer.isRecording()||name!=0&&(boundFramebuffer==null||boundFramebuffer.id!=name||boundFramebuffer.apiTarget!=null))return;
+        if(w>0&&h>0)VRenderSystem.setViewport(x,y,w,h);
+        if(state.scissorEnabled())VRenderSystem.setScissorBox(sx,sy,sw,sh);
+    }
     public static void bindFramebuffer(int t,int name){
         if(!target(t))return;
         VkGlFramebuffer f=name==0?null:map.get(name);
@@ -263,14 +277,14 @@ public class VkGlFramebuffer {
         GlFramebufferPlan.Build build=f==null?defaultPlan(views):f.plan(views);
         return build.complete()?build.plan():null;
     }
-    private static GlFramebufferPlan.Category category(VulkanImage image){
+    static GlFramebufferPlan.Category category(VulkanImage image){
         if(image==null)return GlFramebufferPlan.Category.UNORM;
         if(VulkanImage.isDepthFormat(image.format))return VulkanImage.isStencilFormat(image.format)?GlFramebufferPlan.Category.DEPTH_STENCIL:GlFramebufferPlan.Category.DEPTH;
         if(VulkanImage.isStencilFormat(image.format))return GlFramebufferPlan.Category.STENCIL;
         return switch(image.format){
             case VK_FORMAT_R8_SINT,VK_FORMAT_R8G8_SINT,VK_FORMAT_R8G8B8A8_SINT,VK_FORMAT_R16_SINT,VK_FORMAT_R16G16_SINT,VK_FORMAT_R16G16B16A16_SINT,VK_FORMAT_R32_SINT,VK_FORMAT_R32G32_SINT,VK_FORMAT_R32G32B32A32_SINT->GlFramebufferPlan.Category.SINT;
-            case VK_FORMAT_R8_UINT,VK_FORMAT_R8G8_UINT,VK_FORMAT_R8G8B8A8_UINT,VK_FORMAT_R16_UINT,VK_FORMAT_R16G16_UINT,VK_FORMAT_R16G16B16A16_UINT,VK_FORMAT_R32_UINT,VK_FORMAT_R32G32_UINT,VK_FORMAT_R32G32B32A32_UINT->GlFramebufferPlan.Category.UINT;
-            case VK_FORMAT_R16_SFLOAT,VK_FORMAT_R16G16_SFLOAT,VK_FORMAT_R16G16B16A16_SFLOAT,VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32G32_SFLOAT,VK_FORMAT_R32G32B32A32_SFLOAT->GlFramebufferPlan.Category.FLOAT;
+            case VK_FORMAT_R8_UINT,VK_FORMAT_R8G8_UINT,VK_FORMAT_R8G8B8A8_UINT,VK_FORMAT_R16_UINT,VK_FORMAT_R16G16_UINT,VK_FORMAT_R16G16B16A16_UINT,VK_FORMAT_R32_UINT,VK_FORMAT_R32G32_UINT,VK_FORMAT_R32G32B32A32_UINT,VK_FORMAT_A2B10G10R10_UINT_PACK32->GlFramebufferPlan.Category.UINT;
+            case VK_FORMAT_R16_SFLOAT,VK_FORMAT_R16G16_SFLOAT,VK_FORMAT_R16G16B16A16_SFLOAT,VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32G32_SFLOAT,VK_FORMAT_R32G32B32A32_SFLOAT,VK_FORMAT_B10G11R11_UFLOAT_PACK32->GlFramebufferPlan.Category.FLOAT;
             case VK_FORMAT_R8_SNORM,VK_FORMAT_R8G8_SNORM,VK_FORMAT_R8G8B8A8_SNORM,VK_FORMAT_R16_SNORM,VK_FORMAT_R16G16_SNORM,VK_FORMAT_R16G16B16A16_SNORM->GlFramebufferPlan.Category.SNORM;
             default->GlFramebufferPlan.Category.UNORM;
         };
@@ -369,6 +383,8 @@ public class VkGlFramebuffer {
     }
     /** Whether the read framebuffer stores GL row 0 first, whichever target the current viewport was set for. */
     public static boolean readRowsGlOrder(){return rowOrderGl(readFramebuffer)||Renderer.hasExplicitlyInvertedViewport();}
+    /** Read framebuffer; colour selectors only have to make sense when colour is read. */
+    public static GlFramebufferPlan readPlan(boolean color) { return blitPlan(true, color ? GlBlitPlan.COLOR_BIT : GlBlitPlan.DEPTH_BIT); }
     private static GlFramebufferPlan blitPlan(boolean read, int mask) {
         VkGlFramebuffer f = read ? readFramebuffer : boundFramebuffer;
         if (f == null || (mask & GlBlitPlan.COLOR_BIT) != 0
@@ -389,17 +405,23 @@ public class VkGlFramebuffer {
     public static void glBlitFramebuffer(int sx0,int sy0,int sx1,int sy1,int dx0,int dy0,int dx1,int dy1,int mask,int filter){
         GlFramebufferPlan source=blitPlan(true,mask),destination=blitPlan(false,mask);
         var state=VRenderSystem.getCompatState();GlClearPlan.Rect scissor=state.scissorEnabled()?new GlClearPlan.Rect(state.scissorX(),state.scissorY(),state.scissorWidth(),state.scissorHeight()):null;
-        // Rows are addressed as stored. When exactly one side keeps GL row order, mirror the other side's
-        // rectangle so GL's bottom-up coordinates land on the same image content.
-        boolean sourceGl=rowOrderGl(readFramebuffer),destinationGl=rowOrderGl(boundFramebuffer);
-        if(sourceGl!=destinationGl&&source!=null&&destination!=null){
-            if(sourceGl){int h=destination.height();dy0=h-dy0;dy1=h-dy1;}
-            else{int h=source.height();sy0=h-sy0;sy1=h-sy1;}
+        // Rows are addressed as stored: mirror the coordinates of a side that stores its top row first.
+        if(source!=null&&!rowOrderGl(readFramebuffer)){int h=source.height();sy0=h-sy0;sy1=h-sy1;}
+        if(destination!=null&&!rowOrderGl(boundFramebuffer)){
+            int h=destination.height();dy0=h-dy0;dy1=h-dy1;
+            if(scissor!=null)scissor=new GlClearPlan.Rect(scissor.x(),h-scissor.y()-scissor.height(),scissor.width(),scissor.height());
         }
         var result=GlBlitPlan.prepare(source,destination,new GlBlitPlan.Rect(sx0,sy0,sx1,sy1),new GlBlitPlan.Rect(dx0,dy0,dx1,dy1),mask,filter,scissor);
         if(!result.ok()){if(result.error()!=0)error(result.error());return;}
-        for(var operation:result.plan().transfers())if(!ImageUtil.canExecuteFramebufferBlit(operation,(VulkanImage)operation.source().identity(),(VulkanImage)operation.destination().identity())){error(0x502);return;}
-        complete(()->{for(var operation:result.plan().transfers())ImageUtil.executeFramebufferBlit(operation,(VulkanImage)operation.source().identity(),(VulkanImage)operation.destination().identity());});
+        List<GlBlitPlan.Transfer> transfers=new ArrayList<>();
+        for(var operation:result.plan().transfers()){
+            VulkanImage from=(VulkanImage)operation.source().identity(),to=(VulkanImage)operation.destination().identity();
+            // Drawing also serves images and formats the transfer commands do not support.
+            if(!ImageUtil.canExecuteFramebufferBlit(operation,from,to))operation=operation.drawn();
+            if(!ImageUtil.canExecuteFramebufferBlit(operation,from,to)){error(0x502);return;}
+            transfers.add(operation);
+        }
+        if(!transfers.isEmpty())complete(()->{for(var operation:transfers)ImageUtil.executeFramebufferBlit(operation,(VulkanImage)operation.source().identity(),(VulkanImage)operation.destination().identity());});
     }
     public static void clearBufferiv(int buffer,int drawbuffer,int[] values){if(clearComponents(buffer,drawbuffer,false,false)==0)return;clear(buffer,drawbuffer,GlClearPlan.Value.signed(values));}
     public static void clearBufferuiv(int buffer,int drawbuffer,int[] values){if(clearComponents(buffer,drawbuffer,false,true)==0)return;clear(buffer,drawbuffer,GlClearPlan.Value.unsigned(values));}
@@ -411,7 +433,22 @@ public class VkGlFramebuffer {
         GlClearPlan.Rect scissor=state.scissorEnabled()?new GlClearPlan.Rect(state.scissorX(),state.scissorY(),state.scissorWidth(),state.scissorHeight()):null;
         var result=GlClearPlan.prepare(drawPlan(),buffer,drawbuffer,value,masks,state.depthWriteMask(),state.frontStencil().writeMask(),scissor);
         if(!result.ok()){if(result.error()!=0)error(result.error());return;}
-        if(!result.plan().empty()&&!Renderer.getInstance().executeCompatClear(result.plan()))error(0x502);
+        if(!execute(result.plan()))error(0x502);
+    }
+    private static boolean execute(GlClearPlan plan){
+        if(plan.empty()||GlQueryObjects.discardsRendering())return true;
+        GlClearPlan direct=plan.select(false),drawn=plan.select(true);
+        if(!direct.empty()&&!Renderer.getInstance().executeCompatClear(direct))return false;
+        if(drawn.empty())return true;
+        GlFramebufferPlan target=currentPlan(false,true);if(target==null)return false;
+        var rect=plan.rect();int y=rowOrderGl(boundFramebuffer)?rect.y():target.height()-rect.y()-rect.height();
+        var area=new GlBlitPlan.Rect(rect.x(),y,rect.x()+rect.width(),y+rect.height());
+        return complete(()->{for(var clear:drawn.clears()){
+            if(clear.aspect()!=VK_IMAGE_ASPECT_COLOR_BIT){RasterTransfer.clearStencil(target.stencil(),area,clear.mask(),clear.value().stencil());continue;}
+            int[] value=clear.value().integers();
+            if(value==null){float[] floats=clear.value().floats();value=new int[4];for(int i=0;i<4;i++)value[i]=Float.floatToRawIntBits(floats[i]);}
+            RasterTransfer.clearColor(target.colorAtLocation(clear.location()),area,clear.mask(),value);
+        }});
     }
     public static void clearBufferiv(int buffer,int drawbuffer,IntBuffer values){if(values==null){error(0x501);return;}int[] a=new int[values.remaining()];for(int i=0;i<a.length;i++)a[i]=values.get(values.position()+i);clearBufferiv(buffer,drawbuffer,a);}
     public static void clearBufferuiv(int buffer,int drawbuffer,IntBuffer values){if(values==null){error(0x501);return;}int[] a=new int[values.remaining()];for(int i=0;i<a.length;i++)a[i]=values.get(values.position()+i);clearBufferuiv(buffer,drawbuffer,a);}
@@ -441,7 +478,7 @@ public class VkGlFramebuffer {
         java.util.List<GlClearPlan> operations=new java.util.ArrayList<>();
         if((mask&0x4000)!=0)for(int location=0;location<state.maxDrawBuffers();location++){
             var attachment=framebuffer.colorAtLocation(location);if(attachment==null)continue;
-            if(attachment.category().integer()){error(0x502);return;} // float-to-integer glClear conversion remains explicitly limited
+            if(attachment.category().integer())continue; // GL 3.3 p216: undefined; only glClearBufferiv/uiv define a value
             var result=GlClearPlan.prepare(framebuffer,0x1800,location,GlClearPlan.Value.floating(state.clearColorRed(),state.clearColorGreen(),state.clearColorBlue(),state.clearColorAlpha()),masks,state.depthWriteMask(),state.frontStencil().writeMask(),scissor);
             if(!result.ok()){error(result.error()!=0?result.error():0x502);return;}if(!result.plan().empty())operations.add(result.plan());
         }
@@ -452,7 +489,7 @@ public class VkGlFramebuffer {
             if(!result.ok()){error(result.error()!=0?result.error():0x502);return;}if(!result.plan().empty())operations.add(result.plan());
         }
         Renderer renderer=Renderer.getInstance();if(renderer==null){error(0x502);return;}
-        for(GlClearPlan operation:operations)if(!renderer.executeCompatClear(operation)){error(0x502);return;}
+        for(GlClearPlan operation:operations)if(!execute(operation)){error(0x502);return;}
     }
 
     public final int id;

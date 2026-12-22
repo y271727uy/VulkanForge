@@ -197,7 +197,7 @@ public final class GlProgramReflection {
             if(m.decoration(id,2,0)==0)throw failure("uniform struct lacks Block decoration");
             int binding=m.decoration(v.id,33,-1);if(binding<0||m.decoration(v.id,34,-1)!=0)throw failure("uniform block descriptor set/binding");
             List<Member> members=new ArrayList<>();
-            int size=m.flattenMembers(id,0,"",members,new HashSet<>());
+            int size=m.flattenMembers(id,0,"",true,members,new HashSet<>());
             String name=m.names.getOrDefault(id,m.names.getOrDefault(v.id,""));
             NativeBlock block=new NativeBlock(name,binding,List.copyOf(members),(size+15)/16*16,Set.copyOf(loaded.getOrDefault(v.id,Set.of())));
             if(result.putIfAbsent(binding,block)!=null)throw failure("duplicate uniform block binding");
@@ -208,17 +208,23 @@ public final class GlProgramReflection {
      * Appends the scalar/vector/matrix leaves of struct {@code id} with absolute offsets; nested struct members
      * are flattened to {@code member.field} names (GL's naming for struct members in blocks). Returns the end offset.
      */
-    private int flattenMembers(int id,int base,String prefix,List<Member> members,Set<Integer> nesting) {
+    private int flattenMembers(int id,int base,String prefix,boolean named,List<Member> members,Set<Integer> nesting) {
         Type type=type(id);int size=base;
         if(!nesting.add(id))throw failure("recursive struct");
         for(int i=0;i<type.args.length;i++) {
             int memberType=type.args[i];int offset=memberDecoration(id,i,35,-1);
-            String name=memberNames.get(key(id,i));if(name==null)throw failure("layout artifact lacks member names");
+            String name=memberNames.get(key(id,i));if(name==null){if(named)throw failure("layout artifact lacks member names");name="";}
             if(offset<0)throw failure("missing native member layout decoration");
             offset=Math.addExact(base,offset);
             Type t=type(memberType);
-            if(t.op==30){size=Math.max(size,flattenMembers(memberType,offset,prefix+name+".",members,nesting));continue;}
-            if(t.op==28&&t.args.length>0&&type(t.args[0]).op==30)throw failure("arrays of structs in uniform blocks are unsupported");
+            if(t.op==30){size=Math.max(size,flattenMembers(memberType,offset,prefix+name+".",named,members,nesting));continue;}
+            if(t.op==28&&t.args.length>0&&type(t.args[0]).op==30) {
+                int elements=constant(t.args[1],new HashSet<>())[0],elementStride=decoration(memberType,6,-1);
+                if(elements<1||elementStride<=0)throw failure("missing native struct array layout");
+                for(int element=0;element<elements;element++)
+                    size=Math.max(size,flattenMembers(t.args[0],offset+element*elementStride,prefix+name+"["+element+"].",named,members,nesting));
+                continue;
+            }
             Shape shape=shape(memberType);
             int arrayStride=shape.array?decoration(memberType,6,-1):0;
             int matrixStride=shape.columns>0?memberDecoration(id,i,7,-1):0;
@@ -244,6 +250,14 @@ public final class GlProgramReflection {
             int first=origin.member<0?0:origin.member,last=origin.member<0?block.args.length:origin.member+1;
             for(int member=first;member<last;member++) {
                 int offset=m.memberDecoration(id,member,35,-1);if(offset<0)throw failure("active member missing byte offset");
+                Type memberType=m.type(block.args[member]);
+                if(memberType.op==30||memberType.op==28&&m.type(memberType.args[0]).op==30) {
+                    // A struct counts as read as a whole: which of its members a dynamic index reaches is not tracked.
+                    List<Member> leaves=new ArrayList<>();m.flattenMembers(id,0,"",false,leaves,new HashSet<>());
+                    int end=member+1<block.args.length?m.memberDecoration(id,member+1,35,-1):Integer.MAX_VALUE;
+                    for(var leaf:leaves)if(leaf.offset>=offset&&leaf.offset<end)counts.merge(leaf.offset,leaf.shape.count,Math::max);
+                    continue;
+                }
                 Shape shape=m.shape(block.args[member]);int count=shape.count;
                 if(shape.array&&origin.member>=0&&origin.element>=0){if(origin.element>=count)throw failure("constant uniform array access outside native length");count=origin.element+1;}
                 counts.merge(offset,count,Math::max);

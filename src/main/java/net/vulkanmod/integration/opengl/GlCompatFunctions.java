@@ -250,7 +250,7 @@ public final class GlCompatFunctions {
 
     public static void genFramebuffers(int count, long framebuffers) { VkGlFramebuffer.genFramebuffers(count, framebuffers); }
     public static void deleteFramebuffers(int count, long framebuffers) { VkGlFramebuffer.deleteFramebuffers(count, framebuffers); }
-    public static void bindFramebuffer(int target, int framebuffer) { VkGlFramebuffer.bindFramebuffer(target, framebuffer); }
+    public static void bindFramebuffer(int target, int framebuffer) { VkGlFramebuffer.glBindFramebuffer(target, framebuffer); }
     public static void framebufferTexture2D(int target, int attachment, int texTarget, int texture, int level) { VkGlFramebuffer.framebufferTexture2D(target, attachment, texTarget, texture, level); }
     public static void framebufferRenderbuffer(int target, int attachment, int renderbufferTarget, int renderbuffer) { VkGlFramebuffer.framebufferRenderbuffer(target, attachment, renderbufferTarget, renderbuffer); }
     public static int checkFramebufferStatus(int target) { return VkGlFramebuffer.glCheckFramebufferStatus(target); }

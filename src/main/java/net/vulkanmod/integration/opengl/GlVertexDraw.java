@@ -30,6 +30,17 @@ public final class GlVertexDraw {
             this.indexType=indexType; this.instanceCount=instanceCount; this.topology=topology;
         }
         public boolean empty() { return instanceCount==0 || (indices==null ? vertexCount==0 : indexCount==0); }
+        /** Primitives the input assembler hands on, over all instances. */
+        long primitives() {
+            int size=switch(topology) {
+                case VK_PRIMITIVE_TOPOLOGY_POINT_LIST -> 1;
+                case VK_PRIMITIVE_TOPOLOGY_LINE_LIST -> 2;
+                case VK_PRIMITIVE_TOPOLOGY_LINE_LIST_WITH_ADJACENCY -> 4;
+                case VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST_WITH_ADJACENCY -> 6;
+                default -> 3;
+            };
+            return (long)((indices==null ? vertexCount : indexCount)/size)*instanceCount;
+        }
         @Override public void close() { MemoryUtil.memFree(vertices); MemoryUtil.memFree(instances); MemoryUtil.memFree(indices); }
     }
     private static final class Invalid extends RuntimeException {
@@ -51,6 +62,14 @@ public final class GlVertexDraw {
     public static Packet prepare(List<Input> inputs, boolean programValid, int mode, int first, int count,
                                  boolean indexed, int indexType, long offset, int instanceCount, int baseVertex,
                                  int baseInstance) {
+        return prepare(inputs, programValid, mode, first, count, indexed, indexType, offset, instanceCount, baseVertex, baseInstance, null);
+    }
+
+    /** {@code geometry}: the program's geometry shader, which must read the primitives {@code mode} assembles; or null. */
+    public static Packet prepare(List<Input> inputs, boolean programValid, int mode, int first, int count,
+                                 boolean indexed, int indexType, long offset, int instanceCount, int baseVertex,
+                                 int baseInstance, net.vulkanmod.integration.opengl.shader.GlGeometryLayout geometry) {
+        boolean adjacency=geometry!=null && mode>=0xA;
         ByteBuffer vertices=null, instances=null, indices=null;
         Packet result=null;
         try {
@@ -60,8 +79,11 @@ public final class GlVertexDraw {
                 case 0 -> VK_PRIMITIVE_TOPOLOGY_POINT_LIST;
                 case 1,2,3 -> VK_PRIMITIVE_TOPOLOGY_LINE_LIST;
                 case 4,5,6 -> VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+                case 0xA,0xB -> adjacency?VK_PRIMITIVE_TOPOLOGY_LINE_LIST_WITH_ADJACENCY:VK_PRIMITIVE_TOPOLOGY_LINE_LIST;
+                case 0xC,0xD -> adjacency?VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST_WITH_ADJACENCY:VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
                 default -> throw new Invalid(0x500);
             };
+            require(geometry==null || geometry.accepts(mode),0x502);
             require(first>=0 && count>=0 && instanceCount>=0 && (!indexed || offset>=0),0x501);
             int indexBytes=indexed?switch(indexType) {case 0x1401->1;case 0x1403->2;case 0x1405->4;default->throw new Invalid(0x500);}:0;
             for(int i=0;i<VkGlVertexArray.MAX_ATTRIBUTES;i++) {
@@ -92,7 +114,7 @@ public final class GlVertexDraw {
                     source[i]=(int)value; max=Math.max(max,value);
                 }
             }
-            int outputCount=bytes(GlPrimitiveRestart.outputCount(source,count,mode)*4L)/4;
+            int outputCount=bytes(GlPrimitiveRestart.outputCount(source,count,mode,adjacency)*4L)/4;
             if(outputCount==0)return result=new Packet(null,null,null,new VertexInputLayout(List.of(),List.of()),0,0,0,VK_INDEX_TYPE_UINT16,instanceCount,topology,false);
             int vertexTotal=(int)max+1;
             // Check every enabled array, including arrays not consumed by this shader, before allocating anything.
@@ -146,7 +168,8 @@ public final class GlVertexDraw {
             // GL3.3 table 2.14 selects the source vertex, including fan/strip exceptions. GraphicsPipeline selects
             // Vulkan's LAST mode where the device has it; otherwise Vulkan uses FIRST and the indices are rotated.
             boolean lastProvoking=VRenderSystem.getCompatState().provokingVertex()==0x8E4E;
-            boolean rotate=lastProvoking && mode!=0 && !net.vulkanmod.vulkan.device.DeviceManager.provokingVertexLastEnabled;
+            // A geometry shader sees the vertices in GL's order, so nothing is rotated in front of one.
+            boolean rotate=lastProvoking && mode!=0 && geometry==null && !net.vulkanmod.vulkan.device.DeviceManager.provokingVertexLastEnabled;
             boolean converted=mode!=0;
             int outputIndexType=max<=65535?VK_INDEX_TYPE_UINT16:VK_INDEX_TYPE_UINT32;
             if(indexed && indexType==0x1405)outputIndexType=VK_INDEX_TYPE_UINT32;
@@ -155,7 +178,7 @@ public final class GlVertexDraw {
                 bytes((long)vertices.remaining()+instances.remaining()+(long)outputCount*width);
                 indices=allocate((long)outputCount*width);
                 ByteBuffer output=indices;
-                GlPrimitiveRestart.emit(source,count,first,mode,lastProvoking,rotate,value->{
+                GlPrimitiveRestart.emit(source,count,first,mode,lastProvoking,rotate,adjacency,value->{
                     if(width==2)output.putShort((short)value);else output.putInt(value);
                 });
                 indices.flip();

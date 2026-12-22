@@ -457,7 +457,7 @@ public final class GlCoreFunctions {
     public static void glCompressedTexImage3D(int target, int level, int internalFormat, int width, int height, int depth, int border, ByteBuffer data) { GlTextureFunctions.compressedImage(target, level, internalFormat, width, height, depth, border, data, true); }
     public static void glCompressedTexSubImage3D(int target, int level, int xOffset, int yOffset, int zOffset, int width, int height, int depth, int format, ByteBuffer data) { GlTextureFunctions.compressedSubImage(target, level, xOffset, yOffset, zOffset, width, height, depth, format, data, true); }
     public static void glCopyTexImage2D(int target, int level, int internalFormat, int x, int y, int width, int height, int border) { VkGlTexture.copyTexImage2D(target, level, internalFormat, x, y, width, height, border); }
-    public static void glReadPixels(int x, int y, int width, int height, int format, int type, ByteBuffer pixels) { GlColorReadback.readPixels(x, y, width, height, format, type, pixels); }
+    public static void glReadPixels(int x, int y, int width, int height, int format, int type, ByteBuffer pixels) { GlReadPixels.read(x, y, width, height, format, type, pixels); }
     public static void glGetTexImage(int target, int level, int format, int type, long pixels) { VkGlTexture.getTextureImage(target, level, format, type, pixels); }
     public static void glGetTexImage(int target, int level, int format, int type, ByteBuffer pixels) { GlTextureFunctions.getImage(target, level, format, type, pixels); }
     public static void glGetTexImage(int target, int level, int format, int type, ShortBuffer pixels) { GlTextureFunctions.getImage(target, level, format, type, pixels); }
@@ -1059,7 +1059,7 @@ public final class GlCoreFunctions {
         return GlPointParameters.samplePosition(pname, index, value) ? value[0] : 0.0f;
     }
 
-    // Remaining glReadPixels shapes (same colour/depth contracts as the ByteBuffer/FloatBuffer forms).
+    // Remaining glReadPixels shapes.
     public static void glReadPixels(int x, int y, int width, int height, int format, int type, long pixels) { GlReadPixels.read(x, y, width, height, format, type, pixels); }
     public static void nglReadPixels(int x, int y, int width, int height, int format, int type, long pixels) { GlReadPixels.read(x, y, width, height, format, type, pixels); }
     public static void glReadPixels(int x, int y, int width, int height, int format, int type, IntBuffer pixels) { GlReadPixels.read(x, y, width, height, format, type, pixels); }

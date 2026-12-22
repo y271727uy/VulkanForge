@@ -468,7 +468,7 @@ public class GlStateManagerM {
     @Overwrite(remap = false)
     public static void _glBindFramebuffer(int i, int j) {
         RenderSystem.assertOnRenderThread();
-        VkGlFramebuffer.bindFramebuffer(i, j);
+        VkGlFramebuffer.glBindFramebuffer(i, j);
     }
 
     /**
