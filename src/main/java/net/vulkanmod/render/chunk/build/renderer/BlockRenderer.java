@@ -20,6 +20,7 @@ import net.vulkanmod.render.chunk.build.thread.BuilderResources;
 import net.vulkanmod.render.chunk.cull.QuadFacing;
 import net.vulkanmod.render.model.quad.QuadUtils;
 import net.vulkanmod.render.model.quad.ModelQuadView;
+import net.vulkanmod.render.model.quad.QuadGeometry;
 import net.vulkanmod.render.vertex.TerrainBufferBuilder;
 import net.vulkanmod.render.vertex.TerrainBuilder;
 import net.vulkanmod.render.vertex.TerrainRenderType;
@@ -95,7 +96,6 @@ public class BlockRenderer extends AbstractBlockRenderContext {
 
         TerrainRenderType quadRenderType = TerrainRenderType.getRemapped(TerrainRenderType.get(renderLayer));
         TerrainBuilder terrainBuilder = this.resources.builderPack.builder(quadRenderType);
-        terrainBuilder.setBlockAttributes(this.blockState, this.blockPos);
 
         LightPipeline lightPipeline = ao ? this.smoothLightPipeline : this.flatLightPipeline;
 
@@ -105,11 +105,11 @@ public class BlockRenderer extends AbstractBlockRenderContext {
     }
 
     private void bufferQuad(TerrainBuilder terrainBuilder, TerrainRenderType renderType, ModelQuadView quad, int tint) {
-        terrainBuilder.verifyBlockAttributes(this.blockState, this.blockPos);
-        // Preserve Forge winding and vertex order. Only FRAPI quads use directional buckets.
+        // Preserve Forge winding and vertex order.
         boolean forge = quad == forgeQuad;
-        QuadFacing quadFacing = forge || renderType == TerrainRenderType.TRANSLUCENT || !this.backFaceCulling
-                ? QuadFacing.UNDEFINED : quad.getQuadFacing();
+        QuadFacing quadFacing = renderType == TerrainRenderType.TRANSLUCENT || renderType == TerrainRenderType.TRIPWIRE
+                || !this.backFaceCulling
+                ? QuadFacing.UNDEFINED : QuadGeometry.cullFacing(quad, pos.x(), pos.y(), pos.z());
 
         TerrainBufferBuilder bufferBuilder = terrainBuilder.getBufferBuilder(quadFacing.ordinal());
 
@@ -154,7 +154,6 @@ public class BlockRenderer extends AbstractBlockRenderContext {
             boolean ao = useAO && nonEmissive && model.useAmbientOcclusion(state, layer);
             type = TerrainRenderType.getRemapped(type);
             TerrainBuilder builder = resources.builderPack.builder(type);
-            builder.setBlockAttributes(state, blockPos);
             for (int side = 0; side <= DIRECTIONS.length; side++) {
                 Direction face = side == DIRECTIONS.length ? null : DIRECTIONS[side];
                 if (face != null && isFaceCulled(face)) continue;

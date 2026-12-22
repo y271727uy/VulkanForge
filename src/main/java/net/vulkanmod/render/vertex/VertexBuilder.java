@@ -16,9 +16,6 @@ public interface VertexBuilder {
 
     void normal(long ptr, int normal);
 
-    void material(long ptr, float x, float y, float z, int materialId, int renderTypeId, int blockEmission,
-                  int localPosX, int localPosY, int localPosZ);
-
     int getStride();
 
     class DefaultVertexBuilder implements VertexBuilder {
@@ -66,19 +63,13 @@ public interface VertexBuilder {
         }
 
         @Override
-        public void material(long ptr, float x, float y, float z, int materialId, int renderTypeId,
-                             int blockEmission, int localPosX, int localPosY, int localPosZ) {
-            // The stock vertex format has no material channel.
-        }
-
-        @Override
         public int getStride() {
             return VERTEX_SIZE;
         }
     }
 
     class CompressedVertexBuilder implements VertexBuilder {
-        private static final int VERTEX_SIZE = 24;
+        private static final int VERTEX_SIZE = 16;
         public static final float POS_CONV_MUL = 2048.0f;
         public static final float POS_OFFSET = -4.0f;
         public static final float POS_OFFSET_CONV = POS_OFFSET * POS_CONV_MUL;
@@ -90,7 +81,6 @@ public interface VertexBuilder {
             this.light(ptr, light);
             uv(ptr, u, v);
             color(ptr, color);
-            normal(ptr, packedNormal);
         }
 
         @Override
@@ -119,13 +109,7 @@ public interface VertexBuilder {
 
         @Override
         public void normal(long ptr, int normal) {
-            MemoryUtil.memPutInt(ptr + 20, normal);
-        }
-
-        @Override
-        public void material(long ptr, float x, float y, float z, int materialId, int renderTypeId,
-                             int blockEmission, int localPosX, int localPosY, int localPosZ) {
-            MemoryUtil.memPutInt(ptr + 16, materialId);
+            // The compact format has no normal: directional shading is already in the vertex color.
         }
 
         @Override

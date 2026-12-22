@@ -1031,7 +1031,6 @@ public abstract class MinecraftMixin {
             }
             this.vulkanmod$devCameraSequenceFinished = true;
             Initializer.LOGGER.info("Dev camera sequence finished after {} captures", steps.length);
-            if (Boolean.getBoolean("vulkanmod.performance.verifyBlockAttributes")) Initializer.LOGGER.info("BLOCK_ATTRIBUTE_PARITY verifiedQuads={}", net.vulkanmod.render.vertex.TerrainBuilder.verifiedBlockAttributeQuads());
             if (Boolean.getBoolean(VULKANMOD_DEV_CAMERA_SEQUENCE_EXIT_PROPERTY)) {
                 this.vulkanmod$beginCameraSequenceExit();
             }

@@ -21,6 +21,7 @@ import net.fabricmc.fabric.impl.client.indigo.renderer.helper.NormalHelper;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Vec3i;
 import net.minecraft.util.Mth;
+import net.vulkanmod.render.chunk.cull.QuadFacing;
 import net.vulkanmod.render.vertex.format.I32_SNorm;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3f;
@@ -92,6 +93,43 @@ public final class QuadGeometry {
         }
 
         return pack(normX, normY, normZ, target);
+    }
+
+    /**
+     * The bucket whose section-wide culling never hides a face the rasterizer would show. The nominal direction is not
+     * enough: models may wind a quad against it, and a quad may lie outside its section's bounds.
+     * Offsets place the quad in the section.
+     */
+    public static QuadFacing cullFacing(ModelQuadView q, float offsetX, float offsetY, float offsetZ) {
+        if (parallel(q, Direction.Axis.X))
+            return cullFacing(q, Direction.Axis.Y, Direction.Axis.Z, Direction.Axis.X, offsetX, QuadFacing.X_POS, QuadFacing.X_NEG);
+        if (parallel(q, Direction.Axis.Y))
+            return cullFacing(q, Direction.Axis.Z, Direction.Axis.X, Direction.Axis.Y, offsetY, QuadFacing.Y_POS, QuadFacing.Y_NEG);
+        if (parallel(q, Direction.Axis.Z))
+            return cullFacing(q, Direction.Axis.X, Direction.Axis.Y, Direction.Axis.Z, offsetZ, QuadFacing.Z_POS, QuadFacing.Z_NEG);
+        return QuadFacing.UNDEFINED;
+    }
+
+    private static QuadFacing cullFacing(ModelQuadView q, Direction.Axis u, Direction.Axis v, Direction.Axis plane,
+                                         float offset, QuadFacing positive, QuadFacing negative) {
+        // The triangles the index buffer draws; a folded quad can show both of its sides.
+        float first = winding(q, 0, 1, 2, u, v);
+        float second = winding(q, 2, 3, 0, u, v);
+        float min = Float.POSITIVE_INFINITY, max = Float.NEGATIVE_INFINITY;
+        for (int i = 0; i < 4; i++) {
+            float position = offset + coordinate(q, i, plane);
+            min = Math.min(min, position);
+            max = Math.max(max, position);
+        }
+        if (first >= 0 && second >= 0 && first + second > 0 && min >= 0) return positive;
+        if (first <= 0 && second <= 0 && first + second < 0 && max <= 16) return negative;
+        return QuadFacing.UNDEFINED;
+    }
+
+    private static float winding(ModelQuadView q, int a, int b, int c, Direction.Axis u, Direction.Axis v) {
+        float au = coordinate(q, a, u), av = coordinate(q, a, v);
+        return (coordinate(q, b, u) - au) * (coordinate(q, c, v) - av)
+                - (coordinate(q, b, v) - av) * (coordinate(q, c, u) - au);
     }
 
     private static int pack(float x, float y, float z, @Nullable Vector3f target) {

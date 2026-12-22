@@ -23,12 +23,6 @@ public class TerrainBufferBuilder implements VertexConsumer {
 	private long elementPtr;
 
     private VertexBuilder vertexBuilder;
-    private int materialId;
-    private int renderTypeId;
-    private int blockEmission;
-    private int localPosX;
-    private int localPosY;
-    private int localPosZ;
 
     public TerrainBufferBuilder(int size, int vertexSize, VertexBuilder vertexBuilder) {
         this.bufferPtr = ALLOCATOR.malloc(size);
@@ -75,8 +69,6 @@ public class TerrainBufferBuilder implements VertexConsumer {
         try {
         final long ptr = this.bufferPtr + this.nextElementByte;
         this.vertexBuilder.vertex(ptr, x, y, z, color, u, v, light, packedNormal);
-        this.vertexBuilder.material(ptr, x, y, z, this.materialId, this.renderTypeId, this.blockEmission,
-                this.localPosX, this.localPosY, this.localPosZ);
         this.endVertex();
     
         } finally { net.vulkanmod.dev.Phase4Chunks.stop(net.vulkanmod.dev.Phase4Chunks.Scope.VERTEX, phase4ChunkStart); }
@@ -116,31 +108,9 @@ public class TerrainBufferBuilder implements VertexConsumer {
 		this.endVertex();
 
 		this.vertexBuilder.position(this.elementPtr, x, y, z);
-        this.vertexBuilder.material(this.elementPtr, x, y, z, this.materialId, this.renderTypeId, this.blockEmission,
-                this.localPosX, this.localPosY, this.localPosZ);
 
 		return this;
 	}
-
-    void verifyBlockAttributes(int material, int type, int emission, int x, int y, int z) {
-        if (materialId != material || renderTypeId != type || blockEmission != emission
-                || localPosX != x || localPosY != y || localPosZ != z)
-            throw new IllegalStateException("Block attribute parity: metadata differs before quad submission");
-    }
-
-    public void setMaterialId(int materialId) {
-        this.materialId = materialId;
-    }
-
-    public void setBlockAttributes(int materialId, int renderTypeId, int blockEmission,
-                                   int localPosX, int localPosY, int localPosZ) {
-        this.materialId = materialId;
-        this.renderTypeId = renderTypeId;
-        this.blockEmission = blockEmission;
-        this.localPosX = localPosX;
-        this.localPosY = localPosY;
-        this.localPosZ = localPosZ;
-    }
 
 	public VertexConsumer setColor(int r, int g, int b, int a) {
 		int color = (a & 0xFF) << 24 | (b & 0xFF) << 16 | (g & 0xFF) << 8 | (r & 0xFF);

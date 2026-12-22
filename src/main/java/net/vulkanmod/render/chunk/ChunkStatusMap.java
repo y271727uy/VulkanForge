@@ -53,7 +53,12 @@ public class ChunkStatusMap {
         for (int x1 = x - 1; x1 <= x + 1; ++x1) {
             for (int z1 = z - 1; z1 <= z + 1; ++z1) {
                 if (checkNeighbours(x1, z1)) {
-                    map.put(ChunkPos.asLong(x1, z1), ALL_FLAGS);
+                    if (map.put(ChunkPos.asLong(x1, z1), ALL_FLAGS) != ALL_FLAGS) {
+                        // Sections skipped while it was not ready are still dirty.
+                        WorldRenderer worldRenderer = WorldRenderer.getInstance();
+                        if (worldRenderer != null)
+                            worldRenderer.scheduleGraphUpdate();
+                    }
                 }
                 else {
                     long l = ChunkPos.asLong(x1, z1);

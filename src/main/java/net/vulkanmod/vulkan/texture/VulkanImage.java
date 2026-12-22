@@ -41,6 +41,8 @@ public class VulkanImage {
     public final int samples;
     /** The alpha channel only pads a GL RGB format: it holds one, and draws, clears and transfers must keep it so. */
     public boolean opaque;
+    /** A mod's full-screen pass copied rows here from an image that stores its top row first, such as the main target. */
+    public boolean topRowFirst;
     public final long size;
     /** Null for uncompressed formats; formatSize is zero for block-compressed images. */
     public final GlCompressedFormats.BlockInfo blockInfo;

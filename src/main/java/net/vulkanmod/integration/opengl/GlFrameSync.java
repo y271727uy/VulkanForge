@@ -38,14 +38,6 @@ public final class GlFrameSync {
                 throw new IllegalStateException("Pre-renderer GL completion device wait failed: " + result);
             return afterCompletion.get();
         }
-        GlCompatState state = VRenderSystem.getCompatState();
-        int readId = state.readFramebuffer(), drawId = state.drawFramebuffer();
-        Pipeline pipeline = renderer.getBoundPipeline();
-        int vx = state.viewportX(), vy = state.viewportY(), vw = state.viewportWidth(), vh = state.viewportHeight();
-        int sx = state.scissorX(), sy = state.scissorY(), sw = state.scissorWidth(), sh = state.scissorHeight();
-        boolean scissor = state.scissorEnabled();
-        boolean cull = state.cullEnabled();
-        Renderer.Scissor physicalScissor = Renderer.getScissor();
         // Outside a frame flushForReadback is a no-op. Submit pending uploads and wait for
         // the device explicitly, otherwise a fence could claim completion of an in-flight frame.
         if (!Renderer.isRecording()) {
@@ -55,33 +47,58 @@ public final class GlFrameSync {
                 throw new IllegalStateException("GL completion device wait failed: " + result);
             return afterCompletion.get();
         }
+        return interruptPass(() -> {
+            // Submits and waits all recorded draws, then leaves a fresh command buffer without a pass.
+            renderer.flushForReadback();
+            return afterCompletion.get();
+        });
+    }
+
+    /** Records {@code commands} between two halves of the current render pass, which goes on with the same contents. */
+    public static void outsideRenderPass(Runnable commands) {
+        interruptPass(() -> {
+            Renderer.getInstance().endRenderPass();
+            commands.run();
+            return null;
+        });
+    }
+
+    /** Runs {@code body}, which ends the current pass, then resumes the pass and the GL-visible render state. */
+    private static <T> T interruptPass(Supplier<T> body) {
+        Renderer renderer = Renderer.getInstance();
+        GlCompatState state = VRenderSystem.getCompatState();
+        int readId = state.readFramebuffer(), drawId = state.drawFramebuffer();
+        Pipeline pipeline = renderer.getBoundPipeline();
+        int vx = state.viewportX(), vy = state.viewportY(), vw = state.viewportWidth(), vh = state.viewportHeight();
+        int sx = state.scissorX(), sy = state.scissorY(), sw = state.scissorWidth(), sh = state.scissorHeight();
+        boolean scissor = state.scissorEnabled();
+        boolean cull = state.cullEnabled();
+        Renderer.Scissor physicalScissor = Renderer.getScissor();
         // The pass ends below are internal, not GL binds: keep the GL draw binding (restored explicitly after).
         VkGlFramebuffer.preserveBindingBegin();
         try {
-        // Submits and waits all recorded draws, then leaves a fresh command buffer without a pass.
-        renderer.flushForReadback();
-        try {
-            return afterCompletion.get();
+            return body.get();
         } finally {
-            if (Renderer.isRecording()) {
-                if (drawId != 0 && VkGlFramebuffer.getFramebuffer(drawId) == null) drawId = 0;
-                if (readId != 0 && VkGlFramebuffer.getFramebuffer(readId) == null) readId = 0;
-                if (drawId != 0) {
-                    VkGlFramebuffer.bindFramebuffer(0x8CA9, drawId); // GL_DRAW_FRAMEBUFFER, LOAD on resume
-                } else {
-                    renderer.getMainPass().rebindMainTarget();
+            try {
+                if (Renderer.isRecording()) {
+                    if (drawId != 0 && VkGlFramebuffer.getFramebuffer(drawId) == null) drawId = 0;
+                    if (readId != 0 && VkGlFramebuffer.getFramebuffer(readId) == null) readId = 0;
+                    if (drawId != 0) {
+                        VkGlFramebuffer.bindFramebuffer(0x8CA9, drawId); // GL_DRAW_FRAMEBUFFER, LOAD on resume
+                    } else {
+                        renderer.getMainPass().rebindMainTarget();
+                    }
+                    VkGlFramebuffer.bindFramebuffer(0x8CA8, readId); // GL_READ_FRAMEBUFFER
+                    VRenderSystem.setViewport(vx, vy, vw, vh);
+                    VRenderSystem.setScissorBox(sx, sy, sw, sh);
+                    if (scissor) VRenderSystem.enableScissor(); else VRenderSystem.disableScissor();
+                    if (physicalScissor != null) Renderer.restoreScissor(physicalScissor);
+                    if (cull) VRenderSystem.enableCull(); else VRenderSystem.disableCull();
+                    renderer.restoreGraphicsPipeline(pipeline);
                 }
-                VkGlFramebuffer.bindFramebuffer(0x8CA8, readId); // GL_READ_FRAMEBUFFER
-                VRenderSystem.setViewport(vx, vy, vw, vh);
-                VRenderSystem.setScissorBox(sx, sy, sw, sh);
-                if (scissor) VRenderSystem.enableScissor(); else VRenderSystem.disableScissor();
-                if (physicalScissor != null) Renderer.restoreScissor(physicalScissor);
-                if (cull) VRenderSystem.enableCull(); else VRenderSystem.disableCull();
-                renderer.restoreGraphicsPipeline(pipeline);
+            } finally {
+                VkGlFramebuffer.preserveBindingEnd();
             }
-        }
-        } finally {
-            VkGlFramebuffer.preserveBindingEnd();
         }
     }
 }

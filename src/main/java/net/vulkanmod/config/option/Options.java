@@ -425,6 +425,10 @@ public abstract class Options {
                                 .setTooltip(Component.translatable("vulkanmod.options.backfaceCulling.tooltip"))
                                 .markSharedWithEmbeddium()),
                         vulkanOnly(createIndirectDrawOption()),
+                        vulkanOnly(new SwitchOption(Component.translatable("vulkanmod.options.occlusionCulling"),
+                                         value -> config.occlusionCulling = value,
+                                         () -> config.occlusionCulling)
+                                .setTooltip(Component.translatable("vulkanmod.options.occlusionCulling.tooltip"))),
                 })
         };
 

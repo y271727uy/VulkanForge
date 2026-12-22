@@ -70,8 +70,7 @@ public record GlComputeProgram(String source, List<Resource> blocks, List<Resour
         long result = 0;
         try {
             shaderc_compile_options_set_target_env(options, shaderc_target_env_opengl, shaderc_env_version_opengl_4_5);
-            result = shaderc_compile_into_preprocessed_text(compiler, source, shaderc_glsl_compute_shader,
-                    "gl_compute.csh", "main", options);
+            result = GlProgramCompiler.run(compiler, source, shaderc_glsl_compute_shader, "gl_compute.csh", options, true);
             if (result == 0) throw new IllegalArgumentException("compute preprocess: shaderc null result");
             if (shaderc_result_get_compilation_status(result) != shaderc_compilation_status_success)
                 throw new IllegalArgumentException("compute preprocess: " + shaderc_result_get_error_message(result));

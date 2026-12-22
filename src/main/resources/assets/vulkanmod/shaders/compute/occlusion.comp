@@ -1,0 +1,162 @@
+#version 450
+
+// Terrain occlusion culling. Compiled once per pass, with one of these defined:
+//   PASS_DEPTH    level 0 of the depth pyramid from the depth attachment
+//   PASS_REDUCE   level N of the pyramid from level N - 1
+//   PASS_SECTIONS box of every section against the pyramid
+//   PASS_COMMANDS draw commands of the sections phase 1 left out, disabled for hidden sections
+//
+// A pyramid texel holds the farthest depth of the pixels it covers (far = 1). Level sizes round up, so a texel of
+// level N covers exactly the CELL * 2^N pixel square at its position.
+
+#ifdef PASS_DEPTH
+#extension GL_EXT_samplerless_texture_functions : require
+#endif
+
+const int CELL = 8;
+
+layout(std430, binding = 0) readonly buffer Frame {
+    mat4 mvp;           // camera-relative, as in the terrain vertex shader
+    vec4 viewport;      // x, y, width, height in depth texels; height is negative on top-down targets
+    ivec2 depthSize;
+    uint sectionCount;
+    uint commandCount;
+    uint levels;
+    uint glDepthRange;  // 1: clip z is in [-w, w]
+    uint serial;
+    uint reserved;
+    vec4 boxes[];       // min, max per section, relative to the camera
+};
+struct Command { uint indexCount, instanceCount, firstIndex, vertexOffset, firstInstance, section, pad0, pad1; };
+layout(std430, binding = 1) readonly buffer Candidates { Command candidates[]; };
+layout(std430, binding = 2) writeonly buffer Commands { Command commands[]; };
+layout(std430, binding = 3) buffer Visibility { uint visibility[]; };
+layout(std430, binding = 4) buffer Pyramid { float pyramid[]; };
+layout(std430, binding = 5) writeonly buffer Readback { uint readbackSerial; uint readbackVisibility[]; };
+
+layout(push_constant) uniform Push { uint level; };
+
+ivec2 levelSize(uint l) {
+    int span = CELL << l;
+    return (depthSize + span - 1) / span;
+}
+
+int levelOffset(uint l) {
+    int offset = 0;
+    for (uint i = 0u; i < l; i++) {
+        ivec2 size = levelSize(i);
+        offset += size.x * size.y;
+    }
+    return offset;
+}
+
+#ifdef PASS_DEPTH
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 6) uniform texture2D DepthAttachment;
+
+void main() {
+    ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = levelSize(0u);
+    if (any(greaterThanEqual(texel, size))) return;
+
+    ivec2 first = texel * CELL;
+    ivec2 last = min(first + CELL, depthSize);
+    float farthest = 0.0;
+    for (int y = first.y; y < last.y; y++)
+        for (int x = first.x; x < last.x; x++)
+            farthest = max(farthest, texelFetch(DepthAttachment, ivec2(x, y), 0).r);
+    pyramid[texel.y * size.x + texel.x] = farthest;
+}
+#endif
+
+#ifdef PASS_REDUCE
+layout(local_size_x = 8, local_size_y = 8) in;
+
+void main() {
+    ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = levelSize(level);
+    if (any(greaterThanEqual(texel, size))) return;
+
+    ivec2 belowSize = levelSize(level - 1u);
+    int below = levelOffset(level - 1u);
+    ivec2 a = texel * 2;
+    ivec2 b = min(a + 1, belowSize - 1);
+    float farthest = max(
+            max(pyramid[below + a.y * belowSize.x + a.x], pyramid[below + a.y * belowSize.x + b.x]),
+            max(pyramid[below + b.y * belowSize.x + a.x], pyramid[below + b.y * belowSize.x + b.x]));
+    pyramid[below + belowSize.x * belowSize.y + texel.y * size.x + texel.x] = farthest;
+}
+#endif
+
+#ifdef PASS_SECTIONS
+layout(local_size_x = 32) in;
+
+// Covers the rounding differences between this projection and the rasterizer's.
+const float DEPTH_SLACK = 1e-6;
+const int MAX_SPAN = 3;
+
+shared uint visibleBits;
+
+bool isVisible(vec3 lower, vec3 upper) {
+    vec2 lo = vec2(1e30), hi = vec2(-1e30);
+    float nearest = 1.0;
+    for (int i = 0; i < 8; i++) {
+        vec4 clip = mvp * vec4(mix(lower, upper, vec3(i & 1, (i >> 1) & 1, (i >> 2) & 1)), 1.0);
+        if (clip.w < 1e-3) return true;
+        vec3 ndc = clip.xyz / clip.w;
+        float depth = glDepthRange != 0u ? ndc.z * 0.5 + 0.5 : ndc.z;
+        if (depth <= 0.0) return true;
+        vec2 pixel = viewport.xy + (ndc.xy * 0.5 + 0.5) * viewport.zw;
+        lo = min(lo, pixel);
+        hi = max(hi, pixel);
+        nearest = min(nearest, depth);
+    }
+
+    // The frustum was already tested on the CPU. Boxes off the target have no depth to compare with.
+    if (any(lessThan(hi, vec2(0.0))) || any(greaterThan(lo, vec2(depthSize)))) return true;
+
+    ivec2 last = (depthSize - 1) / CELL;
+    ivec2 a = clamp(ivec2(floor(max(lo, vec2(0.0)))) - 1, ivec2(0), depthSize - 1) / CELL;
+    ivec2 b = min(ivec2(floor(min(hi, vec2(depthSize)))) + 1, depthSize - 1) / CELL;
+    b = min(b, last);
+
+    uint l = 0u;
+    while (l + 1u < levels && any(greaterThanEqual((b >> l) - (a >> l), ivec2(MAX_SPAN)))) l++;
+    ivec2 size = levelSize(l);
+    int offset = levelOffset(l);
+    a >>= l;
+    b >>= l;
+    for (int y = a.y; y <= b.y; y++)
+        for (int x = a.x; x <= b.x; x++)
+            if (nearest - DEPTH_SLACK <= pyramid[offset + y * size.x + x]) return true;
+    return false;
+}
+
+void main() {
+    if (gl_LocalInvocationIndex == 0u) visibleBits = 0u;
+    barrier();
+
+    uint i = gl_GlobalInvocationID.x;
+    if (i < sectionCount && isVisible(boxes[i * 2u].xyz, boxes[i * 2u + 1u].xyz))
+        atomicOr(visibleBits, 1u << gl_LocalInvocationIndex);
+    barrier();
+
+    if (gl_LocalInvocationIndex == 0u) {
+        visibility[gl_WorkGroupID.x] = visibleBits;
+        readbackVisibility[gl_WorkGroupID.x] = visibleBits;
+        if (gl_WorkGroupID.x == 0u) readbackSerial = serial;
+    }
+}
+#endif
+
+#ifdef PASS_COMMANDS
+layout(local_size_x = 64) in;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= commandCount) return;
+    Command command = candidates[i];
+    command.instanceCount = (visibility[command.section >> 5u] >> (command.section & 31u)) & 1u;
+    commands[i] = command;
+}
+#endif

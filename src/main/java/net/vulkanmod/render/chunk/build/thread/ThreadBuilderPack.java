@@ -26,7 +26,7 @@ public class ThreadBuilderPack {
             } else {
                 vertexBuilder = new VertexBuilder.DefaultVertexBuilder();
             }
-            return new TerrainBuilder(size, vertexBuilder, renderType);
+            return new TerrainBuilder(size, vertexBuilder);
         };
     }
 

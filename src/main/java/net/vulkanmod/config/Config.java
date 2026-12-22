@@ -20,6 +20,7 @@ public class Config {
 
     public int advCulling = 2;
     public boolean indirectDraw = true;
+    public boolean occlusionCulling = true;
 
     public boolean uniqueOpaqueLayer = true;
     public boolean entityCulling = true;

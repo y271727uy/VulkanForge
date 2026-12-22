@@ -8,6 +8,7 @@ import net.vulkanmod.render.chunk.ChunkAreaManager;
 import net.vulkanmod.render.chunk.RenderSection;
 import net.vulkanmod.render.chunk.build.UploadBuffer;
 import net.vulkanmod.render.chunk.cull.QuadFacing;
+import net.vulkanmod.render.chunk.cull.TerrainOcclusion;
 import net.vulkanmod.render.chunk.util.StaticQueue;
 import net.vulkanmod.render.vertex.CustomVertexFormat;
 import net.vulkanmod.render.vertex.TerrainRenderType;
@@ -16,6 +17,7 @@ import net.vulkanmod.vulkan.memory.buffer.IndexBuffer;
 import net.vulkanmod.vulkan.memory.buffer.IndirectBuffer;
 import net.vulkanmod.vulkan.memory.buffer.index.AutoIndexBuffer;
 import net.vulkanmod.vulkan.shader.Pipeline;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3i;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
@@ -36,8 +38,13 @@ public class DrawBuffers {
     public static final int INDEX_SIZE = Short.BYTES;
     public static final int UNDEFINED_FACING_IDX = QuadFacing.UNDEFINED.ordinal();
     public static final float POS_OFFSET = CustomVertexFormat.getPositionOffset();
-    private static final int CMD_STRIDE = 32;
+    public static final int CMD_STRIDE = 32;
     private static final long CMD_BUFFER_PTR = MemoryUtil.nmemAlignedAlloc(
+            CMD_STRIDE,
+            (long) ChunkAreaManager.AREA_SIZE * QuadFacing.COUNT * CMD_STRIDE
+    );
+    /** Commands of sections that wait for the occlusion test. */
+    private static final long CANDIDATE_BUFFER_PTR = MemoryUtil.nmemAlignedAlloc(
             CMD_STRIDE,
             (long) ChunkAreaManager.AREA_SIZE * QuadFacing.COUNT * CMD_STRIDE
     );
@@ -100,6 +107,7 @@ public class DrawBuffers {
             for (int i = 0; i < QuadFacing.COUNT; i++) {
                 section.getDrawParameters(renderType, i).set(0, -1, -1, 0);
             }
+            section.setGeometryBounds(renderType, null);
 
             buffer.release();
             return;
@@ -111,9 +119,19 @@ public class DrawBuffers {
             areaBuffer = this.getAreaBufferOrAlloc(renderType);
             areaBuffer.freeSegment(oldOffset);
             sharedSegment = areaBuffer.allocateSegment(totalSize);
+            // Adjacent facings are drawn as one command, so the shared quad indices must cover the whole segment.
+            Renderer.getDrawer().getQuadsIndexBuffer().checkCapacity(totalSize / vertexSize());
         }
 
         int uploadOffset = 0;
+
+        short[] bounds = buffer.bounds();
+        SectionUploadState boundsState = SectionUploadState.capture(section);
+        UploadManager.INSTANCE.addCompletionCallback(() -> {
+            if (boundsState.matches(section)) {
+                section.setGeometryBounds(renderType, bounds);
+            }
+        });
 
         for (int i = 0; i < QuadFacing.COUNT; i++) {
             DrawParameters drawParameters = section.getDrawParameters(renderType, i);
@@ -139,8 +157,6 @@ public class DrawBuffers {
                 int oldIndexOffset = drawParameters.firstIndex > 0 ? drawParameters.firstIndex : -1;
                 AreaBuffer.Segment segment = this.indexBuffer.upload(buffer.getIndexBuffer(), oldIndexOffset, drawParameters);
                 firstIndex = segment.offset / INDEX_SIZE;
-            } else if (vertexBuffer != null) {
-                Renderer.getDrawer().getQuadsIndexBuffer().checkCapacity(vertexBuffer.limit() / vertexSize());
             }
 
             int committedFirstIndex = firstIndex;
@@ -218,34 +234,7 @@ public class DrawBuffers {
         int drawCount = 0;
 
         if (backFaceCulling) {
-            for (var iterator = queue.iterator(false); iterator.hasNext(); ) {
-                final RenderSection section = iterator.next();
-                int mask = getMask(cameraPos, section);
-                long ptr = bufferPtr + ((long) drawCount * CMD_STRIDE);
-
-                for (int i = 0; i < QuadFacing.COUNT; i++) {
-                    if ((mask & (1 << i)) == 0) {
-                        continue;
-                    }
-
-                    DrawParameters drawParameters = section.getDrawParameters(terrainRenderType, i);
-                    if (drawParameters.indexCount <= 0) {
-                        continue;
-                    }
-
-                    net.vulkanmod.dev.IceWaterProbe.submission(section, terrainRenderType, drawCount,
-                            false, mask, drawParameters, this.getAreaBuffer(terrainRenderType), this.indexBuffer, "indirect_directional");
-
-                    MemoryUtil.memPutInt(ptr, drawParameters.indexCount);
-                    MemoryUtil.memPutInt(ptr + 4, 1);
-                    MemoryUtil.memPutInt(ptr + 8, drawParameters.firstIndex == -1 ? 0 : drawParameters.firstIndex);
-                    MemoryUtil.memPutInt(ptr + 12, drawParameters.vertexOffset);
-                    MemoryUtil.memPutInt(ptr + 16, drawParameters.baseInstance);
-
-                    ptr += CMD_STRIDE;
-                    drawCount++;
-                }
-            }
+            drawCount = this.writeDirectionalCommands(cameraPos, queue, terrainRenderType, "indirect_directional", null);
         } else {
             for (var iterator = queue.iterator(isTranslucent); iterator.hasNext(); ) {
                 final RenderSection section = iterator.next();
@@ -269,11 +258,29 @@ public class DrawBuffers {
             }
         }
 
+        this.submitCommands(indirectBuffer, drawCount);
+    }
+
+    /** Draws the sections last seen visible and leaves the others to {@code occlusion}. Opaque layers only. */
+    public void buildDrawBatchesCulled(Vec3 cameraPos, IndirectBuffer indirectBuffer, StaticQueue<RenderSection> queue,
+                                       TerrainRenderType terrainRenderType, TerrainOcclusion occlusion) {
+        this.submitCommands(indirectBuffer,
+                this.writeDirectionalCommands(cameraPos, queue, terrainRenderType, "indirect_culled", occlusion));
+    }
+
+    public static void drawIndirect(long commandBuffer, long offset, int drawCount) {
+        net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.DRAWS);
+        if (Renderer.isDrawReady()) {
+            vkCmdDrawIndexedIndirect(Renderer.getCommandBuffer(), commandBuffer, offset, drawCount, CMD_STRIDE);
+        }
+    }
+
+    private void submitCommands(IndirectBuffer indirectBuffer, int drawCount) {
         if (drawCount == 0) {
             return;
         }
 
-        ByteBuffer byteBuffer = MemoryUtil.memByteBuffer(CMD_BUFFER_PTR, queue.size() * QuadFacing.COUNT * CMD_STRIDE);
+        ByteBuffer byteBuffer = MemoryUtil.memByteBuffer(CMD_BUFFER_PTR, drawCount * CMD_STRIDE);
         indirectBuffer.recordCopyCmd(byteBuffer.position(0));
         net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.DRAWS);
         { long commandStart = net.vulkanmod.dev.PerformanceProbe.start(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_DRAW);
@@ -292,30 +299,14 @@ public class DrawBuffers {
         int drawCount = 0;
 
         if (backFaceCulling) {
-            for (var iterator = queue.iterator(false); iterator.hasNext(); ) {
-                final RenderSection section = iterator.next();
-                int mask = getMask(cameraPos, section);
+            drawCount = this.writeDirectionalCommands(cameraPos, queue, terrainRenderType, "direct_directional", null);
 
-                for (int i = 0; i < QuadFacing.COUNT; i++) {
-                    if ((mask & (1 << i)) == 0) {
-                        continue;
-                    }
-
-                    DrawParameters drawParameters = section.getDrawParameters(terrainRenderType, i);
-                    if (drawParameters.indexCount <= 0) {
-                        continue;
-                    }
-
-                    net.vulkanmod.dev.IceWaterProbe.submission(section, terrainRenderType, drawCount,
-                            false, mask, drawParameters, this.getAreaBuffer(terrainRenderType), this.indexBuffer, "direct_directional");
-
-                    int firstIndex = drawParameters.firstIndex == -1 ? 0 : drawParameters.firstIndex;
-                    net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.DRAWS);
-                    { long commandStart = net.vulkanmod.dev.PerformanceProbe.start(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_DRAW);
-                    try { if (Renderer.isDrawReady()) vkCmdDrawIndexed(commandBuffer, drawParameters.indexCount, 1, firstIndex, drawParameters.vertexOffset, drawParameters.baseInstance); }
-                    finally { net.vulkanmod.dev.PerformanceProbe.stop(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_DRAW, commandStart); } }
-                    drawCount++;
-                }
+            for (int i = 0; i < drawCount; i++) {
+                long ptr = CMD_BUFFER_PTR + (long) i * CMD_STRIDE;
+                net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.DRAWS);
+                { long commandStart = net.vulkanmod.dev.PerformanceProbe.start(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_DRAW);
+                try { if (Renderer.isDrawReady()) vkCmdDrawIndexed(commandBuffer, MemoryUtil.memGetInt(ptr), 1, MemoryUtil.memGetInt(ptr + 8), MemoryUtil.memGetInt(ptr + 12), MemoryUtil.memGetInt(ptr + 16)); }
+                finally { net.vulkanmod.dev.PerformanceProbe.stop(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_DRAW, commandStart); } }
             }
         } else {
             for (var iterator = queue.iterator(isTranslucent); iterator.hasNext(); ) {
@@ -337,6 +328,76 @@ public class DrawBuffers {
                 drawCount++;
             }
         }
+    }
+
+    /**
+     * Writes one command per run of camera-facing buckets into the scratch command buffer. The buckets of a section
+     * share one vertex segment in {@link QuadFacing} order, so visible neighbours need only a single draw.
+     */
+    private int writeDirectionalCommands(Vec3 cameraPos, StaticQueue<RenderSection> queue, TerrainRenderType renderType, String path,
+                                         @Nullable TerrainOcclusion occlusion) {
+        int drawCount = 0;
+        int candidateCount = 0;
+
+        for (var iterator = queue.iterator(false); iterator.hasNext(); ) {
+            final RenderSection section = iterator.next();
+            final int mask = getMask(cameraPos, section);
+
+            // Last command written for this section, or 0 when there is none to extend.
+            long runPtr = 0;
+            // With occlusion culling, sections that were hidden go to a second list.
+            final boolean candidate = occlusion != null && !section.occlusionVisible;
+            int occlusionIndex = -1;
+            int runIndexCount = 0;
+            int runEndVertex = 0;
+
+            for (int i = 0; i < QuadFacing.COUNT; i++) {
+                if ((mask & (1 << i)) == 0) {
+                    continue;
+                }
+
+                DrawParameters drawParameters = section.getDrawParameters(renderType, i);
+                final int indexCount = drawParameters.indexCount;
+                if (indexCount <= 0) {
+                    continue;
+                }
+
+                net.vulkanmod.dev.IceWaterProbe.submission(section, renderType, drawCount,
+                        false, mask, drawParameters, this.getAreaBuffer(renderType), this.indexBuffer, path);
+
+                if (occlusion != null) {
+                    if (occlusionIndex == -1) occlusionIndex = occlusion.addSection(section);
+                    occlusion.countIndices(occlusionIndex, indexCount);
+                }
+
+                final boolean autoIndexed = drawParameters.firstIndex == -1;
+                final int vertexOffset = drawParameters.vertexOffset;
+
+                if (runPtr != 0 && autoIndexed && vertexOffset == runEndVertex) {
+                    runIndexCount += indexCount;
+                    MemoryUtil.memPutInt(runPtr, runIndexCount);
+                } else {
+                    long ptr = candidate ? CANDIDATE_BUFFER_PTR + (long) candidateCount++ * CMD_STRIDE
+                            : CMD_BUFFER_PTR + (long) drawCount++ * CMD_STRIDE;
+                    MemoryUtil.memPutInt(ptr, indexCount);
+                    MemoryUtil.memPutInt(ptr + 4, 1);
+                    MemoryUtil.memPutInt(ptr + 8, autoIndexed ? 0 : drawParameters.firstIndex);
+                    MemoryUtil.memPutInt(ptr + 12, vertexOffset);
+                    MemoryUtil.memPutInt(ptr + 16, drawParameters.baseInstance);
+                    MemoryUtil.memPutInt(ptr + 20, occlusionIndex);
+
+                    runPtr = autoIndexed ? ptr : 0;
+                    runIndexCount = indexCount;
+                }
+
+                runEndVertex = vertexOffset + indexCount * 4 / 6;
+            }
+        }
+
+        if (occlusion != null) {
+            occlusion.addCandidates(this, renderType, CANDIDATE_BUFFER_PTR, candidateCount);
+        }
+        return drawCount;
     }
 
     private static int vertexSize() {

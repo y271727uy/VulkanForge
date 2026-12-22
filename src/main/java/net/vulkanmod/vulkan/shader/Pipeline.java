@@ -5,6 +5,8 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.util.GsonHelper;
+import net.minecraftforge.fml.loading.FMLPaths;
+import net.vulkanmod.Initializer;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.Vulkan;
 import net.vulkanmod.vulkan.device.DeviceManager;
@@ -24,11 +26,15 @@ import net.vulkanmod.vulkan.shader.layout.Uniform;
 import net.vulkanmod.vulkan.texture.VTextureSelector;
 import net.vulkanmod.vulkan.util.MappedBuffer;
 import org.apache.commons.lang3.Validate;
+import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
+import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.*;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.LongBuffer;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedList;
@@ -47,25 +53,95 @@ public abstract class Pipeline {
 
     private static final VkDevice DEVICE = Vulkan.getVkDevice();
     protected static final long PIPELINE_CACHE = createPipelineCache();
+
+    public static long pipelineCache() {
+        return PIPELINE_CACHE;
+    }
     protected static final List<Pipeline> PIPELINES = new LinkedList<>();
 
-    private static long createPipelineCache() {
-        try (MemoryStack stack = stackPush()) {
+    private static Path pipelineCachePath() {
+        return FMLPaths.GAMEDIR.get().resolve("vulkanmod").resolve("pipeline_cache.bin");
+    }
 
+    private static PipelineCacheFile.Identity pipelineCacheIdentity() {
+        VkPhysicalDeviceProperties properties = DeviceManager.deviceProperties;
+        byte[] uuid = new byte[VK_UUID_SIZE];
+        properties.pipelineCacheUUID().get(uuid);
+        return new PipelineCacheFile.Identity(properties.vendorID(), properties.deviceID(), properties.driverVersion(), uuid);
+    }
+
+    private static long createPipelineCache() {
+        byte[] stored = null;
+        try {
+            stored = PipelineCacheFile.read(pipelineCachePath(), pipelineCacheIdentity());
+        } catch (IOException | RuntimeException e) {
+            Initializer.LOGGER.warn("Could not read the stored pipeline cache, starting with an empty one", e);
+        }
+
+        if (stored != null) {
+            long pipelineCache = createPipelineCache(stored);
+            if (pipelineCache != VK_NULL_HANDLE) {
+                Initializer.LOGGER.info("Loaded pipeline cache: {} bytes", stored.length);
+                return pipelineCache;
+            }
+            Initializer.LOGGER.warn("The driver rejected the stored pipeline cache, starting with an empty one");
+        }
+
+        long pipelineCache = createPipelineCache(null);
+        if (pipelineCache == VK_NULL_HANDLE) {
+            throw new RuntimeException("Failed to create pipeline cache");
+        }
+        return pipelineCache;
+    }
+
+    /** Returns VK_NULL_HANDLE when the driver does not accept the initial data. */
+    private static long createPipelineCache(byte[] initialData) {
+        ByteBuffer data = initialData != null ? MemoryUtil.memAlloc(initialData.length).put(initialData).flip() : null;
+
+        try (MemoryStack stack = stackPush()) {
             VkPipelineCacheCreateInfo cacheCreateInfo = VkPipelineCacheCreateInfo.calloc(stack);
             cacheCreateInfo.sType(VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO);
+            cacheCreateInfo.pInitialData(data);
 
             LongBuffer pPipelineCache = stack.mallocLong(1);
+            int result = vkCreatePipelineCache(DEVICE, cacheCreateInfo, null, pPipelineCache);
+            return result == VK_SUCCESS ? pPipelineCache.get(0) : VK_NULL_HANDLE;
+        } finally {
+            MemoryUtil.memFree(data);
+        }
+    }
 
-            if (vkCreatePipelineCache(DEVICE, cacheCreateInfo, null, pPipelineCache) != VK_SUCCESS) {
-                throw new RuntimeException("Failed to create graphics pipeline");
+    /** Stores the compiled pipelines for the next launch. Failing to do so only costs compile time later. */
+    private static void savePipelineCache() {
+        ByteBuffer data = null;
+        try (MemoryStack stack = stackPush()) {
+            PointerBuffer pSize = stack.mallocPointer(1);
+            int result = vkGetPipelineCacheData(DEVICE, PIPELINE_CACHE, pSize, null);
+            if (result != VK_SUCCESS || pSize.get(0) == 0) {
+                Initializer.LOGGER.warn("Pipeline cache not stored: result={} size={}", result, pSize.get(0));
+                return;
             }
 
-            return pPipelineCache.get(0);
+            data = MemoryUtil.memAlloc(Math.toIntExact(pSize.get(0)));
+            result = vkGetPipelineCacheData(DEVICE, PIPELINE_CACHE, pSize, data);
+            if (result != VK_SUCCESS) {
+                Initializer.LOGGER.warn("Pipeline cache not stored: result={}", result);
+                return;
+            }
+
+            byte[] blob = new byte[Math.toIntExact(pSize.get(0))];
+            data.get(blob);
+            PipelineCacheFile.write(pipelineCachePath(), pipelineCacheIdentity(), blob);
+            Initializer.LOGGER.info("Stored pipeline cache: {} bytes", blob.length);
+        } catch (IOException | RuntimeException e) {
+            Initializer.LOGGER.warn("Could not store the pipeline cache", e);
+        } finally {
+            MemoryUtil.memFree(data);
         }
     }
 
     public static void destroyPipelineCache() {
+        savePipelineCache();
         vkDestroyPipelineCache(DEVICE, PIPELINE_CACHE, null);
     }
 

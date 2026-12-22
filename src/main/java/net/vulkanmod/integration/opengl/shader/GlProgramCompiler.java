@@ -114,7 +114,7 @@ final class GlProgramCompiler implements AutoCloseable {
         }
         long options=options(false);
         try {
-            long result=shaderc_compile_into_preprocessed_text(compiler(),source,kind(type),"generic-stage.glsl","main",options);
+            long result=run(compiler(),source,kind(type),"generic-stage.glsl",options,true);
             String preprocessed,preprocessLog;
             try {check(result,"OpenGL preprocess");preprocessLog=shaderc_result_get_error_message(result);ByteBuffer bytes=shaderc_result_get_bytes(result);byte[] copy=new byte[bytes.remaining()];bytes.get(copy);preprocessed=new String(copy,StandardCharsets.UTF_8);}
             finally {if(result!=0)shaderc_result_release(result);}
@@ -156,12 +156,21 @@ final class GlProgramCompiler implements AutoCloseable {
         shaderc_compile_options_set_auto_bind_uniforms(options,true);
         return options;
     }
+    /** LWJGL's String overloads copy the source to the 64 KiB thread stack, which large shaders exceed. */
+    static long run(long compiler,String source,int kind,String file,long options,boolean preprocess) {
+        ByteBuffer text=org.lwjgl.system.MemoryUtil.memUTF8(source,false);
+        try(var stack=org.lwjgl.system.MemoryStack.stackPush()) {
+            ByteBuffer name=stack.UTF8(file),main=stack.UTF8("main");
+            return preprocess?shaderc_compile_into_preprocessed_text(compiler,text,kind,name,main,options)
+                    :shaderc_compile_into_spv(compiler,text,kind,name,main,options);
+        } finally {org.lwjgl.system.MemoryUtil.memFree(text);}
+    }
     private byte[] compile(String source,int type,boolean vulkan) { return compile(source,type,vulkan,false); }
     private byte[] compile(String source,int type,boolean vulkan,boolean optimize) {
         long options=options(vulkan),result=0;
         if(optimize)shaderc_compile_options_set_optimization_level(options,shaderc_optimization_level_performance);
         try {
-            result=shaderc_compile_into_spv(compiler(),source,kind(type),vulkan?"generic-linked.glsl":"generic-validation.glsl","main",options);
+            result=run(compiler(),source,kind(type),vulkan?"generic-linked.glsl":"generic-validation.glsl",options,false);
             check(result,vulkan?"Vulkan compile":"OpenGL compile");
             lastLog=shaderc_result_get_error_message(result);
             ByteBuffer bytes=shaderc_result_get_bytes(result);byte[] copy=new byte[bytes.remaining()];bytes.get(copy);return copy;

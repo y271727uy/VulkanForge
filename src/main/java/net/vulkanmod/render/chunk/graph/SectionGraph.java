@@ -197,23 +197,16 @@ public class SectionGraph {
     }
 
     private void scheduleRebuilds() {
-        boolean deferredRebuild = false;
-
         for (int i = 0; i < this.rebuildQueue.size(); i++) {
             RenderSection section = this.rebuildQueue.get(i);
 
             boolean scheduled = section.rebuildChunkAsync(this.taskDispatcher, this.renderRegionCache);
             if (scheduled) {
                 section.setNotDirty();
-            } else {
-                deferredRebuild = true;
             }
+            // Otherwise it stays dirty: ChunkStatusMap requests a graph update once its neighbours have arrived.
         }
         this.rebuildQueue.clear();
-
-        if (deferredRebuild) {
-            WorldRenderer.getInstance().scheduleGraphUpdate();
-        }
     }
 
     private boolean notInFrustum(RenderSection renderSection) {

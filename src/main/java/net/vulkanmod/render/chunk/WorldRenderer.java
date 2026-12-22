@@ -40,6 +40,7 @@ import net.vulkanmod.render.chunk.buffer.DrawBuffers;
 import net.vulkanmod.render.chunk.build.RenderRegionBuilder;
 import net.vulkanmod.render.chunk.build.task.TaskDispatcher;
 import net.vulkanmod.render.chunk.build.task.ChunkTask;
+import net.vulkanmod.render.chunk.cull.TerrainOcclusion;
 import net.vulkanmod.render.chunk.graph.SectionGraph;
 import net.vulkanmod.render.invalidation.ExternalVisualInvalidationService;
 import net.vulkanmod.render.profiling.BuildTimeProfiler;
@@ -110,13 +111,13 @@ public class WorldRenderer {
     private final Set<BlockEntity> globalBlockEntities = Sets.newHashSet();
 
     private final TaskDispatcher taskDispatcher;
-    private int directDrawFrames;
 
     private double xTransparentOld;
     private double yTransparentOld;
     private double zTransparentOld;
 
     IndirectBuffer[] indirectBuffers;
+    private long indirectFrameSerial = -1;
 
     public RenderRegionBuilder renderRegionCache;
 
@@ -219,13 +220,14 @@ public class WorldRenderer {
                 this.lastCamRotY = camera.getYRot();
 
                 this.sectionGraph.update(camera, frustum, spectator);
-                this.directDrawFrames = Math.max(this.directDrawFrames, 3);
             }
         }
 
-        this.indirectBuffers[Renderer.getCurrentFrame()].reset();
-        if (this.directDrawFrames > 0) {
-            this.directDrawFrames--;
+        // A mod may render the level several times a frame; recorded draws still read the earlier commands.
+        long frameSerial = Renderer.getInstance().getFrameSerial();
+        if (this.indirectFrameSerial != frameSerial) {
+            this.indirectFrameSerial = frameSerial;
+            this.indirectBuffers[Renderer.getCurrentFrame()].reset();
         }
 
         mcProfiler.pop();
@@ -242,7 +244,6 @@ public class WorldRenderer {
         try {
             if (this.taskDispatcher.updateSections()) {
                 this.graphNeedsUpdate = true;
-                this.directDrawFrames = Math.max(this.directDrawFrames, 3);
             }
         } catch (Exception e) {
             Initializer.LOGGER.error(e.getMessage());
@@ -269,7 +270,6 @@ public class WorldRenderer {
             this.taskDispatcher.createThreads(net.vulkanmod.config.SharedRenderSettings.builderThreads());
 
             this.graphNeedsUpdate = true;
-            this.directDrawFrames = Math.max(this.directDrawFrames, 3);
 
             this.renderDistance = this.minecraft.options.getEffectiveRenderDistance();
             if (this.sectionGrid != null) {
@@ -279,6 +279,7 @@ public class WorldRenderer {
                 this.sectionGrid.freeAllBuffers();
             }
 
+            TerrainOcclusion.INSTANCE.forgetSections();
             this.taskDispatcher.clearBatchQueue();
             synchronized (this.globalBlockEntities) {
                 this.globalBlockEntities.clear();
@@ -339,10 +340,10 @@ public class WorldRenderer {
                 this.sectionGrid = null;
             }
 
+            TerrainOcclusion.INSTANCE.forgetSections();
             this.taskDispatcher.stopThreads();
 
             this.graphNeedsUpdate = true;
-            this.directDrawFrames = Math.max(this.directDrawFrames, 3);
         }
 
     }
@@ -400,7 +401,105 @@ public class WorldRenderer {
 
         final boolean isTranslucent = renderType == TerrainRenderType.TRANSLUCENT
                 || renderType == TerrainRenderType.WATER;
-        final boolean indirectDraw = this.shouldUseIndirectDraw();
+        final boolean indirectDraw = Initializer.CONFIG.indirectDraw;
+
+        final TerrainOcclusion occlusion = rebindMainTarget && !isTranslucent && renderType != TerrainRenderType.TRIPWIRE
+                ? TerrainOcclusion.INSTANCE : null;
+        if (occlusion != null && renderType == TerrainRenderType.SOLID) {
+            occlusion.begin(camX, camY, camZ, modelView, projection);
+        }
+        final boolean cullOccluded = occlusion != null && occlusion.isActive();
+
+        GraphicsPipeline pipeline = this.bindLayer(renderType, modelView, projection, shaderGetter);
+        Renderer renderer = Renderer.getInstance();
+
+        int currentFrame = Renderer.getCurrentFrame();
+        Set<TerrainRenderType> allowedRenderTypes = Initializer.CONFIG.uniqueOpaqueLayer
+                ? TerrainRenderType.COMPACT_RENDER_TYPES : TerrainRenderType.SEMI_COMPACT_RENDER_TYPES;
+        int submittedAreas = 0;
+        int submittedSections = 0;
+        int availableAreas = 0;
+        if (allowedRenderTypes.contains(renderType)) {
+            renderType.setCutoutUniform();
+
+            try {
+            for (Iterator<ChunkArea> iterator = this.sectionGraph.getChunkAreaQueue().iterator(isTranslucent); iterator.hasNext(); ) {
+                ChunkArea chunkArea = iterator.next();
+                var queue = chunkArea.sectionQueue;
+                DrawBuffers drawBuffers = chunkArea.drawBuffers;
+                if (drawBuffers.getAreaBuffer(renderType) != null) {
+                    availableAreas++;
+                }
+
+                renderer.uploadAndBindUBOs(pipeline);
+                if (drawBuffers.getAreaBuffer(renderType) != null && queue.size() > 0) {
+                    submittedAreas++;
+                    submittedSections += queue.size();
+
+                    drawBuffers.bindBuffers(Renderer.getCommandBuffer(), pipeline, renderType, camX, camY, camZ);
+                    renderer.uploadAndBindUBOs(pipeline);
+
+                    if (cullOccluded)
+                        drawBuffers.buildDrawBatchesCulled(cameraPos, indirectBuffers[currentFrame], queue, renderType, occlusion);
+                    else if (indirectDraw)
+                        drawBuffers.buildDrawBatchesIndirect(cameraPos, indirectBuffers[currentFrame], queue, renderType);
+                    else
+                        drawBuffers.buildDrawBatchesDirect(cameraPos, queue, renderType);
+                }
+            }
+            } finally {
+            }
+        }
+
+        if (cullOccluded && renderType == (Initializer.CONFIG.uniqueOpaqueLayer ? TerrainRenderType.CUTOUT_MIPPED : TerrainRenderType.CUTOUT)) {
+            pipeline = this.drawNewlyVisible(occlusion, camX, camY, camZ, modelView, projection, shaderGetter, pipeline);
+        }
+
+        if (renderType == TerrainRenderType.CUTOUT || renderType == TerrainRenderType.TRIPWIRE) {
+            indirectBuffers[currentFrame].submitUploads();
+//            uniformBuffers.submitUploads();
+        }
+
+        // Need to reset push constants in case the pipeline will still be used for rendering
+        VRenderSystem.setModelOffset(0, 0, 0);
+        renderer.pushConstants(pipeline);
+
+        mcProfiler.pop();
+    
+        } finally {
+            PerformanceProbe.stop(PerformanceProbe.Cpu.TERRAIN_SETUP, perfStart);
+            PerformanceProbe.gpuStop(perfGpu);
+        }
+    }
+
+    /** Second phase of the occlusion culling: the opaque sections the first one left out, unless they are hidden. */
+    private GraphicsPipeline drawNewlyVisible(TerrainOcclusion occlusion, double camX, double camY, double camZ,
+                                              Matrix4f modelView, Matrix4f projection,
+                                              Function<TerrainRenderType, GraphicsPipeline> shaderGetter,
+                                              GraphicsPipeline boundPipeline) {
+        Renderer renderer = Renderer.getInstance();
+        GraphicsPipeline[] pipeline = {boundPipeline};
+        TerrainRenderType[] boundLayer = {null};
+        int perfGpu = PerformanceProbe.ENABLED ? PerformanceProbe.gpuStart("terrain_occlusion") : -1;
+        occlusion.finish((layer, area, commandBuffer, offset, count) -> {
+            if (layer != boundLayer[0]) {
+                boundLayer[0] = layer;
+                pipeline[0] = this.bindLayer(layer, modelView, projection, shaderGetter);
+                layer.setCutoutUniform();
+            }
+            area.bindBuffers(Renderer.getCommandBuffer(), pipeline[0], layer, camX, camY, camZ);
+            renderer.uploadAndBindUBOs(pipeline[0]);
+            DrawBuffers.drawIndirect(commandBuffer, offset, count);
+        });
+        PerformanceProbe.gpuStop(perfGpu);
+        return pipeline[0];
+    }
+
+    /** Sets the fixed state, matrices, pipeline, textures and shared index buffer of a terrain layer. */
+    private GraphicsPipeline bindLayer(TerrainRenderType renderType, Matrix4f modelView, Matrix4f projection,
+                                       Function<TerrainRenderType, GraphicsPipeline> shaderGetter) {
+        final boolean isTranslucent = renderType == TerrainRenderType.TRANSLUCENT
+                || renderType == TerrainRenderType.WATER;
 
         if (!isTranslucent) {
             GlStateManager._disableBlend();
@@ -450,67 +549,7 @@ public class WorldRenderer {
 
         IndexBuffer indexBuffer = Renderer.getDrawer().getQuadsIndexBuffer().getIndexBuffer();
         Renderer.getDrawer().bindIndexBuffer(Renderer.getCommandBuffer(), indexBuffer, indexBuffer.indexType.value);
-
-        int currentFrame = Renderer.getCurrentFrame();
-        Set<TerrainRenderType> allowedRenderTypes = Initializer.CONFIG.uniqueOpaqueLayer
-                ? TerrainRenderType.COMPACT_RENDER_TYPES : TerrainRenderType.SEMI_COMPACT_RENDER_TYPES;
-        int submittedAreas = 0;
-        int submittedSections = 0;
-        int availableAreas = 0;
-        if (allowedRenderTypes.contains(renderType)) {
-            renderType.setCutoutUniform();
-
-            try {
-            for (Iterator<ChunkArea> iterator = this.sectionGraph.getChunkAreaQueue().iterator(isTranslucent); iterator.hasNext(); ) {
-                ChunkArea chunkArea = iterator.next();
-                var queue = chunkArea.sectionQueue;
-                DrawBuffers drawBuffers = chunkArea.drawBuffers;
-                if (drawBuffers.getAreaBuffer(renderType) != null) {
-                    availableAreas++;
-                }
-
-                renderer.uploadAndBindUBOs(pipeline);
-                if (drawBuffers.getAreaBuffer(renderType) != null && queue.size() > 0) {
-                    submittedAreas++;
-                    submittedSections += queue.size();
-
-                    drawBuffers.bindBuffers(Renderer.getCommandBuffer(), pipeline, renderType, camX, camY, camZ);
-                    renderer.uploadAndBindUBOs(pipeline);
-
-                    if (indirectDraw)
-                        drawBuffers.buildDrawBatchesIndirect(cameraPos, indirectBuffers[currentFrame], queue, renderType);
-                    else
-                        drawBuffers.buildDrawBatchesDirect(cameraPos, queue, renderType);
-                }
-            }
-            } finally {
-            }
-        }
-
-        if (renderType == TerrainRenderType.CUTOUT || renderType == TerrainRenderType.TRIPWIRE) {
-            indirectBuffers[currentFrame].submitUploads();
-//            uniformBuffers.submitUploads();
-        }
-
-        // Need to reset push constants in case the pipeline will still be used for rendering
-        if (!indirectDraw) {
-            VRenderSystem.setModelOffset(0, 0, 0);
-            renderer.pushConstants(pipeline);
-        }
-
-        mcProfiler.pop();
-    
-        } finally {
-            PerformanceProbe.stop(PerformanceProbe.Cpu.TERRAIN_SETUP, perfStart);
-            PerformanceProbe.gpuStop(perfGpu);
-        }
-    }
-
-    private boolean shouldUseIndirectDraw() {
-        return Initializer.CONFIG.indirectDraw
-                && this.directDrawFrames <= 0
-                && !this.graphNeedsUpdate
-                && !this.taskDispatcher.hasPendingWork();
+        return pipeline;
     }
 
     private void sortTranslucentSections(double camX, double camY, double camZ) {
@@ -846,7 +885,7 @@ public class WorldRenderer {
             return null;
         }
 
-        return this.sectionGraph.getStatistics();
+        return this.sectionGraph.getStatistics() + ", occlusion " + TerrainOcclusion.INSTANCE.statistics();
     }
 
     public void cleanUp() {
@@ -855,6 +894,7 @@ public class WorldRenderer {
         SceneManager.INSTANCE.resetWorld();
         if (indirectBuffers != null)
             Arrays.stream(indirectBuffers).forEach(Buffer::scheduleFree);
+        TerrainOcclusion.INSTANCE.cleanUp();
     }
 
     public static WorldRenderer getInstance() {

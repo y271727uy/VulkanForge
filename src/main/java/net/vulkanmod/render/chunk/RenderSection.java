@@ -2,6 +2,7 @@ package net.vulkanmod.render.chunk;
 
 import com.google.common.collect.Sets;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
+import org.lwjgl.system.MemoryUtil;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.vulkanmod.render.chunk.buffer.DrawBuffers;
@@ -54,6 +55,12 @@ public class RenderSection {
     private long buildGeneration;
 
     public long visibility = OPEN_VISIBILITY;
+
+    /** Whether the last finished occlusion test found this section visible; decides when it is drawn, never if. */
+    public boolean occlusionVisible = true;
+    public int occlusionStamp, occlusionIndex;
+    /** Encoded min and max corner of the geometry of each layer, see {@link UploadBuffer#bounds()}. */
+    private final short[][] geometryBounds = new short[TerrainRenderType.VALUES.length][];
 
     public int xOffset, yOffset, zOffset;
     private final DrawBuffers.DrawParameters[] drawParametersArray;
@@ -399,6 +406,31 @@ public class RenderSection {
         }
     }
 
+    public void setGeometryBounds(TerrainRenderType renderType, short[] bounds) {
+        this.geometryBounds[renderType.ordinal()] = bounds;
+    }
+
+    /** Writes min and max of the opaque geometry as two vec4, for a section origin at {@code x, y, z}. */
+    public void writeOpaqueBounds(long ptr, double x, double y, double z) {
+        for (int axis = 0; axis < 3; axis++) {
+            int min = Short.MAX_VALUE, max = Short.MIN_VALUE;
+            for (int layer = 0; layer <= TerrainRenderType.CUTOUT.ordinal(); layer++) {
+                short[] bounds = this.geometryBounds[layer];
+                if (bounds == null) continue;
+                min = Math.min(min, bounds[axis]);
+                max = Math.max(max, bounds[axis + 3]);
+            }
+            if (min > max) {
+                min = Short.MIN_VALUE;
+                max = Short.MAX_VALUE;
+            }
+            double origin = axis == 0 ? x : axis == 1 ? y : z;
+            var encoding = net.vulkanmod.render.vertex.TerrainGeometryEncoding.COMPRESSED_SHORT_XYZ;
+            MemoryUtil.memPutFloat(ptr + axis * 4L, (float) (origin + encoding.decodeCompressedPosition((short) min)));
+            MemoryUtil.memPutFloat(ptr + 16 + axis * 4L, (float) (origin + encoding.decodeCompressedPosition((short) max)));
+        }
+    }
+
     public DrawBuffers.DrawParameters getDrawParameters(TerrainRenderType renderType, int facing) {
         return this.drawParametersArray[renderType.ordinal() * QuadFacing.COUNT + facing];
     }
@@ -475,6 +507,7 @@ public class RenderSection {
         this.dirty = true;
         this.visibility = OPEN_VISIBILITY;
         this.completelyEmpty = true;
+        this.occlusionVisible = true;
 
         this.resetDrawParameters();
     }

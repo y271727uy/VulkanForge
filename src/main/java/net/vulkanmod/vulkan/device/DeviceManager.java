@@ -358,6 +358,8 @@ public abstract class DeviceManager {
 
             boolean indirectDrawEnabled = device.isDrawIndirectSupported();
             deviceFeatures.features().multiDrawIndirect(indirectDrawEnabled);
+            // Terrain commands carry the section offset in firstInstance.
+            deviceFeatures.features().drawIndirectFirstInstance(indirectDrawEnabled);
 
             if (!indirectDrawEnabled && Initializer.CONFIG != null && Initializer.CONFIG.indirectDraw) {
                 Initializer.LOGGER.warn("Disabling indirect draw because the selected Vulkan device does not support it.");

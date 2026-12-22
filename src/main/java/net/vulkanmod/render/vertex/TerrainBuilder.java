@@ -1,8 +1,6 @@
 package net.vulkanmod.render.vertex;
 
 import com.mojang.blaze3d.vertex.VertexFormat;
-import net.minecraft.core.BlockPos;
-import net.minecraft.world.level.block.state.BlockState;
 import net.vulkanmod.Initializer;
 import net.vulkanmod.render.PipelineManager;
 import net.vulkanmod.render.chunk.cull.QuadFacing;
@@ -33,13 +31,7 @@ public class TerrainBuilder {
 
     private final TerrainBufferBuilder[] bufferBuilders;
 
-    private final TerrainRenderType renderType;
-
     public TerrainBuilder(int size, VertexBuilder vertexBuilder) {
-        this(size, vertexBuilder, null);
-    }
-
-    public TerrainBuilder(int size, VertexBuilder vertexBuilder, TerrainRenderType renderType) {
         // NOTE: the same size is currently used for both index and vertex buffers
         this.indexBufferCapacity = size;
         this.indexBufferPtr = ALLOCATOR.malloc(this.indexBufferCapacity);
@@ -50,7 +42,6 @@ public class TerrainBuilder {
             throw new IllegalArgumentException("Terrain vertex format stride does not match builder encoding");
         }
         this.vertexBuilder = vertexBuilder;
-        this.renderType = renderType;
 
         var bufferBuilders = new TerrainBufferBuilder[QuadFacing.COUNT];
         for (int i = 0; i < QuadFacing.COUNT; i++) {
@@ -173,43 +164,6 @@ public class TerrainBuilder {
         for (TerrainBufferBuilder bufferBuilder : this.bufferBuilders) {
             bufferBuilder.free();
         }
-    }
-
-    private static final java.util.concurrent.atomic.AtomicLong VERIFIED_BLOCK_QUADS = new java.util.concurrent.atomic.AtomicLong();
-    public static long verifiedBlockAttributeQuads() { return VERIFIED_BLOCK_QUADS.get(); }
-    private static final boolean VERIFY_BLOCK_ATTRIBUTES = Boolean.getBoolean("vulkanmod.devMode")
-            && Boolean.getBoolean("vulkanmod.performance.verifyBlockAttributes");
-    public void verifyBlockAttributes(BlockState state, BlockPos pos) {
-        if (!VERIFY_BLOCK_ATTRIBUTES) return;
-        int material = 0;
-        int type = renderType == TerrainRenderType.WATER ? 1 : -1;
-        int emission = state != null ? state.getLightEmission() : 0;
-        int x = pos != null ? pos.getX() & 15 : 0;
-        int y = pos != null ? pos.getY() & 15 : 0;
-        int z = pos != null ? pos.getZ() & 15 : 0;
-        for (var buffer : bufferBuilders) buffer.verifyBlockAttributes(material, type, emission, x, y, z);
-        VERIFIED_BLOCK_QUADS.incrementAndGet();
-    }
-
-    public void setBlockAttributes(BlockState blockState) {
-        setBlockAttributes(blockState, null);
-    }
-
-    public void setBlockAttributes(BlockState blockState, BlockPos blockPos) {
-        long phase4ChunkStart = net.vulkanmod.dev.Phase4Chunks.start(net.vulkanmod.dev.Phase4Chunks.Scope.BLOCK_ATTRIBUTES);
-        try {
-        int materialId = 0;
-        int renderTypeId = renderType == TerrainRenderType.WATER ? 1 : -1;
-        int blockEmission = blockState != null ? blockState.getLightEmission() : 0;
-        int localPosX = blockPos != null ? blockPos.getX() & 15 : 0;
-        int localPosY = blockPos != null ? blockPos.getY() & 15 : 0;
-        int localPosZ = blockPos != null ? blockPos.getZ() & 15 : 0;
-        for (TerrainBufferBuilder bufferBuilder : this.bufferBuilders) {
-            bufferBuilder.setBlockAttributes(materialId, renderTypeId, blockEmission,
-                    localPosX, localPosY, localPosZ);
-        }
-    
-        } finally { net.vulkanmod.dev.Phase4Chunks.stop(net.vulkanmod.dev.Phase4Chunks.Scope.BLOCK_ATTRIBUTES, phase4ChunkStart); }
     }
 
     public record DrawState(int vertexSize, TerrainGeometryEncoding geometryEncoding,

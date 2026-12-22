@@ -377,6 +377,22 @@ public class VkGlFramebuffer {
         }
         return false;
     }
+    /** Row order of an image a program samples: 1 if its top row is stored first, 0 for another render target, -1 if it is none. */
+    public static int sampledRowOrder(VulkanImage image){
+        if(image.topRowFirst||image==mainColor()||image==mainDepth())return 1;
+        int order=-1;
+        for(VkGlFramebuffer f:map.values())for(Ref ref:f.refs)if(ref!=null&&ref.image==image){if(!f.glRowOrder)return 1;order=0;}
+        return order;
+    }
+    /** True if the draw framebuffer belongs to a mod and stores its rows in GL order. */
+    public static boolean drawsToGlRows(){return rowOrderGl(boundFramebuffer);}
+    /** Records the row order a full-screen pass carried over from its sources to the bound framebuffer's images. */
+    public static void inheritRowOrder(boolean topRowFirst,boolean depth){
+        for(int i=0;i<(depth?9:8);i++){
+            Ref ref=boundFramebuffer.refs[i];
+            if(ref!=null&&ref.image!=null&&ref.image.topRowFirst!=topRowFirst){ref.image.topRowFirst=topRowFirst;drawResourceChanged();}
+        }
+    }
     private static boolean rowOrderGl(VkGlFramebuffer f){
         if(f!=null&&f.needsUpdate)f.create(); // the native target decides the row order
         return f!=null&&f.glRowOrder&&f.apiTarget==null;

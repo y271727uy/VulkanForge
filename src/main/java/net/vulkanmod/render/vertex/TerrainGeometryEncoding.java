@@ -5,7 +5,7 @@ import java.util.Objects;
 
 /** Immutable position encoding for one terrain vertex builder. */
 public enum TerrainGeometryEncoding {
-    COMPRESSED_SHORT_XYZ(24, true, Short.BYTES, 1.0f / 2048.0f, 4.0f),
+    COMPRESSED_SHORT_XYZ(16, true, Short.BYTES, 1.0f / 2048.0f, 4.0f),
     DEFAULT_FLOAT_XYZ(32, false, Float.BYTES, 1.0f, 0.0f);
 
     private final int vertexStride;

@@ -829,7 +829,8 @@ public class GlStateManagerM {
     @Overwrite(remap = false)
     public static int _glGetUniformLocation(int program, CharSequence name) {
         RenderSystem.assertOnRenderThread();
-        return 0;
+        // Minecraft's own shaders bind by name and ignore this; a mod's program needs the real location.
+        return net.vulkanmod.integration.opengl.GlProgramRuntime.ownsProgram(program) ? net.vulkanmod.integration.opengl.GlProgramRuntime.glGetUniformLocation(program, name) : 0;
     }
 
     /**
@@ -841,6 +842,8 @@ public class GlStateManagerM {
         RenderSystem.assertOnRenderThread();
         if (net.vulkanmod.integration.opengl.GlUniformUploadCapture.isActive()) {
             net.vulkanmod.integration.opengl.GlUniformUploadCapture.writeInts(values);
+        } else if (net.vulkanmod.integration.opengl.GlProgramRuntime.customProgramActive()) {
+            net.vulkanmod.integration.opengl.GlProgramRuntime.glUniform1iv(location, values);
         }
     }
 
@@ -853,6 +856,8 @@ public class GlStateManagerM {
         RenderSystem.assertOnRenderThread();
         if (net.vulkanmod.integration.opengl.GlUniformUploadCapture.isActive()) {
             net.vulkanmod.integration.opengl.GlUniformUploadCapture.writeInts(new int[]{value});
+        } else if (net.vulkanmod.integration.opengl.GlProgramRuntime.customProgramActive()) {
+            net.vulkanmod.integration.opengl.GlProgramRuntime.glUniform1i(location, value);
         }
     }
 
@@ -865,6 +870,8 @@ public class GlStateManagerM {
         RenderSystem.assertOnRenderThread();
         if (net.vulkanmod.integration.opengl.GlUniformUploadCapture.isActive()) {
             net.vulkanmod.integration.opengl.GlUniformUploadCapture.writeFloats(values);
+        } else if (net.vulkanmod.integration.opengl.GlProgramRuntime.customProgramActive()) {
+            net.vulkanmod.integration.opengl.GlProgramRuntime.glUniform1fv(location, values);
         }
     }
 
@@ -877,6 +884,8 @@ public class GlStateManagerM {
         RenderSystem.assertOnRenderThread();
         if (net.vulkanmod.integration.opengl.GlUniformUploadCapture.isActive()) {
             net.vulkanmod.integration.opengl.GlUniformUploadCapture.writeInts(values);
+        } else if (net.vulkanmod.integration.opengl.GlProgramRuntime.customProgramActive()) {
+            net.vulkanmod.integration.opengl.GlProgramRuntime.glUniform2iv(location, values);
         }
     }
 
@@ -889,6 +898,8 @@ public class GlStateManagerM {
         RenderSystem.assertOnRenderThread();
         if (net.vulkanmod.integration.opengl.GlUniformUploadCapture.isActive()) {
             net.vulkanmod.integration.opengl.GlUniformUploadCapture.writeFloats(values);
+        } else if (net.vulkanmod.integration.opengl.GlProgramRuntime.customProgramActive()) {
+            net.vulkanmod.integration.opengl.GlProgramRuntime.glUniform2fv(location, values);
         }
     }
 
@@ -901,6 +912,8 @@ public class GlStateManagerM {
         RenderSystem.assertOnRenderThread();
         if (net.vulkanmod.integration.opengl.GlUniformUploadCapture.isActive()) {
             net.vulkanmod.integration.opengl.GlUniformUploadCapture.writeInts(values);
+        } else if (net.vulkanmod.integration.opengl.GlProgramRuntime.customProgramActive()) {
+            net.vulkanmod.integration.opengl.GlProgramRuntime.glUniform3iv(location, values);
         }
     }
 
@@ -913,6 +926,8 @@ public class GlStateManagerM {
         RenderSystem.assertOnRenderThread();
         if (net.vulkanmod.integration.opengl.GlUniformUploadCapture.isActive()) {
             net.vulkanmod.integration.opengl.GlUniformUploadCapture.writeFloats(values);
+        } else if (net.vulkanmod.integration.opengl.GlProgramRuntime.customProgramActive()) {
+            net.vulkanmod.integration.opengl.GlProgramRuntime.glUniform3fv(location, values);
         }
     }
 
@@ -925,6 +940,8 @@ public class GlStateManagerM {
         RenderSystem.assertOnRenderThread();
         if (net.vulkanmod.integration.opengl.GlUniformUploadCapture.isActive()) {
             net.vulkanmod.integration.opengl.GlUniformUploadCapture.writeInts(values);
+        } else if (net.vulkanmod.integration.opengl.GlProgramRuntime.customProgramActive()) {
+            net.vulkanmod.integration.opengl.GlProgramRuntime.glUniform4iv(location, values);
         }
     }
 
@@ -937,6 +954,8 @@ public class GlStateManagerM {
         RenderSystem.assertOnRenderThread();
         if (net.vulkanmod.integration.opengl.GlUniformUploadCapture.isActive()) {
             net.vulkanmod.integration.opengl.GlUniformUploadCapture.writeFloats(values);
+        } else if (net.vulkanmod.integration.opengl.GlProgramRuntime.customProgramActive()) {
+            net.vulkanmod.integration.opengl.GlProgramRuntime.glUniform4fv(location, values);
         }
     }
 
@@ -949,6 +968,8 @@ public class GlStateManagerM {
         RenderSystem.assertOnRenderThread();
         if (net.vulkanmod.integration.opengl.GlUniformUploadCapture.isActive()) {
             net.vulkanmod.integration.opengl.GlUniformUploadCapture.writeMatrix(2, 2, transpose, values);
+        } else if (net.vulkanmod.integration.opengl.GlProgramRuntime.customProgramActive()) {
+            net.vulkanmod.integration.opengl.GlProgramRuntime.glUniformMatrix2fv(location, transpose, values);
         }
     }
 
@@ -961,6 +982,8 @@ public class GlStateManagerM {
         RenderSystem.assertOnRenderThread();
         if (net.vulkanmod.integration.opengl.GlUniformUploadCapture.isActive()) {
             net.vulkanmod.integration.opengl.GlUniformUploadCapture.writeMatrix(3, 3, transpose, values);
+        } else if (net.vulkanmod.integration.opengl.GlProgramRuntime.customProgramActive()) {
+            net.vulkanmod.integration.opengl.GlProgramRuntime.glUniformMatrix3fv(location, transpose, values);
         }
     }
 
@@ -973,6 +996,8 @@ public class GlStateManagerM {
         RenderSystem.assertOnRenderThread();
         if (net.vulkanmod.integration.opengl.GlUniformUploadCapture.isActive()) {
             net.vulkanmod.integration.opengl.GlUniformUploadCapture.writeMatrix(4, 4, transpose, values);
+        } else if (net.vulkanmod.integration.opengl.GlProgramRuntime.customProgramActive()) {
+            net.vulkanmod.integration.opengl.GlProgramRuntime.glUniformMatrix4fv(location, transpose, values);
         }
     }
 
@@ -983,7 +1008,8 @@ public class GlStateManagerM {
     @Overwrite(remap = false)
     public static int _glGetAttribLocation(int program, CharSequence name) {
         RenderSystem.assertOnRenderThread();
-        return 0;
+        // Minecraft's own shaders bind by name and ignore this; a mod's program needs the real location.
+        return net.vulkanmod.integration.opengl.GlProgramRuntime.ownsProgram(program) ? net.vulkanmod.integration.opengl.GlProgramRuntime.glGetAttribLocation(program, name) : 0;
     }
 
     /**
@@ -993,6 +1019,7 @@ public class GlStateManagerM {
     @Overwrite(remap = false)
     public static void _glBindAttribLocation(int program, int index, CharSequence name) {
         RenderSystem.assertOnRenderThread();
+        if (net.vulkanmod.integration.opengl.GlProgramRuntime.ownsProgram(program)) net.vulkanmod.integration.opengl.GlProgramRuntime.glBindAttribLocation(program, index, name);
     }
 
     /**

@@ -12,7 +12,6 @@ import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.BlockAndTintGetter;
 import net.minecraft.world.level.BlockGetter;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
@@ -72,20 +71,9 @@ public class FluidRenderer {
         TerrainRenderType renderType = TerrainRenderType.getRemapped(
                 TerrainRenderType.get(ItemBlockRenderTypes.getRenderLayer(fluidState)));
         var terrainBuilder = this.resources.builderPack.builder(renderType);
-        terrainBuilder.setBlockAttributes(shaderMaterialState(blockState, fluidState), blockPos);
         TerrainBufferBuilder bufferBuilder = terrainBuilder.getBufferBuilder(QuadFacing.UNDEFINED.ordinal());
 
         render(blockState, fluidState, blockPos, bufferBuilder);
-    }
-
-    private static BlockState shaderMaterialState(BlockState blockState, FluidState fluidState) {
-        if (fluidState.is(FluidTags.WATER)) {
-            return Blocks.WATER.defaultBlockState();
-        }
-        if (fluidState.is(FluidTags.LAVA)) {
-            return Blocks.LAVA.defaultBlockState();
-        }
-        return blockState;
     }
 
     private boolean isFaceOccludedByState(BlockGetter blockGetter, float h, Direction direction, BlockPos blockPos, BlockState blockState) {

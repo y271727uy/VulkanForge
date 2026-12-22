@@ -1649,6 +1649,11 @@ public class Renderer {
         setViewportState(0, 0, width, height);
     }
 
+    /** Last recorded viewport in target texels, x, y, width, height; height is negative when y points up. */
+    public float[] getPhysicalViewport() {
+        return new float[]{smallViewportX, smallViewportY, smallViewportWidth, smallViewportHeight};
+    }
+
     public static void setViewportState(int x, int y, int width, int height) {
         GlStateManager._viewport(x, y, width, height);
     }

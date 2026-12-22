@@ -1,6 +1,7 @@
 package net.vulkanmod.integration.opengl;
 
 import com.mojang.blaze3d.vertex.VertexFormat;
+import net.vulkanmod.gl.VkGlFramebuffer;
 import net.vulkanmod.gl.VkGlTexture;
 import net.vulkanmod.gl.VkGlBuffer;
 import net.vulkanmod.vulkan.device.DeviceManager;
@@ -292,6 +293,7 @@ public final class GlProgramPipelines {
                 for(ImageDescriptor descriptor:entry.pipeline.getImageDescriptors())if(descriptor.imageIdx==sampler.slot())
                     descriptor.setCompatibilityTextureParameters(texture.samplerParameters(),identity);
             }
+            resolveRowOrder(executable, state);
             // Resolve every override before any descriptor update or draw. This
             // runs for cached pipelines too and rereads mutable context state.
             for (ImageDescriptor descriptor : entry.pipeline.getImageDescriptors()) {
@@ -309,6 +311,29 @@ public final class GlProgramPipelines {
             // selectors immediately so subsequent MC work sees its own units.
             previousBindings.forEach((slot, binding) -> binding.restore(slot));
         }
+    }
+
+    /** Set for the draw being prepared: gl_FragCoord counts rows as they are stored, not from the window's bottom. */
+    private static boolean storedRows;
+
+    /**
+     * The main target stores its top row first. A pass that addresses such a source by gl_FragCoord must land on the
+     * same stored row, whichever target it draws to, and its result then has the source's row order.
+     */
+    private static void resolveRowOrder(GlShaderProgramStore.Executable executable, GlCompatState state) {
+        storedRows = false;
+        boolean fullScreen = !state.depthTestEnabled() && VkGlFramebuffer.drawsToGlRows();
+        if (executable.frameUniformOffset() < 0 && !fullScreen) return;
+        int order = -1;
+        for (var sampler : executable.samplers()) {
+            if (order == 1) break;
+            if (sampler.typeInfo().buffer()) continue;
+            var texture = VkGlTexture.getTexture(state.textureBinding(executable.samplerUnit(sampler.name()), sampler.target()));
+            var image = texture == null ? null : texture.getVulkanImage();
+            if (image != null) order = Math.max(order, VkGlFramebuffer.sampledRowOrder(image));
+        }
+        storedRows = order == 1;
+        if (fullScreen && order >= 0) VkGlFramebuffer.inheritRowOrder(storedRows, state.depthWriteMask());
     }
 
     private static boolean validVertexLayout(VertexInputLayout layout) {
@@ -442,7 +467,7 @@ public final class GlProgramPipelines {
             var target = Renderer.getInstance().getBoundFramebuffer();
             var state = VRenderSystem.getCompatState();
             MemoryUtil.memPutFloat(ptr + frame, target == null ? 0 : target.getHeight());
-            MemoryUtil.memPutFloat(ptr + frame + 4, target != null && target.glRowOrder ? 1 : -1);
+            MemoryUtil.memPutFloat(ptr + frame + 4, storedRows || target != null && target.glRowOrder ? 1 : -1);
             MemoryUtil.memPutFloat(ptr + frame + 8, (float) state.depthRangeNear());
             MemoryUtil.memPutFloat(ptr + frame + 12, (float) state.depthRangeFar());
         }

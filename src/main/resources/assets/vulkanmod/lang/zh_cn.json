@@ -57,6 +57,8 @@
   "vulkanmod.options.backfaceCulling.tooltip": "在 CPU 上剔除看不见的方块面，减轻 GPU 负担。为避免增加 CPU 开销，建议同时开启间接绘制。",
   "vulkanmod.options.indirectDraw": "间接绘制",
   "vulkanmod.options.indirectDraw.tooltip": "降低 CPU 开销，但可能增加 GPU 开销。",
+  "vulkanmod.options.occlusionCulling": "遮挡剔除",
+  "vulkanmod.options.occlusionCulling.tooltip": "由 GPU 根据当前帧的深度跳过被其他地形挡住的区块。在几乎没有遮挡的视角下会自动暂停。需要开启间接绘制。",
   "vulkanmod.options.refreshRate": "刷新率",
   "vulkanmod.options.uniqueOpaqueLayer": "独立不透明渲染层",
   "vulkanmod.options.uniqueOpaqueLayer.tooltip": "为不透明地形使用单独的渲染层，以提升性能。",
