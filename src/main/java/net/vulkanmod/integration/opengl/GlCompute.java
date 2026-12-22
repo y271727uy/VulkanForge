@@ -174,7 +174,7 @@ public final class GlCompute {
         });
     }
 
-    /** A sampler's texture, resolved from its GL unit with the same rules as a draw (GlProgramPipelines). */
+    /** A sampler's texture, resolved from its GL unit with the same rules as a draw (GlProgramPipelines). Null parameters: placeholder. */
     private record Sampled(GlShaderProgramStore.Sampler sampler,int unit,VulkanImage image,VTextureSelector.SampledView view,
                            GlSamplerParameters parameters,boolean identitySwizzle) {}
 
@@ -186,12 +186,19 @@ public final class GlCompute {
             if (unit<0 || unit>=state.samplers().unitCount()) { error(GL_INVALID_OPERATION); return null; }
             var texture=VkGlTexture.getTexture(state.textureBinding(unit,sampler.target()));
             var image=texture==null ? null : texture.getVulkanImage();
-            if (image==null || texture.getTarget()!=sampler.target() || image.viewType!=sampler.typeInfo().viewType()
-                    || !sampler.typeInfo().acceptsSamples(image.samples)) {
+            if (image!=null && (texture.getTarget()!=sampler.target() || image.viewType!=sampler.typeInfo().viewType()
+                    || !sampler.typeInfo().acceptsSamples(image.samples))) {
                 error(GL_INVALID_OPERATION); return null;
             }
-            var effective=state.samplers().effectiveParameters(unit,texture.samplerParameters());
-            if (effective==null || !texture.samplingComplete(effective)) { error(GL_INVALID_OPERATION); return null; }
+            var effective=image==null ? null : state.samplers().effectiveParameters(unit,texture.samplerParameters());
+            if (image!=null && effective==null) { error(GL_INVALID_OPERATION); return null; }
+            if (image==null || !texture.samplingComplete(effective)) {
+                var placeholder=GlIncompleteTexture.get(sampler.typeInfo());
+                if (placeholder==null) { error(GL_INVALID_OPERATION); return null; }
+                GlIncompleteTexture.report(executable.program(),sampler.name(),unit);
+                result.add(new Sampled(sampler,unit,placeholder.image(),placeholder.view(),null,true));
+                continue;
+            }
             int base=texture.baseLevel(), last=Math.min(texture.maxLevel(),image.mipLevels-1);
             if (base<0 || last<base) { error(GL_INVALID_OPERATION); return null; }
             // A level both sampled and stored in one dispatch needs two layouts at once: a feedback loop.
@@ -251,7 +258,8 @@ public final class GlCompute {
             try {
                 for (var s:sampled) {
                     previous.computeIfAbsent(s.sampler.slot(),VTextureSelector::captureBinding);
-                    VTextureSelector.bindSampledViewFromUnit(s.sampler.slot(),s.unit,s.image,s.view);
+                    if (s.parameters==null) VTextureSelector.bindStandaloneView(s.sampler.slot(),s.image,s.view);
+                    else VTextureSelector.bindSampledViewFromUnit(s.sampler.slot(),s.unit,s.image,s.view);
                 }
                 for (var descriptor:pipeline.getImageDescriptors()) {
                     if (descriptor.useSampler && descriptor.tryResolveSampler(descriptor.getImage())==0L) {

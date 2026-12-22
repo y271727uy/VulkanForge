@@ -152,6 +152,9 @@ public class GlslConverter {
         if (!tokenizer.hasMoreTokens()) {
             return "\n";
         }
+        if (this.shaderStage == ShaderStage.Fragment && this.parseLocatedOutput(line)) {
+            return null;
+        }
 
         String token = tokenizer.nextToken();
 
@@ -199,6 +202,27 @@ public class GlslConverter {
         }
 
         return null;
+    }
+
+    private static final Pattern LOCATED_OUTPUT = Pattern.compile("^\\s*layout\\s*\\(([^)]*)\\)\\s*out\\s+"
+            + "(?:(?:highp|mediump|lowp)\\s+)?(\\w+)\\s+(\\w+)\\s*(\\[[^\\]]*])?\\s*;\\s*$");
+    private static final Pattern LOCATION = Pattern.compile("^location\\s*=\\s*(\\d+)$");
+
+    /** {@code layout(location = N) out ...}: keeps N, so the other outputs are numbered around it. */
+    private boolean parseLocatedOutput(String line) {
+        Matcher output = LOCATED_OUTPUT.matcher(line);
+        if (!output.matches()) return false;
+        int location = -1;
+        StringBuilder others = new StringBuilder();
+        for (String qualifier : output.group(1).split(",")) {
+            Matcher matcher = LOCATION.matcher(qualifier.trim());
+            if (matcher.matches()) location = Integer.parseInt(matcher.group(1));
+            else others.append(", ").append(qualifier.trim()); // e.g. index = 1 (dual-source blending)
+        }
+        if (location < 0) return false;
+        String array = output.group(4) == null ? "" : output.group(4);
+        this.inOutParser.addFragmentOutput(location, others.toString(), output.group(2), output.group(3) + array);
+        return true;
     }
 
     private static final java.util.Set<String> INTERPOLATION_QUALIFIERS =

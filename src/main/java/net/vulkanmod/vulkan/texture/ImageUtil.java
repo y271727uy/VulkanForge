@@ -233,6 +233,36 @@ public abstract class ImageUtil {
         }
     }
 
+    /** Fills a new image with (0, 0, 0, 1), or depth 0, and leaves it sampleable. Own submission: valid during a render pass. */
+    public static void clearToOpaqueBlack(VulkanImage image) {
+        boolean depth=(image.aspect & VK_IMAGE_ASPECT_DEPTH_BIT)!=0;
+        CommandPool.CommandBuffer commands=null;
+        boolean submitted=false,completed=false;
+        try(MemoryStack stack=stackPush()) {
+            commands=DeviceManager.getGraphicsQueue().beginCommands();
+            VkCommandBuffer handle=commands.getHandle();
+            image.transitionImageLayout(stack,handle,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            VkImageSubresourceRange range=VkImageSubresourceRange.calloc(stack).aspectMask(image.aspect)
+                    .levelCount(image.mipLevels).layerCount(image.arrayLayers);
+            if (depth) {
+                vkCmdClearDepthStencilImage(handle,image.getId(),VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                        VkClearDepthStencilValue.calloc(stack),range);
+            } else {
+                VkClearColorValue color=VkClearColorValue.calloc(stack);
+                if (net.vulkanmod.integration.opengl.GlSamplerBindings.isIntegerFormat(image.format)) color.int32(3,1);
+                else color.float32(3,1.0f);
+                vkCmdClearColorImage(handle,image.getId(),VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,color,range);
+            }
+            image.transitionImageLayout(stack,handle,sampledLayout(image));
+            submitChecked(stack,commands);
+            submitted=true;
+            checkDepthResult(vkWaitForFences(DeviceManager.vkDevice,commands.getFence(),true,VUtil.UINT64_MAX),"wait image clear");
+            completed=true;
+        } finally {
+            if (!submitted || completed) recycle(commands);
+        }
+    }
+
     private static int sampledLayout(VulkanImage image) {
         return ImageSubresourcePlan.restingLayout(image.aspect,image.usage);
     }

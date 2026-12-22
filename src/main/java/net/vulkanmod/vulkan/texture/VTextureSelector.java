@@ -220,6 +220,12 @@ public abstract class VTextureSelector {
         sampledViews[slot] = view;
     }
 
+    /** A view with its own sampler: no GL unit, so no sampler object or texture parameter applies to it. */
+    public static void bindStandaloneView(int slot, VulkanImage image, SampledView view) {
+        bindSampledView(slot, image, view);
+        samplingSources[slot] = new SamplingSource(-1, false);
+    }
+
     public static SampledView getSampledView(int slot) {
         return sampledViews[slot];
     }

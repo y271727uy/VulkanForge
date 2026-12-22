@@ -1342,6 +1342,9 @@ public class VkGlTexture {
         var first=objectState.level(face,base);
         if(first==null||first.width()==0||first.height()==0||first.depth()==0)return false;
         if(GlTextureObjectState.multisample(getTarget()))return base==0; // one level; filters do not apply
+        // Integer texels cannot be filtered: any linear filter makes the texture incomplete.
+        if(net.vulkanmod.integration.opengl.GlSamplerBindings.isIntegerFormat(vulkanImage.format)
+                &&(effective.magFilter()!=0x2600||effective.minFilter()!=0x2600&&effective.minFilter()!=0x2700))return false;
         int last=base;
         if(effective.minFilter()>=0x2700&&effective.minFilter()<=0x2703) {
             int size=GlTextureObjectState.layersInRows(getTarget())?first.width():Math.max(first.width(),first.height());

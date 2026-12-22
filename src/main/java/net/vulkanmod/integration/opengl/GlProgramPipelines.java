@@ -141,11 +141,19 @@ public final class GlProgramPipelines {
                 }
                 var texture = VkGlTexture.getTexture(state.textureBinding(unit, sampler.target()));
                 var image = texture == null ? null : texture.getVulkanImage();
-                if (image == null || texture.getTarget() != sampler.target() || image.viewType != sampler.typeInfo().viewType()
+                if (image == null) { // incomplete: samples (0, 0, 0, 1), which GL does not treat as invalid
+                    if (GlIncompleteTexture.supported(sampler.typeInfo())) continue;
+                    return invalid("Limited: no placeholder for the missing image of sampler " + sampler.name());
+                }
+                if (texture.getTarget() != sampler.target() || image.viewType != sampler.typeInfo().viewType()
                         || !sampler.typeInfo().acceptsSamples(image.samples))
                     return invalid("Sampler has no image of its linked target/view type: " + sampler.name());
                 var effective = state.samplers().effectiveParameters(unit, texture.samplerParameters());
-                if (effective == null || !texture.samplingComplete(effective)) return invalid("Sampler/texture combination is incomplete: " + sampler.name());
+                if (effective == null) return invalid("Sampler object is unavailable: " + sampler.name());
+                if (!texture.samplingComplete(effective)) {
+                    if (GlIncompleteTexture.supported(sampler.typeInfo())) continue;
+                    return invalid("Limited: no placeholder for the incomplete texture of sampler " + sampler.name());
+                }
                 int base = texture.baseLevel(), last = Math.min(texture.maxLevel(), image.mipLevels - 1);
                 if (base < 0 || last < base) return invalid("Texture sampling mip range is empty: " + sampler.name());
                 // Same conservative feedback-loop rule as the descriptor backend;
@@ -265,13 +273,19 @@ public final class GlProgramPipelines {
                 }
                 var texture = VkGlTexture.getTexture(state.textureBinding(unit,sampler.target()));
                 var image = texture == null ? null : texture.getVulkanImage();
-                if (image == null || texture.getTarget()!=sampler.target() || image.viewType!=sampler.typeInfo().viewType()
-                        || !sampler.typeInfo().acceptsSamples(image.samples)) {
+                if (image != null && (texture.getTarget()!=sampler.target() || image.viewType!=sampler.typeInfo().viewType()
+                        || !sampler.typeInfo().acceptsSamples(image.samples))) {
                     state.errors().record(GlCompatErrors.GL_INVALID_OPERATION); return null;
                 }
-                var effective=state.samplers().effectiveParameters(unit,texture.samplerParameters());
-                if(!texture.samplingComplete(effective)) {
-                    state.errors().record(GlCompatErrors.GL_INVALID_OPERATION); return null;
+                var effective=image==null ? null : state.samplers().effectiveParameters(unit,texture.samplerParameters());
+                if(image!=null && effective==null) return null; // the sampler store recorded the error
+                if(image==null || !texture.samplingComplete(effective)) {
+                    var placeholder=GlIncompleteTexture.get(sampler.typeInfo());
+                    if(placeholder==null) {state.errors().record(GlCompatErrors.GL_INVALID_OPERATION); return null;}
+                    GlIncompleteTexture.report(executable.program(),sampler.name(),unit);
+                    previousBindings.computeIfAbsent(sampler.slot(), VTextureSelector::captureBinding);
+                    VTextureSelector.bindStandaloneView(sampler.slot(),placeholder.image(),placeholder.view());
+                    continue;
                 }
                 previousBindings.computeIfAbsent(sampler.slot(), VTextureSelector::captureBinding);
                 int base=texture.baseLevel(), last=Math.min(texture.maxLevel(),image.mipLevels-1);
