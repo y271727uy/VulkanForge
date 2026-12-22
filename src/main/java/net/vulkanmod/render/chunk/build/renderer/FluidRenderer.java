@@ -1,9 +1,5 @@
 package net.vulkanmod.render.chunk.build.renderer;
 
-import com.mojang.blaze3d.vertex.VertexConsumer;
-import net.vulkanmod.integration.frapi.api.client.render.fluid.v1.FluidRenderHandler;
-import net.vulkanmod.integration.frapi.api.client.render.fluid.v1.FluidRenderHandlerRegistry;
-import net.vulkanmod.integration.frapi.api.client.render.fluid.v1.FluidRendering;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.BiomeColors;
 import net.minecraft.client.renderer.ItemBlockRenderTypes;
@@ -20,7 +16,6 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
-import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -38,14 +33,13 @@ import net.vulkanmod.vulkan.util.ColorUtil;
 import net.minecraftforge.client.extensions.common.IClientFluidTypeExtensions;
 
 @SuppressWarnings({"deprecation", "unused"})
-public class FluidRenderer implements FluidRendering.DefaultRenderer {
+public class FluidRenderer {
     private static final float MAX_FLUID_HEIGHT = 0.8888889F;
     private static final ResourceLocation WATER_STILL = ResourceLocation.parse("minecraft:block/water_still");
     private static final ResourceLocation WATER_FLOW = ResourceLocation.parse("minecraft:block/water_flow");
     private static final ResourceLocation WATER_OVERLAY = ResourceLocation.parse("minecraft:block/water_overlay");
     private static final ResourceLocation LAVA_STILL = ResourceLocation.parse("minecraft:block/lava_still");
     private static final ResourceLocation LAVA_FLOW = ResourceLocation.parse("minecraft:block/lava_flow");
-    private static boolean warnedMissingFluidHandler;
     private static boolean warnedMissingFluidSprite;
 
     private final BlockPos.MutableBlockPos mBlockPos = new BlockPos.MutableBlockPos();
@@ -75,33 +69,13 @@ public class FluidRenderer implements FluidRendering.DefaultRenderer {
     }
 
     public void renderLiquid(BlockState blockState, FluidState fluidState, BlockPos blockPos) {
-        FluidRenderHandler handler = FluidRenderHandlerRegistry.INSTANCE.get(fluidState.getType());
-
         TerrainRenderType renderType = TerrainRenderType.getRemapped(
                 TerrainRenderType.get(ItemBlockRenderTypes.getRenderLayer(fluidState)));
         var terrainBuilder = this.resources.builderPack.builder(renderType);
         terrainBuilder.setBlockAttributes(shaderMaterialState(blockState, fluidState), blockPos);
         TerrainBufferBuilder bufferBuilder = terrainBuilder.getBufferBuilder(QuadFacing.UNDEFINED.ordinal());
 
-        // Fallback to water/lava in case there's no handler
-        if (handler == null) {
-            boolean isLava = fluidState.is(FluidTags.LAVA);
-            handler = FluidRenderHandlerRegistry.INSTANCE.get(isLava ? Fluids.LAVA : Fluids.WATER);
-        }
-
-        if (handler == null) {
-            handler = this.createForgeFluidHandler(fluidState, this.resources.getRegion(), blockPos);
-        }
-
-        if (handler == null) {
-            if (!warnedMissingFluidHandler) {
-                warnedMissingFluidHandler = true;
-                net.vulkanmod.Initializer.LOGGER.warn("Skipping fluid render because no FluidRenderHandler is registered on this Forge path");
-            }
-            return;
-        }
-
-        FluidRendering.render(handler, this.resources.getRegion(),blockPos, bufferBuilder, blockState, fluidState, this);
+        render(blockState, fluidState, blockPos, bufferBuilder);
     }
 
     private static BlockState shaderMaterialState(BlockState blockState, FluidState fluidState) {
@@ -114,72 +88,9 @@ public class FluidRenderer implements FluidRendering.DefaultRenderer {
         return blockState;
     }
 
-    private FluidRenderHandler createForgeFluidHandler(FluidState fluidState, BlockAndTintGetter region, BlockPos blockPos) {
-        IClientFluidTypeExtensions extensions = IClientFluidTypeExtensions.of(fluidState);
-        ResourceLocation stillLocation = extensions != IClientFluidTypeExtensions.DEFAULT ? extensions.getStillTexture(fluidState, region, blockPos) : null;
-        ResourceLocation flowingLocation = extensions != IClientFluidTypeExtensions.DEFAULT ? extensions.getFlowingTexture(fluidState, region, blockPos) : null;
-        ResourceLocation overlayLocation = extensions != IClientFluidTypeExtensions.DEFAULT ? extensions.getOverlayTexture(fluidState, region, blockPos) : null;
-
-        if (stillLocation == null || flowingLocation == null) {
-            return this.createVanillaFluidHandler(fluidState);
-        }
-
-        TextureAtlas atlas = Minecraft.getInstance().getModelManager().getAtlas(TextureAtlas.LOCATION_BLOCKS);
-        TextureAtlasSprite stillSprite = atlas.getSprite(stillLocation);
-        TextureAtlasSprite flowingSprite = atlas.getSprite(flowingLocation);
-        TextureAtlasSprite overlaySprite = overlayLocation != null ? atlas.getSprite(overlayLocation) : null;
-
-        return new FluidRenderHandler() {
-            @Override
-            public TextureAtlasSprite[] getFluidSprites(BlockAndTintGetter view, BlockPos pos, FluidState state) {
-                if (overlaySprite != null) {
-                    return new TextureAtlasSprite[]{stillSprite, flowingSprite, overlaySprite};
-                }
-
-                return new TextureAtlasSprite[]{stillSprite, flowingSprite};
-            }
-
-            @Override
-            public int getFluidColor(BlockAndTintGetter view, BlockPos pos, FluidState state) {
-                return extensions.getTintColor(state, view, pos);
-            }
-        };
-    }
-
-    private FluidRenderHandler createVanillaFluidHandler(FluidState fluidState) {
-        TextureAtlas atlas = Minecraft.getInstance().getModelManager().getAtlas(TextureAtlas.LOCATION_BLOCKS);
-        boolean isLava = fluidState.is(FluidTags.LAVA);
-
-        TextureAtlasSprite stillSprite = atlas.getSprite(isLava ? LAVA_STILL : WATER_STILL);
-        TextureAtlasSprite flowingSprite = atlas.getSprite(isLava ? LAVA_FLOW : WATER_FLOW);
-        TextureAtlasSprite overlaySprite = isLava ? null : atlas.getSprite(WATER_OVERLAY);
-
-        return new FluidRenderHandler() {
-            @Override
-            public TextureAtlasSprite[] getFluidSprites(BlockAndTintGetter view, BlockPos pos, FluidState state) {
-                if (overlaySprite != null) {
-                    return new TextureAtlasSprite[]{stillSprite, flowingSprite, overlaySprite};
-                }
-
-                return new TextureAtlasSprite[]{stillSprite, flowingSprite};
-            }
-
-            @Override
-            public int getFluidColor(BlockAndTintGetter view, BlockPos pos, FluidState state) {
-                if (state.is(FluidTags.WATER)) {
-                    return view.getBlockTint(pos, BiomeColors.WATER_COLOR_RESOLVER);
-                }
-
-                return 0xFFFFFFFF;
-            }
-        };
-    }
-
     private boolean isFaceOccludedByState(BlockGetter blockGetter, float h, Direction direction, BlockPos blockPos, BlockState blockState) {
-        mBlockPos.set(blockPos).move(Direction.DOWN);
-
         if (blockState.canOcclude()) {
-            VoxelShape occlusionShape = blockState.getOcclusionShape(blockGetter, blockPos);
+            VoxelShape occlusionShape = blockState.getOcclusionShape(blockGetter, mBlockPos.setWithOffset(blockPos, direction));
 
             if (occlusionShape == Shapes.block()) {
                 return direction != Direction.UP;
@@ -212,39 +123,11 @@ public class FluidRenderer implements FluidRendering.DefaultRenderer {
         return blockAndTintGetter.getBlockState(mBlockPos);
     }
 
-    public void render(FluidRenderHandler handler, BlockAndTintGetter world, BlockPos pos, VertexConsumer vertexConsumer, BlockState blockState, FluidState fluidState) {
-        render(handler, blockState, fluidState, pos, (TerrainBufferBuilder) vertexConsumer);
-    }
-
-    public void render(FluidRenderHandler handler, BlockState blockState, FluidState fluidState, BlockPos blockPos, TerrainBufferBuilder bufferBuilder) {
-        BlockAndTintGetter region = this.resources.getRegion();
-
-        int color = handler.getFluidColor(region, blockPos, fluidState);
-        TextureAtlasSprite[] sprites = handler.getFluidSprites(region, blockPos, fluidState);
-        if (!hasRequiredFluidSprites(sprites)) {
-            handler = this.createVanillaFluidHandler(fluidState);
-            color = handler.getFluidColor(region, blockPos, fluidState);
-            sprites = handler.getFluidSprites(region, blockPos, fluidState);
-        }
-
-        if (!hasRequiredFluidSprites(sprites)) {
-            if (!warnedMissingFluidSprite) {
-                warnedMissingFluidSprite = true;
-                net.vulkanmod.Initializer.LOGGER.warn("Skipping fluid render because required fluid sprites are missing");
-            }
-            return;
-        }
-
-        float r = ColorUtil.ARGB.unpackR(color);
-        float g = ColorUtil.ARGB.unpackG(color);
-        float b = ColorUtil.ARGB.unpackB(color);
-
+    private void render(BlockState blockState, FluidState fluidState, BlockPos blockPos, TerrainBufferBuilder bufferBuilder) {
+        BlockAndTintGetter region = resources.getRegion();
         final int posX = blockPos.getX();
         final int posY = blockPos.getY();
         final int posZ = blockPos.getZ();
-
-        boolean useAO = blockState.getLightEmission() == 0 && Minecraft.useAmbientOcclusion();
-        LightPipeline lightPipeline = useAO ? this.smoothLightPipeline : this.flatLightPipeline;
 
         BlockState downState = getAdjBlockState(region, posX, posY, posZ, Direction.DOWN);
         BlockState upState = getAdjBlockState(region, posX, posY, posZ, Direction.UP);
@@ -253,7 +136,6 @@ public class FluidRenderer implements FluidRendering.DefaultRenderer {
         BlockState westState = getAdjBlockState(region, posX, posY, posZ, Direction.WEST);
         BlockState eastState = getAdjBlockState(region, posX, posY, posZ, Direction.EAST);
 
-//        boolean rUf = !isNeighborSameFluid(fluidState, upFluid);
         boolean rUf = shouldRenderFace(region, blockPos, fluidState, blockState, Direction.UP, upState);
         boolean rDf = shouldRenderFace(region, blockPos, fluidState, blockState, Direction.DOWN, downState)
                 && !isFaceOccludedByState(region, MAX_FLUID_HEIGHT, Direction.DOWN, blockPos, downState);
@@ -265,10 +147,58 @@ public class FluidRenderer implements FluidRendering.DefaultRenderer {
         if (!(rUf || rDf || rEf || rWf || rNf || rSf))
             return;
 
+        IClientFluidTypeExtensions extensions = IClientFluidTypeExtensions.of(fluidState);
+        TextureAtlas atlas = Minecraft.getInstance().getModelManager().getAtlas(TextureAtlas.LOCATION_BLOCKS);
+        TextureAtlasSprite stillSprite = null;
+        TextureAtlasSprite flowingSprite = null;
+        TextureAtlasSprite overlaySprite = null;
+        int color;
+
+        // Forge texture and tint providers may depend on the world, state and position.
+        if (extensions != IClientFluidTypeExtensions.DEFAULT) {
+            ResourceLocation still = extensions.getStillTexture(fluidState, region, blockPos);
+            ResourceLocation flowing = extensions.getFlowingTexture(fluidState, region, blockPos);
+            if (still != null && flowing != null) {
+                stillSprite = atlas.getSprite(still);
+                flowingSprite = atlas.getSprite(flowing);
+            }
+        }
+        if (stillSprite != null && flowingSprite != null) {
+            ResourceLocation overlay = extensions.getOverlayTexture(fluidState, region, blockPos);
+            overlaySprite = overlay == null ? null : atlas.getSprite(overlay);
+            color = extensions.getTintColor(fluidState, region, blockPos);
+        } else {
+            boolean lava = fluidState.is(FluidTags.LAVA);
+            stillSprite = atlas.getSprite(lava ? LAVA_STILL : WATER_STILL);
+            flowingSprite = atlas.getSprite(lava ? LAVA_FLOW : WATER_FLOW);
+            overlaySprite = lava ? null : atlas.getSprite(WATER_OVERLAY);
+            color = fluidState.is(FluidTags.WATER)
+                    ? 0xFF000000 | region.getBlockTint(blockPos, BiomeColors.WATER_COLOR_RESOLVER)
+                    : 0xFFFFFFFF;
+        }
+
+        if (stillSprite == null || flowingSprite == null) {
+            if (!warnedMissingFluidSprite) {
+                warnedMissingFluidSprite = true;
+                net.vulkanmod.Initializer.LOGGER.warn("Skipping fluid render because required fluid sprites are missing");
+            }
+            return;
+        }
+
+        float r = ColorUtil.ARGB.unpackR(color);
+        float g = ColorUtil.ARGB.unpackG(color);
+        float b = ColorUtil.ARGB.unpackB(color);
+        float alpha = ColorUtil.ARGB.unpackA(color);
+
+        boolean useAO = Minecraft.useAmbientOcclusion()
+                && blockState.getLightEmission(region, blockPos) == 0
+                && fluidState.getFluidType().getLightLevel(fluidState, region, blockPos) == 0;
+        LightPipeline lightPipeline = useAO ? this.smoothLightPipeline : this.flatLightPipeline;
+
         float brightnessUp = region.getShade(Direction.UP, true);
 
         Fluid fluid = fluidState.getType();
-        float height = this.getHeight(region, fluid, blockPos, blockState);
+        float height = fluid.isSame(upState.getFluidState().getType()) ? 1.0F : fluidState.getOwnHeight();
         float neHeight;
         float nwHeight;
         float seHeight;
@@ -309,7 +239,7 @@ public class FluidRenderer implements FluidRendering.DefaultRenderer {
             TextureAtlasSprite sprite;
 
             if (vec3.x == 0.0 && vec3.z == 0.0) {
-                sprite = sprites[0];
+                sprite = stillSprite;
                 u0 = sprite.getU(0.0F);
                 v0 = sprite.getV(0.0F);
                 u1 = u0;
@@ -319,7 +249,7 @@ public class FluidRenderer implements FluidRendering.DefaultRenderer {
                 u3 = u2;
                 v3 = v0;
             } else {
-                sprite = sprites[1];
+                sprite = flowingSprite;
                 float ah = (float) Mth.atan2(vec3.z, vec3.x) - 1.5707964F;
                 float ai = Mth.sin(ah) * 0.25F;
                 float aj = Mth.cos(ah) * 0.25F;
@@ -336,7 +266,7 @@ public class FluidRenderer implements FluidRendering.DefaultRenderer {
 
             float uA = (u0 + u1 + u2 + u3) / 4.0F;
             float vA = (v0 + v1 + v2 + v3) / 4.0F;
-            float ai = sprites[0].uvShrinkRatio();
+            float ai = stillSprite.uvShrinkRatio();
             u0 = Mth.lerp(ai, u0, uA);
             u1 = Mth.lerp(ai, u1, uA);
             u2 = Mth.lerp(ai, u2, uA);
@@ -354,7 +284,7 @@ public class FluidRenderer implements FluidRendering.DefaultRenderer {
             setVertex(modelQuad, 3, 1.0f, neHeight, 0.0f, u3, v3);
 
             updateQuad(this.modelQuad, blockPos, lightPipeline, Direction.UP);
-            updateColor(r, g, b, brightness);
+            updateColor(r, g, b, alpha, brightness);
 
             putQuad(modelQuad, bufferBuilder, x0, y0, z0, false, -1);
 
@@ -367,10 +297,10 @@ public class FluidRenderer implements FluidRendering.DefaultRenderer {
         if (rDf) {
             float u0, u1, v0, v1;
 
-            u0 = sprites[0].getU0();
-            u1 = sprites[0].getU1();
-            v0 = sprites[0].getV0();
-            v1 = sprites[0].getV1();
+            u0 = stillSprite.getU0();
+            u1 = stillSprite.getU1();
+            v0 = stillSprite.getV0();
+            v1 = stillSprite.getV1();
 
             float brightness = region.getShade(Direction.DOWN, true);
 
@@ -380,7 +310,7 @@ public class FluidRenderer implements FluidRendering.DefaultRenderer {
             setVertex(modelQuad, 3, 1.0f, y, 1.0f, u1, v1);
 
             updateQuad(this.modelQuad, blockPos, lightPipeline, Direction.DOWN);
-            updateColor(r, g, b, brightness);
+            updateColor(r, g, b, alpha, brightness);
 
             putQuad(modelQuad, bufferBuilder, x0, y0, z0, false);
         }
@@ -462,15 +392,9 @@ public class FluidRenderer implements FluidRendering.DefaultRenderer {
             if (isFaceOccludedByState(region, Math.max(h1, h2), direction, blockPos, adjState))
                 continue;
 
-            TextureAtlasSprite sprite = sprites[1];
-            boolean isOverlay = false;
-
-            if (sprites.length > 2 && sprites[2] != null) {
-                if (FluidRenderHandlerRegistry.INSTANCE.isBlockTransparent(adjState.getBlock())) {
-                    sprite = sprites[2];
-                    isOverlay = true;
-                }
-            }
+            boolean isOverlay = overlaySprite != null && adjState.shouldDisplayFluidOverlay(
+                    region, mBlockPos.setWithOffset(blockPos, direction), fluidState);
+            TextureAtlasSprite sprite = isOverlay ? overlaySprite : flowingSprite;
 
             float u0 = sprite.getU(0.0F);
             float u1 = sprite.getU(8.0F);
@@ -486,7 +410,7 @@ public class FluidRenderer implements FluidRendering.DefaultRenderer {
             setVertex(modelQuad, 3, x1, h1, z1, u0, v0);
 
             updateQuad(this.modelQuad, blockPos, lightPipeline, direction);
-            updateColor(r, g, b, brightness);
+            updateColor(r, g, b, alpha, brightness);
 
             putQuad(modelQuad, bufferBuilder, x0, y0, z0, false);
 
@@ -497,40 +421,30 @@ public class FluidRenderer implements FluidRendering.DefaultRenderer {
         }
     }
 
-    private static boolean hasRequiredFluidSprites(TextureAtlasSprite[] sprites) {
-        return sprites != null && sprites.length >= 2 && sprites[0] != null && sprites[1] != null;
-    }
-
-    private float calculateAverageHeight(BlockAndTintGetter blockAndTintGetter, Fluid fluid, float f, float g, float h, BlockPos blockPos) {
-        if (!(h >= 1.0F) && !(g >= 1.0F)) {
-            float[] fs = new float[2];
-            if (h > 0.0F || g > 0.0F) {
-                float i = this.getHeight(blockAndTintGetter, fluid, blockPos);
-                if (i >= 1.0F) {
-                    return 1.0F;
-                }
-
-                this.addWeightedHeight(fs, i);
-            }
-
-            this.addWeightedHeight(fs, f);
-            this.addWeightedHeight(fs, h);
-            this.addWeightedHeight(fs, g);
-            return fs[0] / fs[1];
-        } else {
+    private float calculateAverageHeight(BlockAndTintGetter region, Fluid fluid, float center,
+                                         float northSouth, float eastWest, BlockPos corner) {
+        if (eastWest >= 1.0F || northSouth >= 1.0F) {
             return 1.0F;
         }
-    }
 
-    private void addWeightedHeight(float[] fs, float f) {
-        if (f >= 0.8F) {
-            fs[0] += f * 10.0F;
-            fs[1] += 10.0F;
-        } else if (f >= 0.0F) {
-            fs[0] += f;
-            fs[1]++;
+        float diagonal = -1.0F;
+        if (eastWest > 0.0F || northSouth > 0.0F) {
+            diagonal = getHeight(region, fluid, corner);
+            if (diagonal >= 1.0F) {
+                return 1.0F;
+            }
         }
 
+        // Preserve the original summation order so adjacent surfaces meet exactly.
+        int d = heightWeight(diagonal);
+        int c = heightWeight(center);
+        int x = heightWeight(eastWest);
+        int z = heightWeight(northSouth);
+        return (diagonal * d + center * c + eastWest * x + northSouth * z) / (d + c + x + z);
+    }
+
+    private static int heightWeight(float height) {
+        return height >= 0.8F ? 10 : height >= 0.0F ? 1 : 0;
     }
 
     private float getHeight(BlockAndTintGetter blockAndTintGetter, Fluid fluid, BlockPos blockPos) {
@@ -590,7 +504,7 @@ public class FluidRenderer implements FluidRendering.DefaultRenderer {
         lightPipeline.calculate(quad, blockPos, resources.quadLightData, null, dir, false);
     }
 
-    private void updateColor(float r, float g, float b, float brightness) {
+    private void updateColor(float r, float g, float b, float alpha, float brightness) {
         QuadLightData quadLightData = resources.quadLightData;
 
         for (int i = 0; i < 4; i++) {
@@ -599,7 +513,7 @@ public class FluidRenderer implements FluidRendering.DefaultRenderer {
             float g1 = g * br;
             float b1 = b * br;
 
-            this.quadColors[i] = ColorUtil.RGBA.pack(r1, g1, b1, 1.0f);
+            this.quadColors[i] = ColorUtil.RGBA.pack(r1, g1, b1, alpha);
         }
     }
 }

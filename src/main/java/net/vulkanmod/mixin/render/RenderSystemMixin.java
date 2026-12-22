@@ -18,7 +18,6 @@ import net.vulkanmod.vulkan.texture.VTextureSelector;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
-import org.joml.Vector4f;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
@@ -190,44 +189,9 @@ public abstract class RenderSystemMixin {
         vulkanmod$setShaderLights(light0, light1);
     }
 
-    /**
-     * @author
-     * @reason Minecraft 1.20.1 GUI item lighting reaches this method through Lighting.setupForFlatItems().
-     * The vanilla method updates GL light state; the Vulkan path must mirror the transformed vectors into
-     * shaderLightDirections and the Vulkan UBO state used by bundled entity/item shaders.
-     */
-    @Overwrite(remap = false)
-    public static void setupGuiFlatDiffuseLighting(Vector3f light0, Vector3f light1) {
-        assertOnRenderThread();
-        Matrix4f matrix = new Matrix4f()
-                .scaling(1.0F, -1.0F, 1.0F)
-                .rotateY(-0.3926991F)
-                .rotateX(2.3561945F);
-        vulkanmod$setupLevelDiffuseLighting(light0, light1, matrix);
-    }
-
-    /**
-     * @author
-     * @reason Mirror Minecraft 1.20.1's 3D GUI item diffuse-light transform into Vulkan shader state.
-     */
-    @Overwrite(remap = false)
-    public static void setupGui3DDiffuseLighting(Vector3f light0, Vector3f light1) {
-        assertOnRenderThread();
-        Matrix4f matrix = new Matrix4f()
-                .rotationYXZ(1.0821041F, 3.2375858F, 0.0F)
-                .rotateYXZ(-0.3926991F, 2.3561945F, 0.0F);
-        vulkanmod$setupLevelDiffuseLighting(light0, light1, matrix);
-    }
-
-    /**
-     * @author
-     * @reason Mirror Minecraft 1.20.1 level diffuse-light transforms into Vulkan shader state.
-     */
-    @Overwrite(remap = false)
-    public static void setupLevelDiffuseLighting(Vector3f light0, Vector3f light1, Matrix4f matrix) {
-        assertOnRenderThread();
-        vulkanmod$setupLevelDiffuseLighting(light0, light1, matrix);
-    }
+    // setupLevelDiffuseLighting and the two GUI variants stay vanilla: GlStateManager only does the
+    // matrix math and ends in setShaderLights above. Overwriting them skipped GlStateManager, where
+    // Flywheel records the level light directions for its diffuse shading.
 
     /**
      * @author
@@ -465,16 +429,6 @@ public abstract class RenderSystemMixin {
         shaderLightDirections[0] = light0;
         shaderLightDirections[1] = light1;
         VRenderSystem.setShaderLights(light0, light1);
-    }
-
-    @Unique
-    private static void vulkanmod$setupLevelDiffuseLighting(Vector3f light0, Vector3f light1, Matrix4f matrix) {
-        Vector4f transformed0 = matrix.transform(new Vector4f(light0, 1.0F));
-        Vector4f transformed1 = matrix.transform(new Vector4f(light1, 1.0F));
-        vulkanmod$setShaderLights(
-                new Vector3f(transformed0.x(), transformed0.y(), transformed0.z()),
-                new Vector3f(transformed1.x(), transformed1.y(), transformed1.z())
-        );
     }
 
     @Unique

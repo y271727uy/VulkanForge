@@ -10,6 +10,10 @@ import net.vulkanmod.render.chunk.build.light.data.QuadLightData;
  * and block entities. 
  */
 public interface LightPipeline {
+    /** Called before reusing a pipeline with another world or light snapshot. */
+    default void invalidate() {}
+
+
     /**
      * Calculates the light data for a given block model quad, storing the result in {@param out}.
      * @param quad The block model quad

@@ -13,7 +13,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.client.model.data.ModelData;
 import net.minecraftforge.fml.ModList;
 import net.vulkanmod.backend.BackendSelection;
-import net.vulkanmod.render.chunk.build.frapi.mesh.MutableQuadViewImpl;
+import net.vulkanmod.render.model.quad.MutableModelQuad;
 
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -41,9 +41,9 @@ public final class FabricRendererCompat {
 
     public static boolean emitBlock(BakedModel model, BlockAndTintGetter world, BlockState state, BlockPos pos,
                                     RandomSource random, long seed, ModelData modelData,
-                                    Predicate<Direction> isFaceCulled, Consumer<MutableQuadViewImpl> output) {
+                                    Predicate<Direction> isFaceCulled, Consumer<MutableModelQuad> output) {
         if (!handles(model)) return false;
-        FabricModelContext.emitBlock(model, world, state, pos, random, seed, modelData, isFaceCulled, output);
+        FabricModelContext.emitBlock(model, world, state, pos, random, seed, modelData, null, isFaceCulled, output);
         return true;
     }
 
@@ -52,7 +52,8 @@ public final class FabricRendererCompat {
                                        BlockState state, BlockPos pos, ModelData modelData, RenderType renderType,
                                        float red, float green, float blue, int light, int overlay) {
         if (!handles(model)) return false;
-        new FabricBlockRenderContext().renderSimple(model, pose, buffers, world, state, pos, modelData,
+        FabricBlockRenderContext.acquire().renderSimple(model, pose, buffers,
+                world == null ? DummyBlockAndTintGetter.INSTANCE : world, state, pos, modelData,
                 renderType, red, green, blue, light, overlay);
         return true;
     }
@@ -61,13 +62,13 @@ public final class FabricRendererCompat {
                                       PoseStack poses, Function<RenderType, VertexConsumer> buffers, boolean cull,
                                       RandomSource random, long seed, int overlay, ModelData modelData, RenderType renderType) {
         if (!handles(model)) return false;
-        new FabricBlockRenderContext().renderBlock(model, world, state, pos, poses, buffers, cull,
+        FabricBlockRenderContext.acquire().renderBlock(model, world, state, pos, poses, buffers, cull,
                 random, seed, overlay, modelData, renderType);
         return true;
     }
 
     public static boolean emitItem(BakedModel model, ItemStack stack, RandomSource random,
-                                   Consumer<MutableQuadViewImpl> output) {
+                                   Consumer<MutableModelQuad> output) {
         if (!handles(model)) return false;
         FabricModelContext.emitItem(model, stack, random, output);
         return true;

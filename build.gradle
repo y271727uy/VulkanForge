@@ -85,30 +85,19 @@ sourceSets.main.java {
     exclude 'net/minecraft/client/renderer/feature/FeatureRenderDispatcher.java'
     exclude 'net/minecraft/client/renderer/feature/ModelFeatureRenderer.java'
     exclude 'net/minecraft/client/renderer/state/LevelRenderState.java'
-    exclude 'net/vulkanmod/render/chunk/build/frapi/accessor/AccessBatchingRenderCommandQueue.java'
-    exclude 'net/vulkanmod/render/chunk/build/frapi/accessor/AccessLayerRenderState.java'
-    exclude 'net/vulkanmod/render/chunk/build/frapi/accessor/AccessRenderCommandQueue.java'
-    exclude 'net/vulkanmod/render/chunk/build/frapi/render/ItemRenderContext.java'
-    exclude 'net/vulkanmod/render/chunk/build/frapi/render/MeshItemCommand.java'
     exclude 'net/vulkanmod/mixin/debug/DebugEntryMemoryM.java'
     exclude 'net/vulkanmod/mixin/debug/DebugEntrySystemSpecsM.java'
     exclude 'net/vulkanmod/mixin/debug/DebugScreenEntriesM.java'
     exclude 'net/vulkanmod/render/profiling/DebugEntryMemoryStats.java'
     exclude 'net/vulkanmod/mixin/matrix/PoseAccessor.java'
     // Upstream render-system hooks below target 1.21-era APIs that do not exist on Forge/Minecraft 1.20.1
-    // (GuiRenderer, PictureInPictureRenderer, ShaderManager, QuadParticleRenderState, FRAPI submit-node queues).
+    // (GuiRenderer, PictureInPictureRenderer, ShaderManager, QuadParticleRenderState).
     // Keep them excluded until each one is retargeted to a real 1.20.1 equivalent instead of force-porting it.
     exclude 'net/vulkanmod/mixin/render/GuiRendererMixin.java'
     exclude 'net/vulkanmod/mixin/render/PictureInPictureRendererM.java'
     exclude 'net/vulkanmod/mixin/render/particle/QuadParticleGroupM.java'
     exclude 'net/vulkanmod/mixin/render/particle/QuadParticleRenderStateM.java'
     exclude 'net/vulkanmod/mixin/render/shader/ShaderManagerM.java'
-    exclude 'net/vulkanmod/mixin/render/frapi/BatchingRenderCommandQueueM.java'
-    exclude 'net/vulkanmod/mixin/render/frapi/ItemFeatureRendererM.java'
-    exclude 'net/vulkanmod/mixin/render/frapi/ItemRendererAccessor.java'
-    exclude 'net/vulkanmod/mixin/render/frapi/ItemRenderStateLayerRenderStateM.java'
-    exclude 'net/vulkanmod/mixin/render/frapi/ItemRenderStateM.java'
-    exclude 'net/vulkanmod/mixin/render/frapi/OrderedRenderCommandQueueImplM.java'
     exclude 'net/vulkanmod/render/util/DrawUtil.java'
 }
 
@@ -122,13 +111,7 @@ def mixinSourceExcludes = [
         'net/vulkanmod/mixin/render/PictureInPictureRendererM.java',
         'net/vulkanmod/mixin/render/particle/QuadParticleGroupM.java',
         'net/vulkanmod/mixin/render/particle/QuadParticleRenderStateM.java',
-        'net/vulkanmod/mixin/render/shader/ShaderManagerM.java',
-        'net/vulkanmod/mixin/render/frapi/BatchingRenderCommandQueueM.java',
-        'net/vulkanmod/mixin/render/frapi/ItemFeatureRendererM.java',
-        'net/vulkanmod/mixin/render/frapi/ItemRendererAccessor.java',
-        'net/vulkanmod/mixin/render/frapi/ItemRenderStateLayerRenderStateM.java',
-        'net/vulkanmod/mixin/render/frapi/ItemRenderStateM.java',
-        'net/vulkanmod/mixin/render/frapi/OrderedRenderCommandQueueImplM.java'
+        'net/vulkanmod/mixin/render/shader/ShaderManagerM.java'
 ]
 
 tasks.register('validateMixinConfig') {
@@ -149,8 +132,7 @@ tasks.register('validateMixinConfig') {
 
         def excludedMixinFiles = mixinSourceExcludes.collect { it.replace('\\', '/') }.toSet()
         def helperOnlyFiles = [
-                'net/vulkanmod/mixin/MixinPlugin.java',
-                'net/vulkanmod/mixin/render/frapi/DummyBlockAndTintGetter.java'
+                'net/vulkanmod/mixin/MixinPlugin.java'
         ].toSet()
         def nestedMixinRegistrations = [
                 'src/main/java/net/vulkanmod/mixin/vertex/VertexMultiConsumersM.java': [
@@ -232,22 +214,6 @@ configurations {
     bundledLwjglLibraries
     bundledNativeLibraries
 }
-
-// SDM Core owns these nested runtime jars; only extract compile interfaces into build output.
-def sdmImGuiCompileDirectory = layout.buildDirectory.dir('sdm-imgui-compile')
-def extractSdmImGuiCompile = tasks.register('extractSdmImGuiCompile', Copy) {
-    from(zipTree(file('libs/sdm-core-forge-2001.3.0.jar'))) {
-        include 'META-INF/jars/imgui-java-binding-1.88.0.jar'
-        include 'META-INF/jars/imgui-java-lwjgl3-1.88.0.jar'
-        eachFile { path = name }
-        includeEmptyDirs = false
-    }
-    into(sdmImGuiCompileDirectory)
-}
-def sdmImGuiCompileFiles = files(
-        sdmImGuiCompileDirectory.map { it.file('imgui-java-binding-1.88.0.jar') },
-        sdmImGuiCompileDirectory.map { it.file('imgui-java-lwjgl3-1.88.0.jar') }
-).builtBy(extractSdmImGuiCompile)
 
 // ForgeGradle remaps only the outer jar. Split FFAPI before dependency resolution:
 // a Copy task runs too late for fg.deobf's generated repository. Never alter libs/.
@@ -340,8 +306,6 @@ dependencies {
             jarJar.ranged(it, "[${version.takeWhile { it != (char) '+' }},)")
         }
     }
-    compileOnly sdmImGuiCompileFiles
-    compileOnly fg.deobf('blank:sdm-core-forge:2001.3.0')
     if (glRedirectServiceInDev) runtimeOnly project(':GLRedirectService')
     minecraft "net.minecraftforge:forge:${project.minecraft_version}-${project.forge_version}"
 
@@ -913,7 +877,7 @@ tasks.named('check').configure {
 
 tasks.register('verifyConnectorPackaging') {
     group = 'verification'
-    description = 'Verifies the Forge artifact does not expose Fabric loader metadata or bundled Fabric API packages to Connector.'
+    description = 'Checks the FFAPI renderer modules and rejects private FRAPI copies or loose Fabric classes.'
     dependsOn(tasks.named('publishReobfuscatedForgeArtifact'))
 
     doLast {
@@ -924,11 +888,23 @@ tasks.register('verifyConnectorPackaging') {
 
         def forbiddenEntries = []
         new java.util.zip.ZipFile(outputJar).withCloseable { zip ->
+            def index = zip.getEntry('META-INF/jarjar/metadata.json')
+            if (index == null) throw new GradleException('Missing JarJar metadata')
+            def modules = zip.getInputStream(index).withCloseable { new groovy.json.JsonSlurper().parse(it).jars }
+            constancyFfapiVersions.each { artifact, version ->
+                def matches = modules.findAll { it.identifier.artifact == artifact }
+                if (matches.size() != 1 || matches[0].identifier.group != 'dev.su5ed.sinytra.fabric-api'
+                        || matches[0].version.artifactVersion != version || !zip.getEntry(matches[0].path)) {
+                    throw new GradleException("Expected one FFAPI JarJar module ${artifact}:${version}")
+                }
+            }
             zip.entries().each { entry ->
                 def name = entry.name
                 if (name == 'fabric.mod.json'
                         || name.endsWith('.accesswidener')
                         || name.startsWith('META-INF/jars/')
+                        || name.startsWith('net/vulkanmod/integration/frapi/')
+                        || name.startsWith('net/vulkanmod/render/chunk/build/frapi/')
                         || name.startsWith('net/fabricmc/')) {
                     forbiddenEntries.add(name)
                 }
@@ -936,7 +912,7 @@ tasks.register('verifyConnectorPackaging') {
         }
 
         if (!forbiddenEntries.isEmpty()) {
-            throw new GradleException("Connector-visible Fabric metadata/classes leaked into Forge jar: ${forbiddenEntries.take(20).join(', ')}")
+            throw new GradleException("Unexpected Fabric or legacy renderer entries in Forge jar: ${forbiddenEntries.take(20).join(', ')}")
         }
     }
 }

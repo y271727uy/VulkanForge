@@ -7,6 +7,7 @@ import net.minecraft.core.Registry;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.level.BlockAndTintGetter;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.ColorResolver;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LightLayer;
@@ -19,6 +20,7 @@ import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.levelgen.DebugLevelSource;
 import net.minecraft.world.level.lighting.LevelLightEngine;
 import net.minecraft.world.level.material.FluidState;
+import net.minecraftforge.client.model.data.ModelData;
 import net.vulkanmod.render.chunk.build.biome.BiomeData;
 import net.vulkanmod.render.chunk.build.color.TintCache;
 import org.jetbrains.annotations.NotNull;
@@ -53,6 +55,7 @@ public class RenderRegion implements BlockAndTintGetter {
     private TintCache tintCache;
 
     private final Map<BlockPos, BlockEntity> blockEntityMap;
+    private final Map<BlockPos, ModelData> modelData;
 
     private final Function<BlockPos, BlockState> blockStateGetter;
 
@@ -75,12 +78,19 @@ public class RenderRegion implements BlockAndTintGetter {
         this.lightData = lightData;
         this.biomeData = biomeData;
         this.blockEntityMap = blockEntityMap;
+        // Forge refreshes its live chunk map on lookup. Workers only read this build's snapshot.
+        var manager = level.getModelDataManager();
+        this.modelData = manager == null ? Map.of() : Map.copyOf(manager.getAt(new ChunkPos(x, z)));
 
         this.blockData = new BlockState[BLOCK_COUNT];
 
         this.blockStateGetter = level.isDebug() ? this::debugBlockState : this::defaultBlockState;
 
         this.blendRadius = Minecraft.getInstance().options.biomeBlendRadius().get();
+    }
+
+    public ModelData getModelData(BlockPos pos) {
+        return modelData.getOrDefault(pos, ModelData.EMPTY);
     }
 
     public void loadBlockStates() {

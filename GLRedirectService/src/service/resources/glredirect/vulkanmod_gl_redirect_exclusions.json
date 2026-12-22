@@ -36,12 +36,6 @@
       "reason": "Renderer optimisation already guarded by VulkanMod mixins",
       "mods": ["flerovium"],
       "prefixes": ["com.moepus.flerovium."]
-    },
-    {
-      "id": "imgui-gl3",
-      "reason": "The imgui-java GL3 backend is replaced wholesale by VulkanMod's ImGui renderer",
-      "mods": [],
-      "prefixes": ["imgui.gl3."]
     }
   ]
 }

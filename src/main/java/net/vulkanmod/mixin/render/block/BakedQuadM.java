@@ -3,8 +3,8 @@ package net.vulkanmod.mixin.render.block;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.core.Direction;
-import net.vulkanmod.render.chunk.build.frapi.helper.ColorHelper;
-import net.vulkanmod.render.chunk.build.frapi.helper.NormalHelper;
+import net.fabricmc.fabric.impl.client.indigo.renderer.helper.ColorHelper;
+import net.vulkanmod.render.model.quad.QuadGeometry;
 import net.vulkanmod.render.chunk.cull.QuadFacing;
 import net.vulkanmod.render.model.quad.ModelQuadView;
 import net.vulkanmod.render.model.quad.ModelQuadFlags;
@@ -41,7 +41,7 @@ public class BakedQuadM implements ModelQuadView {
     private void vulkanmod$initQuadData(Direction face) {
         this.flags = ModelQuadFlags.getQuadFlags(this, face);
 
-        int packedNormal = NormalHelper.computePackedNormal(this);
+        int packedNormal = QuadGeometry.packedNormal(this, null, null);
         this.normal = packedNormal;
         this.facing = QuadFacing.fromNormal(packedNormal);
     }

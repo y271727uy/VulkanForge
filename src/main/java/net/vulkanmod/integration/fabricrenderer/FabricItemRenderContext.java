@@ -10,41 +10,52 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.item.ItemStack;
 import net.vulkanmod.integration.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.vulkanmod.integration.minecraft.client.renderer.item.ItemStackRenderState;
-import net.vulkanmod.render.chunk.build.frapi.helper.ColorHelper;
-import net.vulkanmod.render.chunk.build.frapi.mesh.MutableQuadViewImpl;
-import net.vulkanmod.render.chunk.build.frapi.render.AbstractRenderContext;
+import net.fabricmc.fabric.impl.client.indigo.renderer.helper.ColorHelper;
+import net.vulkanmod.render.model.quad.MutableModelQuad;
+import net.vulkanmod.render.chunk.build.renderer.AbstractRenderContext;
 
+import java.util.ArrayDeque;
 import java.util.function.BiFunction;
 
 /** Immediate item sink; each render has its own state so nested item renders cannot overwrite it. */
 public final class FabricItemRenderContext extends AbstractRenderContext {
-    private final ItemStack stack;
-    private final int light;
-    private final RenderType defaultLayer;
-    private final BiFunction<RenderType, Boolean, VertexConsumer> buffers;
+    private static final ThreadLocal<ArrayDeque<FabricItemRenderContext>> POOL = ThreadLocal.withInitial(ArrayDeque::new);
+    private final RandomSource random = RandomSource.create(42L);
+    private ItemStack stack;
+    private int light;
+    private RenderType defaultLayer;
+    private BiFunction<RenderType, Boolean, VertexConsumer> buffers;
 
-    private FabricItemRenderContext(ItemStack stack, PoseStack.Pose pose, int light, int overlay,
-                                       RenderType defaultLayer, BiFunction<RenderType, Boolean, VertexConsumer> buffers) {
-        this.stack = stack;
-        this.matrices = pose;
-        this.light = light;
-        this.overlay = overlay;
-        this.defaultLayer = defaultLayer;
-        this.buffers = buffers;
-    }
+    private FabricItemRenderContext() {}
 
     public static void render(BakedModel model, ItemStack stack, PoseStack.Pose pose, int light, int overlay,
                               RenderType defaultLayer, BiFunction<RenderType, Boolean, VertexConsumer> buffers) {
-        FabricItemRenderContext context = new FabricItemRenderContext(stack, pose, light, overlay, defaultLayer, buffers);
-        FabricRendererCompat.emitItem(model, stack, RandomSource.create(42L), context::bufferQuad);
+        var pool = POOL.get();
+        FabricItemRenderContext context = pool.pollFirst();
+        if (context == null) context = new FabricItemRenderContext();
+        context.stack = stack;
+        context.matrices = pose;
+        context.light = light;
+        context.overlay = overlay;
+        context.defaultLayer = defaultLayer;
+        context.buffers = buffers;
+        try {
+            FabricRendererCompat.emitItem(model, stack, context.random, context::bufferQuad);
+        } finally {
+            context.stack = null;
+            context.matrices = null;
+            context.defaultLayer = null;
+            context.buffers = null;
+            pool.addFirst(context);
+        }
     }
 
     @Override
-    protected void bufferQuad(MutableQuadViewImpl quad) {
-        int tint = quad.tintIndex() < 0 ? -1 : 0xFF000000 | Minecraft.getInstance().getItemColors().getColor(stack, quad.tintIndex());
+    protected void bufferQuad(MutableModelQuad quad) {
+        int tint = quad.getColorIndex() < 0 ? -1 : 0xFF000000 | Minecraft.getInstance().getItemColors().getColor(stack, quad.getColorIndex());
         for (int vertex = 0; vertex < 4; vertex++) {
-            quad.color(vertex, ColorHelper.multiplyColor(quad.color(vertex), tint));
-            quad.lightmap(vertex, quad.emissive() ? LightTexture.FULL_BRIGHT : ColorHelper.maxLight(quad.lightmap(vertex), light));
+            quad.color(vertex, ColorHelper.multiplyColor(quad.getColor(vertex), tint));
+            quad.lightmap(vertex, quad.emissive() ? LightTexture.FULL_BRIGHT : ColorHelper.maxBrightness(quad.lightmap(vertex), light));
         }
         ChunkSectionLayer layer = quad.renderLayer();
         RenderType renderType = layer == null ? defaultLayer

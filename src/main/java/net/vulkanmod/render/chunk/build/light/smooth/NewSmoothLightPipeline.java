@@ -251,6 +251,11 @@ public class NewSmoothLightPipeline implements LightPipeline {
         return data;
     }
 
+    @Override
+    public void invalidate() {
+        cachedPos = Long.MIN_VALUE;
+    }
+
     private void updateCachedData(long key) {
         if (this.cachedPos != key) {
             for (SubBlockAoFace data : this.cachedFaceData) {

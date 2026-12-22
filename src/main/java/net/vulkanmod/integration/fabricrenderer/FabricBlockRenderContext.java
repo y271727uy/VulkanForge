@@ -13,23 +13,31 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.client.model.data.ModelData;
 import net.vulkanmod.Initializer;
-import net.vulkanmod.integration.frapi.api.renderer.v1.mesh.ShadeMode;
-import net.vulkanmod.integration.frapi.api.util.TriState;
 import net.vulkanmod.integration.minecraft.client.renderer.chunk.ChunkSectionLayer;
-import net.vulkanmod.render.chunk.build.frapi.helper.ColorHelper;
-import net.vulkanmod.render.chunk.build.frapi.mesh.MutableQuadViewImpl;
-import net.vulkanmod.render.chunk.build.frapi.render.AbstractBlockRenderContext;
+import net.fabricmc.fabric.impl.client.indigo.renderer.helper.ColorHelper;
+import net.vulkanmod.render.model.quad.MutableModelQuad;
+import net.vulkanmod.render.chunk.build.renderer.AbstractBlockRenderContext;
 import net.vulkanmod.render.chunk.build.light.LightMode;
 import net.vulkanmod.render.chunk.build.light.data.ArrayLightDataCache;
 import net.vulkanmod.render.chunk.build.light.flat.FlatLightPipeline;
 import net.vulkanmod.render.chunk.build.light.smooth.NewSmoothLightPipeline;
 import net.vulkanmod.render.chunk.build.light.smooth.SmoothLightPipeline;
 
+import java.util.ArrayDeque;
 import java.util.function.Function;
 
-/** Per-call dynamic block context. Only internal quads cross the optional API boundary. */
-public final class FabricBlockRenderContext extends AbstractBlockRenderContext {
-    private final ArrayLightDataCache lightCache = new ArrayLightDataCache();
+/** Only idle contexts are pooled, so recursive model renders always get separate state. */
+final class FabricBlockRenderContext extends AbstractBlockRenderContext {
+    private static final ThreadLocal<ArrayDeque<FabricBlockRenderContext>> POOL = ThreadLocal.withInitial(ArrayDeque::new);
+    private final RandomSource simpleRandom = RandomSource.create(42L);
+    private ArrayLightDataCache lightCache;
+    private boolean subBlock;
+
+    static FabricBlockRenderContext acquire() {
+        FabricBlockRenderContext context = POOL.get().pollFirst();
+        return context != null ? context : new FabricBlockRenderContext();
+    }
+
     private Function<RenderType, VertexConsumer> buffers;
     private RenderType forcedRenderType;
     private BakedModel model;
@@ -55,11 +63,11 @@ public final class FabricBlockRenderContext extends AbstractBlockRenderContext {
             this.blue = Mth.clamp(blue, 0, 1);
             this.light = light;
             prepareForWorld(world, false);
-            prepareForBlock(state, pos, false);
-            FabricRendererCompat.emitBlock(model, world, state, pos, RandomSource.create(42L), 42L,
-                    modelData, this::isFaceCulled, this::bufferQuad);
+            prepareForBlock(state, pos);
+            FabricModelContext.emitBlock(model, world, state, pos, simpleRandom, 42L,
+                    modelData, renderType, this::isFaceCulled, this::bufferQuad);
         } finally {
-            clearState();
+            release();
         }
     }
 
@@ -75,47 +83,47 @@ public final class FabricBlockRenderContext extends AbstractBlockRenderContext {
             Vec3 offset = state.getOffset(world, pos);
             poses.translate(offset.x, offset.y, offset.z);
             this.matrices = poses.last();
-            setupLightPipelines(new FlatLightPipeline(lightCache),
-                    Initializer.CONFIG.ambientOcclusion == LightMode.SUB_BLOCK
-                            ? new NewSmoothLightPipeline(lightCache) : new SmoothLightPipeline(lightCache));
+            boolean useSubBlock = Initializer.CONFIG.ambientOcclusion == LightMode.SUB_BLOCK;
+            if (lightCache == null || subBlock != useSubBlock) {
+                subBlock = useSubBlock;
+                lightCache = new ArrayLightDataCache();
+                setupLightPipelines(new FlatLightPipeline(lightCache),
+                        subBlock ? new NewSmoothLightPipeline(lightCache) : new SmoothLightPipeline(lightCache));
+            }
+            smoothLightPipeline.invalidate();
             lightCache.reset(world, pos);
             prepareForWorld(world, cull);
-            prepareForBlock(state, pos, model.useAmbientOcclusion(state, renderType));
+            prepareForBlock(state, pos);
             this.nonEmissive = state.getLightEmission(world, pos) == 0;
             ModelData resolvedData = model.getModelData(world, pos, state, modelData);
-            FabricRendererCompat.emitBlock(model, world, state, pos, random, seed,
-                    resolvedData, this::isFaceCulled, this::bufferQuad);
+            FabricModelContext.emitBlock(model, world, state, pos, random, seed,
+                    resolvedData, renderType, this::isFaceCulled, this::bufferQuad);
         } finally {
-            clearState();
             poses.popPose();
+            release();
         }
     }
 
-    @Override
-    protected VertexConsumer getVertexConsumer(ChunkSectionLayer layer) {
+    private VertexConsumer getVertexConsumer(ChunkSectionLayer layer) {
         return buffers.apply(forcedRenderType != null ? forcedRenderType : layer.renderType());
     }
 
     @Override
-    protected void endRenderQuad(MutableQuadViewImpl quad) {
+    protected void endRenderQuad(MutableModelQuad quad) {
         ChunkSectionLayer layer = effectiveRenderLayer(quad.renderLayer());
         if (simple) {
             for (int i = 0; i < 4; i++) {
-                if (quad.tintIndex() != -1) {
-                    quad.color(i, net.vulkanmod.integration.minecraft.util.ARGB.scaleRGB(quad.color(i), red, green, blue));
+                if (quad.getColorIndex() != -1) {
+                    quad.color(i, net.vulkanmod.integration.minecraft.util.ARGB.scaleRGB(quad.getColor(i), red, green, blue));
                 }
                 quad.lightmap(i, quad.emissive() ? LightTexture.FULL_BRIGHT
-                        : ColorHelper.maxLight(quad.lightmap(i), light));
+                        : ColorHelper.maxBrightness(quad.lightmap(i), light));
             }
         } else {
-            TriState aoMode = quad.ambientOcclusion();
             RenderType renderType = forcedRenderType != null ? forcedRenderType : layer.renderType();
-            boolean modelAo = aoMode == TriState.DEFAULT && nonEmissive
-                    && model.useAmbientOcclusion(blockState, renderType);
-            boolean ao = useAO && (aoMode == TriState.TRUE || modelAo);
+            boolean ao = useAmbientOcclusion(quad, model, renderType, nonEmissive);
             tintQuad(quad);
-            shadeQuad(quad, ao ? smoothLightPipeline : flatLightPipeline,
-                    quad.emissive(), quad.shadeMode() == ShadeMode.VANILLA);
+            shadeQuad(quad, ao ? smoothLightPipeline : flatLightPipeline, quad.emissive());
             for (int i = 0; i < 4; i++) {
                 quad.lightmap(i, quadLightData.lm[i]);
             }
@@ -123,7 +131,7 @@ public final class FabricBlockRenderContext extends AbstractBlockRenderContext {
         bufferQuad(quad, getVertexConsumer(layer));
     }
 
-    private void clearState() {
+    private void release() {
         buffers = null;
         forcedRenderType = null;
         model = null;
@@ -131,19 +139,17 @@ public final class FabricBlockRenderContext extends AbstractBlockRenderContext {
         renderRegion = null;
         blockState = null;
         blockPos = null;
-        random = null;
-        flatLightPipeline = null;
-        smoothLightPipeline = null;
         overlay = 0;
         simple = false;
         nonEmissive = false;
         red = green = blue = 0;
         light = 0;
-        useAO = defaultAO = false;
+        useAO = false;
         defaultLayer = null;
         enableCulling = true;
         cullCompletionFlags = 0;
         cullResultFlags = 0;
-        lightCache.reset((BlockAndTintGetter) null, BlockPos.ZERO);
+        if (lightCache != null) lightCache.releaseRegion();
+        POOL.get().addFirst(this);
     }
 }

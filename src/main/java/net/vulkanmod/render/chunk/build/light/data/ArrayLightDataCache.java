@@ -60,6 +60,11 @@ public class ArrayLightDataCache extends LightDataAccess {
         Arrays.fill(this.light, 0);
     }
 
+    /** Drop the world reference while pooled. reset() clears light values before the next use. */
+    public void releaseRegion() {
+        this.region = null;
+    }
+
     private int index(int x, int y, int z) {
         int x2 = x - this.xOffset;
         int y2 = y - this.yOffset;

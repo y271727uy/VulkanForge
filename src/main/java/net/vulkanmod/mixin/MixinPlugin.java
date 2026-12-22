@@ -28,12 +28,10 @@ public class MixinPlugin implements IMixinConfigPlugin {
     private static final String INDIGO_MOD_ID = "fabric_renderer_indigo";
     private static final String CONNECTOR_MOD_ID = "connector";
     private static final String FABRIC_REGISTRY_SYNC_MOD_ID = "fabric_registry_sync_v0";
-    private static final String FRAPI_ITEM_RENDERER_MIXIN = "net.vulkanmod.mixin.render.frapi.ItemRendererM";
     private static final String RESOURCE_KEY_LOCATION_ALIAS_MIXIN = "net.vulkanmod.mixin.compatibility.sinytra.ResourceKeyLocationAliasMixin";
     private static final String RESOURCE_KEY_CLASS = "net/minecraft/resources/ResourceKey";
     private static final String RESOURCE_LOCATION_DESCRIPTOR = "()Lnet/minecraft/resources/ResourceLocation;";
 
-    private boolean indigoLoaded;
     private boolean needsResourceKeyLocationAlias;
     private boolean openGlBackend;
 
@@ -60,8 +58,6 @@ public class MixinPlugin implements IMixinConfigPlugin {
         if (this.openGlBackend) {
             return;
         }
-        this.indigoLoaded = isModLoaded(INDIGO_MOD_ID)
-                || (Boolean.getBoolean("vulkanmod.devMode") && Boolean.getBoolean("vulkanmod.devIndigoPresent"));
         CompatEnvironment environment = CompatModDetection.snapshot();
         FlywheelCompatAdapter.observeEnvironment(environment);
         this.needsResourceKeyLocationAlias = isModLoaded(CONNECTOR_MOD_ID)
@@ -87,8 +83,12 @@ public class MixinPlugin implements IMixinConfigPlugin {
         if (this.openGlBackend) {
             return false;
         }
-        if (mixinClassName.startsWith("net.vulkanmod.mixin.compatibility.fabricrenderer.")) {
+        if (mixinClassName.startsWith("net.vulkanmod.mixin.compatibility.fabricrenderer.")
+                || mixinClassName.startsWith("net.vulkanmod.mixin.render.frapi.")) {
             return fabricRendererBridge();
+        }
+        if ("net.vulkanmod.mixin.compatibility.flywheel.LevelUniformsMixin".equals(mixinClassName)) {
+            return "1.0.5".equals(CompatModDetection.snapshot().flywheelVersion());
         }
         if ("net.vulkanmod.mixin.compatibility.oculus.OculusMixin".equals(mixinClassName)) {
             return isModLoaded("oculus");
@@ -130,17 +130,10 @@ public class MixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.startsWith("net.vulkanmod.mixin.compatibility.shimmer.")) {
             return isModLoaded("shimmer");
         }
-        if (mixinClassName.startsWith("net.vulkanmod.mixin.compatibility.sdmcore.")) {
-            return isModLoaded("sdmcore");
-        }
         if ("net.vulkanmod.mixin.screen.ForgeGuiAuditM".equals(mixinClassName)) {
             return Boolean.getBoolean("vulkanmod.devMode")
                     && "gui_final".equals(System.getProperty("vulkanmod.devCameraSequenceKind"));
         }
-        if (this.indigoLoaded && !fabricRendererBridge() && FRAPI_ITEM_RENDERER_MIXIN.equals(mixinClassName)) {
-            return false;
-        }
-
         if (RESOURCE_KEY_LOCATION_ALIAS_MIXIN.equals(mixinClassName)) {
             return this.needsResourceKeyLocationAlias;
         }
