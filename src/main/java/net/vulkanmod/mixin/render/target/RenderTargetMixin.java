@@ -351,7 +351,11 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
 
         GlStateManager._activeTexture(GL13.GL_TEXTURE0);
         GlStateManager._bindTexture(this.colorTextureId);
-        DrawUtil.blitTargetToScreen();
+        if (TargetGpuRouting.storesTopRowFirst(this.colorTextureId)) {
+            DrawUtil.blitToScreen();
+        } else {
+            DrawUtil.blitTargetToScreen();
+        }
 
         GlStateManager._colorMask(true, true, true, true);
         GlStateManager._depthMask(true);

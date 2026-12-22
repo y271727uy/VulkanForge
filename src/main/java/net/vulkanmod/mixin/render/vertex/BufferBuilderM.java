@@ -34,15 +34,17 @@ public abstract class BufferBuilderM implements VertexConsumer, ExtendedVertexBu
     @Override
     public void vertex(float x, float y, float z, int packedColor, float u, float v, int overlay, int light, int packedNormal) {
         if (this.format == DefaultVertexFormat.NEW_ENTITY) {
-            this.putFloat(0, x);
-            this.putFloat(4, y);
-            this.putFloat(8, z);
-            this.vulkanmod$putInt(12, packedColor);
-            this.putFloat(16, u);
-            this.putFloat(20, v);
-            this.vulkanmod$putInt(24, overlay);
-            this.vulkanmod$putInt(28, light);
-            this.vulkanmod$putInt(32, packedNormal);
+            // Room for this vertex was reserved by begin() or by the previous endVertex().
+            long ptr = MemoryUtil.memAddress0(this.buffer) + this.nextElementByte;
+            MemoryUtil.memPutFloat(ptr, x);
+            MemoryUtil.memPutFloat(ptr + 4, y);
+            MemoryUtil.memPutFloat(ptr + 8, z);
+            MemoryUtil.memPutInt(ptr + 12, packedColor);
+            MemoryUtil.memPutFloat(ptr + 16, u);
+            MemoryUtil.memPutFloat(ptr + 20, v);
+            MemoryUtil.memPutInt(ptr + 24, overlay);
+            MemoryUtil.memPutInt(ptr + 28, light);
+            MemoryUtil.memPutInt(ptr + 32, packedNormal);
             this.nextElementByte += 36;
             this.endVertex();
             return;
@@ -105,7 +107,7 @@ public abstract class BufferBuilderM implements VertexConsumer, ExtendedVertexBu
     }
 
     private void vulkanmod$putInt(int offset, int value) {
-        MemoryUtil.memPutInt(MemoryUtil.memAddress(this.buffer) + this.nextElementByte + offset, value);
+        MemoryUtil.memPutInt(MemoryUtil.memAddress0(this.buffer) + this.nextElementByte + offset, value);
     }
 
     private void vulkanmod$writeGenericVertex(float x, float y, float z, int packedColor, float u, float v, int overlay, int light, int packedNormal) {

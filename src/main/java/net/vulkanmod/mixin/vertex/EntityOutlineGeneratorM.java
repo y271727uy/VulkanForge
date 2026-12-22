@@ -18,7 +18,7 @@ public class EntityOutlineGeneratorM implements ExtendedVertexBuilder {
     private void getExtBuilder(VertexConsumer vertexConsumer, int red, int green, int blue, int alpha, CallbackInfo ci) {
         if (vertexConsumer instanceof ExtendedVertexBuilder) {
             this.extDelegate = (ExtendedVertexBuilder) vertexConsumer;
-            this.canUseFastVertex = true;
+            this.canUseFastVertex = this.extDelegate.canUseFastVertex();
         }
 
         this.outlineColor = (red & 0xFF)

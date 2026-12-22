@@ -212,16 +212,23 @@ public final class TargetGpuRouting {
         return true;
     }
 
-    /** Composites the offscreen image with the main pass's viewport and the legacy target-blit UVs. */
+    /** Composites the offscreen image upright with the main pass's viewport, whichever way up its rows are stored. */
     public static boolean blitToScreen(int colorId, int width, int height, boolean disableBlend) {
-        return blitToScreen(colorId, width, height, disableBlend, false);
+        return blitToScreen(colorId, width, height, disableBlend, storesTopRowFirst(colorId));
     }
 
     /**
-     * As {@link #blitToScreen(int, int, int, boolean)}; {@code flipY} samples the image bottom row first, for images
-     * that hold GL row order (written by post passes with the inverted viewport).
+     * Vanilla render targets hold their top row first, like the main target, and post passes keep the order of their
+     * input. Only images a mod draws through its own GL framebuffer hold GL row order.
      */
-    public static boolean blitToScreen(int colorId, int width, int height, boolean disableBlend, boolean flipY) {
+    public static boolean storesTopRowFirst(int colorId) {
+        VkGlTexture glTexture = VkGlTexture.getTexture(colorId);
+        VulkanImage image = glTexture != null ? glTexture.getVulkanImage() : null;
+        return image == null || VkGlFramebuffer.sampledRowOrder(image) != 0;
+    }
+
+    /** As {@link #blitToScreen(int, int, int, boolean)}, for an image whose row order the caller knows. */
+    public static boolean blitToScreen(int colorId, int width, int height, boolean disableBlend, boolean topRowFirst) {
         if (!active()) return false;
         GpuTexture color = texture(colorId, GpuTexture.USAGE_TEXTURE_BINDING);
         if (color == null || color.format().isDepth()) return false;
@@ -243,7 +250,7 @@ public final class TargetGpuRouting {
             GlStateManager._viewport(0, 0, width, height);
 
             ByteBuffer vertices = stack.malloc(3 * DefaultVertexFormat.POSITION_TEX.getVertexSize());
-            float v0 = flipY ? 1 : 0, v2 = flipY ? -1 : 2;
+            float v0 = topRowFirst ? 1 : 0, v2 = topRowFirst ? -1 : 2;
             vertices.asFloatBuffer().put(new float[]{
                     -1, -1, 0, 0, v0,
                      3, -1, 0, 2, v0,

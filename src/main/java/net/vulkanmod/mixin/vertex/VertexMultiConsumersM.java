@@ -39,13 +39,10 @@ public class VertexMultiConsumersM {
 
         @Inject(method = "<init>", at = @At("RETURN"))
         private void checkDelegates(VertexConsumer vertexConsumer, VertexConsumer vertexConsumer2, CallbackInfo ci) {
-            this.canUseFastVertex = (ExtendedVertexBuilder.of(this.first) != null)
-                    && (ExtendedVertexBuilder.of(this.second) != null);
-
-            if (this.canUseFastVertex) {
-                this.firstExt = ExtendedVertexBuilder.of(this.first);
-                this.secondExt = ExtendedVertexBuilder.of(this.second);
-            }
+            this.firstExt = ExtendedVertexBuilder.of(this.first);
+            this.secondExt = ExtendedVertexBuilder.of(this.second);
+            this.canUseFastVertex = this.firstExt != null && this.firstExt.canUseFastVertex()
+                    && this.secondExt != null && this.secondExt.canUseFastVertex();
         }
 
         @Override
@@ -76,7 +73,8 @@ public class VertexMultiConsumersM {
         @Inject(method = "<init>", at = @At("RETURN"))
         private void checkDelegates(VertexConsumer[] vertexConsumers, CallbackInfo ci) {
             for (VertexConsumer delegate : this.delegates) {
-                if (ExtendedVertexBuilder.of(delegate) == null) {
+                ExtendedVertexBuilder extended = ExtendedVertexBuilder.of(delegate);
+                if (extended == null || !extended.canUseFastVertex()) {
                     this.canUseFastVertex = false;
                     return;
                 }

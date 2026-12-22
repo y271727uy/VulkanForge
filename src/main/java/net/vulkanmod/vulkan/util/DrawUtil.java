@@ -14,7 +14,7 @@ public class DrawUtil {
         fastBlit(PipelineManager.getFastBlitPipeline());
     }
 
-    /** Blits an offscreen render target (a GL framebuffer), whose rows are stored the other way up. */
+    /** Blits an offscreen image in GL row order, whose rows are stored the other way up. */
     public static void blitTargetToScreen() {
         fastBlit(PipelineManager.getTargetBlitPipeline());
     }

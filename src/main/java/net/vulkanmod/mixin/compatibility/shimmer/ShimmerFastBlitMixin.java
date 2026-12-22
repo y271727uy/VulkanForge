@@ -21,7 +21,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * applies its blit shader, then draws a quad through {@code BufferUploader.draw}, which relies on the program
  * {@code apply()} left bound. Under VulkanMod that draw does not reach the swapchain image after a post chain ran, so
  * no Shimmer bloom showed. The copy goes through VulkanMod's own render-target blit instead, the path vanilla post
- * effects use. Post passes write GL row order (inverted viewport, see PostPassM), so the image is flipped back.
+ * effects use. Post passes keep the row order of their input, so the image holds its top row first.
  * fastBlit always writes the main target, whatever {@code to} is.
  */
 @Mixin(value = RenderUtils.class, remap = false)

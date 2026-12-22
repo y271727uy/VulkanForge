@@ -437,8 +437,11 @@ public final class TerrainOcclusion {
             if (this.pending && MemoryUtil.memGetInt(results) == this.serial) {
                 long hidden = 0;
                 int hiddenCount = 0;
+                int visibleBits = 0;
                 for (int i = 0; i < this.sectionCount; i++) {
-                    boolean visible = (MemoryUtil.memGetInt(results + 4 + (i >> 5) * 4L) >>> (i & 31) & 1) != 0;
+                    // The buffer is not cached by the CPU: fetch each word only once.
+                    if ((i & 31) == 0) visibleBits = MemoryUtil.memGetInt(results + 4 + (i >> 5) * 4L);
+                    boolean visible = (visibleBits >>> (i & 31) & 1) != 0;
                     this.sections[i].occlusionVisible = visible;
                     if (!visible) {
                         hidden += this.indices[i];

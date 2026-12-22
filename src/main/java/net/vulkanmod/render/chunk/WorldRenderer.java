@@ -419,6 +419,7 @@ public class WorldRenderer {
         int submittedAreas = 0;
         int submittedSections = 0;
         int availableAreas = 0;
+        boolean descriptorsBound = false;
         if (allowedRenderTypes.contains(renderType)) {
             renderType.setCutoutUniform();
 
@@ -431,13 +432,17 @@ public class WorldRenderer {
                     availableAreas++;
                 }
 
-                renderer.uploadAndBindUBOs(pipeline);
                 if (drawBuffers.getAreaBuffer(renderType) != null && queue.size() > 0) {
                     submittedAreas++;
                     submittedSections += queue.size();
 
+                    // Areas differ only in their buffers and push constants, so one bind serves the whole layer.
+                    // A state change in between is caught by Renderer.isDrawReady, which binds again.
+                    if (!descriptorsBound) {
+                        renderer.uploadAndBindUBOs(pipeline);
+                        descriptorsBound = true;
+                    }
                     drawBuffers.bindBuffers(Renderer.getCommandBuffer(), pipeline, renderType, camX, camY, camZ);
-                    renderer.uploadAndBindUBOs(pipeline);
 
                     if (cullOccluded)
                         drawBuffers.buildDrawBatchesCulled(cameraPos, indirectBuffers[currentFrame], queue, renderType, occlusion);
@@ -486,9 +491,9 @@ public class WorldRenderer {
                 boundLayer[0] = layer;
                 pipeline[0] = this.bindLayer(layer, modelView, projection, shaderGetter);
                 layer.setCutoutUniform();
+                renderer.uploadAndBindUBOs(pipeline[0]);
             }
             area.bindBuffers(Renderer.getCommandBuffer(), pipeline[0], layer, camX, camY, camZ);
-            renderer.uploadAndBindUBOs(pipeline[0]);
             DrawBuffers.drawIndirect(commandBuffer, offset, count);
         });
         PerformanceProbe.gpuStop(perfGpu);

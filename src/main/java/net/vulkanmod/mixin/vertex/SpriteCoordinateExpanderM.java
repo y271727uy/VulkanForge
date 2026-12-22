@@ -29,7 +29,7 @@ public class SpriteCoordinateExpanderM implements ExtendedVertexBuilder {
     private void getExtBuilder(VertexConsumer vertexConsumer, TextureAtlasSprite textureAtlasSprite, CallbackInfo ci) {
         if (vertexConsumer instanceof ExtendedVertexBuilder) {
             this.extDelegate = (ExtendedVertexBuilder) vertexConsumer;
-            this.canUseFastVertex = true;
+            this.canUseFastVertex = this.extDelegate.canUseFastVertex();
         }
     }
 
