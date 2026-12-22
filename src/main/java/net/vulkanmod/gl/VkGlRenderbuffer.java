@@ -69,7 +69,8 @@ public class VkGlRenderbuffer {
             VkGlFramebuffer.onImageReplaced(old,replacement);
         });
     }
-    private static int storageFormat(int internal){
+    /** Renderable format of a sized or base internal format; throws for anything else. Shared with multisample textures. */
+    static int storageFormat(int internal){
         return switch(internal){
             case 0x8058->VK_FORMAT_R8G8B8A8_UNORM;case 0x8C43->VK_FORMAT_R8G8B8A8_SRGB;
             case 0x8229->VK_FORMAT_R8_UNORM;case 0x822B->VK_FORMAT_R8G8_UNORM;

@@ -340,6 +340,21 @@ public final class GlCoreFunctions {
     public static void glBindTexture(int target, int texture) { VkGlTexture.bindTexture(target, texture); }
     /** GL 3.1 buffer texture store; sampled as a Vulkan uniform texel buffer. */
     public static void glTexBuffer(int target, int internalformat, int buffer) { GlTexelBuffers.texBuffer(target, internalformat, buffer); }
+    // GL 3.0 transform feedback.
+    public static void glBeginTransformFeedback(int primitiveMode) { GlTransformFeedback.begin(primitiveMode); }
+    public static void glEndTransformFeedback() { GlTransformFeedback.end(); }
+    public static void glTransformFeedbackVaryings(int program, CharSequence[] varyings, int bufferMode) { GlProgramRuntime.glTransformFeedbackVaryings(program, varyings, bufferMode); }
+    public static void glTransformFeedbackVaryings(int program, CharSequence varying, int bufferMode) { GlProgramRuntime.glTransformFeedbackVaryings(program, new CharSequence[]{varying}, bufferMode); }
+    public static void glTransformFeedbackVaryings(int program, PointerBuffer varyings, int bufferMode) { GlProgramRuntime.nglTransformFeedbackVaryings(program, varyings == null ? -1 : varyings.remaining(), MemoryUtil.memAddressSafe(varyings), bufferMode); }
+    public static void nglTransformFeedbackVaryings(int program, int count, long varyings, int bufferMode) { GlProgramRuntime.nglTransformFeedbackVaryings(program, count, varyings, bufferMode); }
+    public static void nglGetTransformFeedbackVarying(int program, int index, int bufSize, long length, long size, long type, long name) { GlProgramRuntime.nglGetTransformFeedbackVarying(program, index, bufSize, length, size, type, name); }
+    public static void glGetTransformFeedbackVarying(int program, int index, IntBuffer length, IntBuffer size, IntBuffer type, ByteBuffer name) { GlProgramRuntime.glGetTransformFeedbackVarying(program, index, length, size, type, name); }
+    public static void glGetTransformFeedbackVarying(int program, int index, int[] length, int[] size, int[] type, ByteBuffer name) { GlProgramRuntime.glGetTransformFeedbackVarying(program, index, length, size, type, name); }
+    public static String glGetTransformFeedbackVarying(int program, int index, int bufSize, IntBuffer size, IntBuffer type) { return GlProgramRuntime.glGetTransformFeedbackVarying(program, index, bufSize, size, type); }
+    public static String glGetTransformFeedbackVarying(int program, int index, IntBuffer size, IntBuffer type) { return GlProgramRuntime.glGetTransformFeedbackVarying(program, index, size, type); }
+    // GL 3.2 multisample textures.
+    public static void glTexImage2DMultisample(int target, int samples, int internalformat, int width, int height, boolean fixedsamplelocations) { VkGlTexture.texImageMultisample(target, samples, internalformat, width, height, 1, fixedsamplelocations, 2); }
+    public static void glTexImage3DMultisample(int target, int samples, int internalformat, int width, int height, int depth, boolean fixedsamplelocations) { VkGlTexture.texImageMultisample(target, samples, internalformat, width, height, depth, fixedsamplelocations, 3); }
     public static int glGenTextures() { return VkGlTexture.genTextureId(); }
     public static void nglGenTextures(int count, long textures) { GlCompatFunctions.genTextures(count, textures); }
     public static void glGenTextures(IntBuffer textures) { GlTextureFunctions.gen(textures); }

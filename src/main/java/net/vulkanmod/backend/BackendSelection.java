@@ -144,20 +144,27 @@ public final class BackendSelection {
         }
 
         if (net.vulkanmod.integration.embeddium.EmbeddiumCompat.isLoaded()) {
-            // Embeddium read its mixin settings at this launch's start (or is about to): if they still enable its
-            // renderer, running Vulkan alongside it would crash. Use OpenGL once; the settings are fixed below.
+            // Embeddium reads its mixin settings once, when Mixin selects its config, before or after ours depending on
+            // the mod order. Until it has, the settings written here apply to this launch and must match its backend.
+            boolean unread = net.vulkanmod.integration.embeddium.EmbeddiumRendererToggle.isUnread();
+            if (unread) {
+                net.vulkanmod.integration.embeddium.EmbeddiumRendererToggle.sync(configDir(), active == RenderBackend.VULKAN);
+            }
             if (active == RenderBackend.VULKAN
                     && !net.vulkanmod.integration.embeddium.EmbeddiumRendererToggle.isRendererDisabled(configDir())) {
+                // Embeddium's renderer is on in this launch; running Vulkan alongside it would crash. Use OpenGL once.
                 LOGGER.warn("Vulkan selected but Embeddium's renderer is still enabled; using OpenGL for this launch, "
                         + "Vulkan from the next one");
                 active = RenderBackend.OPENGL;
                 embeddiumNeedsRestart = true;
             }
-            syncEmbeddium();
+            if (!unread) {
+                syncEmbeddium();
+            }
         }
     }
 
-    /** Embeddium's mixin settings follow the backend of the next launch. */
+    /** Once Embeddium has read its mixin settings, they follow the backend of the next launch. */
     private static void syncEmbeddium() {
         if (net.vulkanmod.integration.embeddium.EmbeddiumCompat.isLoaded()) {
             net.vulkanmod.integration.embeddium.EmbeddiumRendererToggle.sync(configDir(), next == RenderBackend.VULKAN);

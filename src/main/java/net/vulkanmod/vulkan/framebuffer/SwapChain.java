@@ -138,6 +138,9 @@ public class SwapChain extends Framebuffer {
                 Initializer.LOGGER.warn("VULKANMOD_SAFE_CAPTURE_BLOCKED reason=surface_transfer_src_unsupported supportedUsageFlags={}",
                         surfaceProperties.capabilities.supportedUsageFlags());
             }
+            // glBlitFramebuffer into framebuffer zero (e.g. a multisample resolve) writes it with a transfer.
+            if ((surfaceProperties.capabilities.supportedUsageFlags() & VK_IMAGE_USAGE_TRANSFER_DST_BIT) != 0)
+                imageUsage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
             createInfo.imageUsage(imageUsage);
             this.imageUsage = imageUsage;
 

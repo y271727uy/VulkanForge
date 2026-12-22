@@ -36,7 +36,14 @@ public enum GlSamplerType {
     // Buffer textures: uniform texel buffers, no image view type (-1), SPIR-V Dim Buffer.
     BUFFER("samplerBuffer",0x8C2A,-1,5,false,false,0),
     INT_BUFFER("isamplerBuffer",0x8C2A,-1,5,false,false,1),
-    UINT_BUFFER("usamplerBuffer",0x8C2A,-1,5,false,false,2);
+    UINT_BUFFER("usamplerBuffer",0x8C2A,-1,5,false,false,2),
+    // Multisample textures: texelFetch only, no filtering or comparison.
+    SAMPLER_2D_MS("sampler2DMS",0x9100,1,1,false,false,0),
+    INT_2D_MS("isampler2DMS",0x9100,1,1,false,false,1),
+    UINT_2D_MS("usampler2DMS",0x9100,1,1,false,false,2),
+    SAMPLER_2D_MS_ARRAY("sampler2DMSArray",0x9102,5,1,true,false,0),
+    INT_2D_MS_ARRAY("isampler2DMSArray",0x9102,5,1,true,false,1),
+    UINT_2D_MS_ARRAY("usampler2DMSArray",0x9102,5,1,true,false,2);
 
     private final String glsl;
     private final int target,viewType,dim,numericType;
@@ -59,6 +66,10 @@ public enum GlSamplerType {
     /** GL buffer texture: bound as a Vulkan uniform texel buffer instead of an image. */
     public boolean buffer(){return dim==5;}
     public boolean unsigned(){return numericType==2;}
+    /** Reads an image with several samples per texel; Vulkan requires the bound image to agree. */
+    public boolean multisampled(){return target==0x9100||target==0x9102;}
+    /** Whether an image with {@code samples} samples may be bound to this type. */
+    public boolean acceptsSamples(int samples){return samples>1==multisampled();}
     public static GlSamplerType fromGlsl(String type) {
         for(var value:values())if(value.glsl.equals(type))return value;
         return null;
@@ -68,8 +79,8 @@ public enum GlSamplerType {
     /** The GLSL type the translated shader declares: the matching 2D type for rectangles, else itself. */
     public GlSamplerType nativeType(){return rectangle()?fromGlsl(glsl.replace("2DRect","2D")):this;}
     public static GlSamplerType fromImage(GlSamplerReflection.Image image) {
-        if(image.multisampled() || image.sampled()!=1 || image.width()!=32)return null;
-        for(var value:values())if(!value.rectangle()&&value.dim==image.dim() && value.arrayed==image.arrayed()
+        if(image.sampled()!=1 || image.width()!=32)return null;
+        for(var value:values())if(!value.rectangle()&&value.multisampled()==image.multisampled()&&value.dim==image.dim() && value.arrayed==image.arrayed()
                 && (value.shadow?1:0)==image.depth() && value.numericType==image.numericType())return value;
         return null;
     }

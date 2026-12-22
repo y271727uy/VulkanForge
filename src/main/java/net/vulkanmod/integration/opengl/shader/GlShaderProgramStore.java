@@ -71,13 +71,14 @@ public final class GlShaderProgramStore implements AutoCloseable {
         private final List<UniformBlock> blocks;
         private final int[] blockBindings;
         private final GlProgramReflection.Result reflection;
+        private final GlFeedbackLayout feedback;
         private final Map<String,int[]> samplerUnits=new HashMap<>();
         Executable(int program,long generation,GlProgramCompiler.Linked linked) {
             this.program=program; this.generation=generation; vertex=linked.vertex(); fragment=linked.fragment();
             uniforms=linked.uniforms(); inputs=List.copyOf(linked.inputs()); samplers=List.copyOf(linked.samplers());
             fragmentOutputs=List.copyOf(linked.fragmentOutputs());
             blocks=List.copyOf(linked.blocks());blockBindings=linked.blockBindings().stream().mapToInt(Integer::intValue).toArray();
-            reflection=linked.reflection();
+            reflection=linked.reflection();feedback=linked.feedback();
             data=ByteBuffer.allocateDirect(linked.size()).order(ByteOrder.nativeOrder());
             for(var u:uniforms.values()) {
                 int[] bits=u.defaultBits();
@@ -125,6 +126,8 @@ public final class GlShaderProgramStore implements AutoCloseable {
             return true;
         }
         public GlProgramReflection.Result reflection() { return reflection; }
+        /** Transform feedback outputs this executable was linked with; {@link GlFeedbackLayout#empty()} if none. */
+        public GlFeedbackLayout feedback() { return feedback; }
     }
     private static final class Shader {
         final int id,type; GlComputeProgram compute; String source="",log="",compiledSource; boolean compiled,deleted; int references;
@@ -142,6 +145,9 @@ public final class GlShaderProgramStore implements AutoCloseable {
         final Map<String,Integer> attributeBindings=new LinkedHashMap<>();
         final Map<String,Integer> fragmentBindings=new LinkedHashMap<>();
         final Map<String,Integer> fragmentIndices=new LinkedHashMap<>();
+        /** TransformFeedbackVaryings state; applies to the next link. */
+        List<String> feedbackNames=List.of();
+        int feedbackMode=GlFeedbackLayout.INTERLEAVED_ATTRIBS;
         Program(int id) { this.id=id; }
     }
     private record Location(Executable executable,GlProgramCompiler.Uniform uniform,int element) { }
@@ -340,6 +346,23 @@ public final class GlShaderProgramStore implements AutoCloseable {
         live();if(shaders.containsKey(id))throw new ApiException(INVALID_OPERATION,"object is not a program: "+id);
         return program(id);
     }
+    public void transformFeedbackVaryings(int id,List<String> names,int mode) {
+        validateProgramObject(id);
+        if(mode!=GlFeedbackLayout.INTERLEAVED_ATTRIBS&&mode!=GlFeedbackLayout.SEPARATE_ATTRIBS)throw new ApiException(INVALID_ENUM,"unknown transform feedback buffer mode");
+        if(mode==GlFeedbackLayout.SEPARATE_ATTRIBS&&names.size()>GlFeedbackLayout.MAX_SEPARATE_ATTRIBS)
+            throw new ApiException(INVALID_VALUE,"too many separate transform feedback varyings");
+        var p=program(id);p.feedbackNames=List.copyOf(names);p.feedbackMode=mode;
+    }
+    /** Varyings of the last successful link, not of a later TransformFeedbackVaryings call. */
+    public GlFeedbackLayout.Varying transformFeedbackVarying(int id,int index) {
+        validateProgramObject(id);var p=program(id);
+        if(!p.linked)throw new ApiException(INVALID_OPERATION,"transform feedback varying query requires a linked program");
+        var varyings=p.executable==null?List.<GlFeedbackLayout.Varying>of():p.executable.feedback().varyings();
+        if(index<0||index>=varyings.size())throw new ApiException(INVALID_VALUE,"transform feedback varying index out of range");
+        return varyings.get(index);
+    }
+    /** Core GL 3.x links without a fragment shader; its outputs are undefined, so the stage may write nothing. */
+    private static final String NO_FRAGMENT_SHADER="#version 330 core\nvoid main(){}\n";
     public void linkProgram(int id) {
         var p=program(id);p.linked=false;p.validated=false;p.linkAttempted=true;p.lastReflection=null;p.lastInputs=List.of();p.lastBlockBindings=new int[0];p.log="";count("programLinkAttempts");
         Shader vs=null,fs=null;
@@ -362,8 +385,12 @@ public final class GlShaderProgramStore implements AutoCloseable {
                 if(s.type==0x8B31) { if(vs!=null)throw new GlProgramCompiler.Failure("multiple vertex shaders unsupported");vs=s; }
                 else { if(fs!=null)throw new GlProgramCompiler.Failure("multiple fragment shaders unsupported");fs=s; }
             }
-            if(vs==null||fs==null)throw new GlProgramCompiler.Failure("vertex and fragment stages required");
-            var linked=compiler().link(vs.compiledSource,fs.compiledSource,p.attributeBindings,p.fragmentBindings,p.fragmentIndices);
+            if(vs==null)throw new GlProgramCompiler.Failure("vertex stage required");
+            if(!p.feedbackNames.isEmpty()&&net.vulkanmod.vulkan.device.DeviceManager.vkDevice!=null
+                    &&!net.vulkanmod.vulkan.device.DeviceManager.transformFeedbackEnabled)
+                throw new GlProgramCompiler.Failure("transform feedback requires VK_EXT_transform_feedback, which this device lacks");
+            var linked=compiler().link(vs.compiledSource,fs==null?NO_FRAGMENT_SHADER:fs.compiledSource,p.attributeBindings,
+                    p.fragmentBindings,p.fragmentIndices,p.feedbackNames,p.feedbackMode);
             p.lastReflection=linked.reflection();
             p.lastInputs=List.copyOf(linked.inputs());
             p.lastBlockBindings=linked.blockBindings().stream().mapToInt(Integer::intValue).toArray();
@@ -383,8 +410,9 @@ public final class GlShaderProgramStore implements AutoCloseable {
             case 0x8B8A->p.lastInputs.stream().mapToInt(a->utf8Length(a.name()+(a.array()?"[0]":""))+1).max().orElse(0);
             case 0x8A36->p.lastReflection==null?0:p.lastReflection.blocks().size();
             case 0x8A35->p.lastReflection==null?0:p.lastReflection.blocks().stream().mapToInt(b->utf8Length(b.name())+1).max().orElse(0);
-            case 0x8C7F->0x8C8C; // True default transform-feedback buffer mode; no varyings configured.
-            case 0x8C83,0x8C76->0;
+            case 0x8C7F->p.feedbackMode; // TRANSFORM_FEEDBACK_BUFFER_MODE
+            case 0x8C83->p.feedbackNames.size(); // TRANSFORM_FEEDBACK_VARYINGS
+            case 0x8C76->p.feedbackNames.stream().mapToInt(n->utf8Length(n)+1).max().orElse(0); // ..._VARYING_MAX_LENGTH
             case 0x8916,0x8917,0x8918->throw new ApiException(INVALID_OPERATION,"program contains no geometry executable");
             default->throw new ApiException(INVALID_ENUM,"unknown GL3.3 program query");};
     }

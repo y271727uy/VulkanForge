@@ -9,17 +9,25 @@ import java.util.function.IntConsumer;
 public final class GlTextureObjectState {
     public static final int TEXTURE_1D=0x0DE0, TEXTURE_2D=0x0DE1, TEXTURE_3D=0x806F, TEXTURE_CUBE_MAP=0x8513,
             TEXTURE_2D_ARRAY=0x8C1A, TEXTURE_BUFFER=0x8C2A, POSITIVE_X=0x8515, NEGATIVE_Z=0x851A,
-            TEXTURE_1D_ARRAY=0x8C18, TEXTURE_RECTANGLE=0x84F5;
+            TEXTURE_1D_ARRAY=0x8C18, TEXTURE_RECTANGLE=0x84F5,
+            TEXTURE_2D_MULTISAMPLE=0x9100, TEXTURE_2D_MULTISAMPLE_ARRAY=0x9102;
     private final IntConsumer errors;
     private final Map<Long,Level> levels=new HashMap<>();
     private int target,baseLevel,maxLevel=1000;
     private final int[] swizzle={0x1903,0x1904,0x1905,0x1906};
     private GlSamplerParameters sampler=GlSamplerParameters.defaults();
-    public record Level(int width,int height,int depth,int internalFormat,boolean compressed,int byteSize) {}
+    public record Level(int width,int height,int depth,int internalFormat,boolean compressed,int byteSize,
+                        int samples,boolean fixedSampleLocations) {
+        public Level(int width,int height,int depth,int internalFormat,boolean compressed,int byteSize){
+            this(width,height,depth,internalFormat,compressed,byteSize,0,true);
+        }
+    }
     public GlTextureObjectState(IntConsumer errors){this.errors=errors;}
     /** Image targets only, i.e. targets with levels, parameters and a Vulkan image. */
     public static boolean supportedTarget(int t){return t==TEXTURE_1D||t==TEXTURE_2D||t==TEXTURE_3D||t==TEXTURE_CUBE_MAP||t==TEXTURE_2D_ARRAY
-            ||t==TEXTURE_1D_ARRAY||t==TEXTURE_RECTANGLE;}
+            ||t==TEXTURE_1D_ARRAY||t==TEXTURE_RECTANGLE||multisample(t);}
+    /** One level, no sampler state, written only by rendering and read only by texelFetch: never a pixel-transfer target. */
+    public static boolean multisample(int t){return t==TEXTURE_2D_MULTISAMPLE||t==TEXTURE_2D_MULTISAMPLE_ARRAY;}
     /** 1D array textures: specified through the 2D entry points, the second coordinate selects the layer. */
     public static boolean layersInRows(int t){return t==TEXTURE_1D_ARRAY;}
     /** Targets whose levels (and per-face images) GetTexLevelParameter / GetTexImage accept. */
@@ -83,7 +91,15 @@ public final class GlTextureObjectState {
         for(int f=1;f<6;f++)if(!first.equals(level(POSITIVE_X+f,level)))return false;
         return true;
     }
+    /** Sampler state does not exist for multisample textures (INVALID_ENUM); their only level is 0. */
+    private boolean multisampleRejects(int pname,float value){
+        if(!multisample(target))return false;
+        if(GlSamplerParameters.accepts(pname)){errors.accept(0x500);return true;}
+        if(pname==0x813C&&value!=0){errors.accept(0x502);return true;}
+        return false;
+    }
     public boolean parameter(int pname,float value){
+        if(multisampleRejects(pname,value))return false;
         if(target==TEXTURE_RECTANGLE){
             int e=(int)value;
             boolean repeat=(pname==GlSamplerParameters.WRAP_S||pname==GlSamplerParameters.WRAP_T||pname==GlSamplerParameters.WRAP_R)
@@ -104,6 +120,7 @@ public final class GlTextureObjectState {
         sampler(sampler.withScalar(pname,value));return true;
     }
     public boolean parameterInts(int pname,int[] values,int integerKind){
+        if(multisampleRejects(pname,0))return false;
         int count=pname==0x8E46||pname==GlSamplerParameters.BORDER_COLOR?4:1;
         if(values==null||values.length<count){errors.accept(0x501);return false;}
         if(pname==0x8E46){
@@ -117,6 +134,7 @@ public final class GlTextureObjectState {
         return parameter(pname,integerKind==2&&GlSamplerParameters.isReal(pname)?(float)Integer.toUnsignedLong(values[0]):values[0]);
     }
     public boolean parameterFloats(int pname,float[] values){
+        if(multisampleRejects(pname,0))return false;
         int count=pname==0x8E46||pname==GlSamplerParameters.BORDER_COLOR?4:1;
         if(values==null||values.length<count){errors.accept(0x501);return false;}
         if(pname==GlSamplerParameters.BORDER_COLOR){int[] bits=new int[4];for(int i=0;i<4;i++)bits[i]=Float.floatToRawIntBits(values[i]);sampler(sampler.withBorder(GlSamplerParameters.BorderKind.FLOAT,bits));return true;}

@@ -343,6 +343,50 @@ public final class Gl33Check extends ClassLoader {
         System.out.println("Persistent SSBO mapping, indexed ranges and deletion OK");
     }
 
+    private static void feedbackState() {
+        var errors=net.vulkanmod.vulkan.VRenderSystem.getCompatState().errors();
+        while(errors.getAndClear()!=0) { }
+        int target=VkGlBuffer.TRANSFORM_FEEDBACK_BUFFER, buffer=GlCoreFunctions.glGenBuffers();
+        GlCoreFunctions.glBindBuffer(target,buffer);
+        GlCoreFunctions.glBufferData(target,new float[8],0x88E9);
+        GlCoreFunctions.glBindBufferRange(target,1,buffer,8,16);
+        check(errors.getAndClear()==0 && VkGlBuffer.feedbackRange(1).size()==16 && VkGlBuffer.feedbackRange(0)==null,"feedback range");
+        GlCoreFunctions.glBindBufferRange(target,0,buffer,2,16);
+        check(errors.getAndClear()==0x501,"feedback offset alignment");
+        GlCoreFunctions.glBindBufferBase(target,4,buffer);
+        check(errors.getAndClear()==0x501,"feedback index range");
+        var captured=org.lwjgl.system.MemoryUtil.memAlloc(24);
+        for(int i=0;i<6;i++)captured.putFloat(i*4,i+1);
+        VkGlBuffer.writeFeedback(new VkGlBuffer.FeedbackRange(VkGlBuffer.getBuffer(buffer),16,16),captured);
+        org.lwjgl.system.MemoryUtil.memFree(captured);
+        float[] read=new float[8];GlCoreFunctions.glGetBufferSubData(target,0,read);
+        check(Arrays.equals(read,new float[]{0,0,0,0,1,2,3,4}),Arrays.toString(read));
+        GlCoreFunctions.glBeginTransformFeedback(7);check(errors.getAndClear()==0x500,"feedback mode");
+        GlCoreFunctions.glBeginTransformFeedback(4);check(errors.getAndClear()==0x502,"feedback without program");
+        GlCoreFunctions.glEndTransformFeedback();check(errors.getAndClear()==0x502,"end without begin");
+        GlCoreFunctions.glDeleteBuffers(buffer);
+        check(VkGlBuffer.feedbackRange(1)==null && VkGlBuffer.getFeedbackBufferBinding()==0,"feedback bindings cleared on deletion");
+        // Captured order undoes GlPrimitiveRestart's last-vertex rotation for every converted topology.
+        int[][] expected={{0,1,2,3},{0,1,1,2,2,3,3,0},{0,1,1,2,2,3},{0,1,2},{0,1,2,2,1,3},{0,1,2,0,2,3}};int[] modes={1,2,3,4,5,6};
+        for(int m=0;m<modes.length;m++) {
+            int mode=modes[m],size=mode<4?2:3;var emitted=new ArrayList<Integer>();
+            GlPrimitiveRestart.emit(null,4,0,mode,true,true,emitted::add);
+            var ordered=new ArrayList<Integer>();
+            for(int v=0;v<emitted.size();v++)ordered.add(emitted.get((int)GlPrimitiveRestart.unrotated(v,size)));
+            check(ordered.equals(Arrays.stream(expected[m]).boxed().toList()),"mode "+mode+": "+ordered);
+            // Devices with a LAST provoking mode get GL's own order; the others get the same vertex first.
+            var natural=new ArrayList<Integer>();
+            GlPrimitiveRestart.emit(null,4,0,mode,true,false,natural::add);
+            check(natural.equals(ordered),"unrotated mode "+mode+": "+natural);
+            for(int v=0;v<natural.size();v+=size)check(emitted.get(v).equals(natural.get(v+size-1)),"provoking vertex, mode "+mode);
+        }
+        // Each restart segment closes its own loop; a lone vertex draws nothing.
+        int marker=GlPrimitiveRestart.MARKER;int[] loops={5,6,7,marker,9,marker,3,4};var closed=new ArrayList<Integer>();
+        GlPrimitiveRestart.emit(loops,loops.length,0,2,true,false,closed::add);
+        check(closed.equals(List.of(5,6,6,7,7,5,3,4,4,3)) && GlPrimitiveRestart.outputCount(loops,loops.length,2)==10,"line loop restart: "+closed);
+        System.out.println("Transform feedback bindings, errors and vertex order OK");
+    }
+
     private static void computeSites(GlRedirectRules rules) throws Exception {
         var rewriter=new GlCallRewriter(rules);
         var sites=List.of(
@@ -401,6 +445,8 @@ public final class Gl33Check extends ClassLoader {
         debugChecks(now);
         stateChecks(now);
         storageBindings();
+        feedbackState();
+        net.vulkanmod.integration.opengl.shader.FeedbackShaderCheck.verify();
         if (args.length > 0) {
             dh(args[0], baseline(debugSites), now);
             net.vulkanmod.integration.opengl.shader.DhShaderCheck.verify(args[0]);

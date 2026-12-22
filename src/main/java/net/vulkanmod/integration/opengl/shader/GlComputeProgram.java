@@ -243,6 +243,7 @@ public record GlComputeProgram(String source, List<Resource> blocks, List<Resour
                     u.count(), u.array(), -1, -1, -1, -1, false, COMPUTE_STAGE));
         }
         return new GlProgramCompiler.Linked(null, null, rewritten.uniforms, rewritten.size, List.of(), rewritten.samplers,
-                List.of(), List.of(), List.of(), "", new GlProgramReflection.Result(List.copyOf(reflected), List.of()));
+                List.of(), List.of(), List.of(), "", new GlProgramReflection.Result(List.copyOf(reflected), List.of()),
+                GlFeedbackLayout.NONE);
     }
 }

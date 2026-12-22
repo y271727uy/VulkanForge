@@ -21,7 +21,8 @@ final class GlProgramCompiler implements AutoCloseable {
     record Linked(byte[] vertex,byte[] fragment,LinkedHashMap<String,Uniform> uniforms,int size,
                   List<GlShaderProgramStore.Input> inputs,List<GlShaderProgramStore.Sampler> samplers,
                   List<GlShaderProgramStore.UniformBlock> blocks,List<Integer> blockBindings,
-                  List<GlShaderProgramStore.FragmentOutput> fragmentOutputs,String log,GlProgramReflection.Result reflection) { }
+                  List<GlShaderProgramStore.FragmentOutput> fragmentOutputs,String log,GlProgramReflection.Result reflection,
+                  GlFeedbackLayout feedback) { }
     private record Declaration(String qualifier,String storage,String type,String name,int count,boolean array,Integer location,Integer index,String initial,int start,int end) { }
     /** One layout qualifier of a global in/out: location, or a fragment output's dual-source index. */
     private static final Pattern LAYOUT_PART=Pattern.compile("(location|index)\\s*=\\s*(\\d+)");
@@ -166,6 +167,11 @@ final class GlProgramCompiler implements AutoCloseable {
     /** {@code fragmentIndices}: dual-source index per BindFragDataLocationIndexed name (absent = 0). */
     Linked link(String vertex,String fragment,Map<String,Integer> attributeBindings,Map<String,Integer> fragmentBindings,
                 Map<String,Integer> fragmentIndices) {
+        return link(vertex,fragment,attributeBindings,fragmentBindings,fragmentIndices,List.of(),GlFeedbackLayout.INTERLEAVED_ATTRIBS);
+    }
+    /** {@code feedbackNames}: transform feedback varyings in capture order. */
+    Linked link(String vertex,String fragment,Map<String,Integer> attributeBindings,Map<String,Integer> fragmentBindings,
+                Map<String,Integer> fragmentIndices,List<String> feedbackNames,int feedbackMode) {
         var vertexDeclarations=declarations(vertex);var fragmentDeclarations=declarations(fragment);
         // Real unoptimized OpenGL artifacts retain GLSL initializer constant bits. Never evaluate GLSL arithmetic in Java.
         var vertexInitial=GlProgramReflection.initializers(compile(vertex,0x8B31,false));
@@ -255,7 +261,8 @@ final class GlProgramCompiler implements AutoCloseable {
             translatedInputs.add(new GlShaderProgramStore.Input(unusedLocation,input.name(),input.type(),input.count(),input.array()));
             unusedLocation+=input.locationWidth();
         }
-        String vs=translate(vertex,vertexDeclarations,prefix,varyingLocations,translatedInputs,true,descriptors);
+        Feedback feedback=feedbackNames.isEmpty()?null:feedback(vertex,vd,feedbackNames,feedbackMode,varying);
+        String vs=translate(vertex,vertexDeclarations,prefix,varyingLocations,translatedInputs,true,descriptors,null,null,feedback);
         Map<String,Integer> probeOutputLocations=new LinkedHashMap<>();int probeLocation=0;
         for(var declaration:fd)if(declaration.storage.equals("out")) {
             if(!declaration.type.matches("(?:float|int|uint|[iu]?vec[234])"))
@@ -280,7 +287,7 @@ final class GlProgramCompiler implements AutoCloseable {
         fragmentOutputs=verifyFinalOutputs(fragmentOutputs,reflectOutputs(fragmentBytes));
         var reflected=reflectLinked(uniforms,samplers,blocks,blockBindings,mergedBlocks,vertexLayout,fragmentLayout,vertexBytes,fragmentBytes);
         return new Linked(vertexBytes,fragmentBytes,uniforms,size,activeInputs,samplers,reflected.blocks,reflected.bindings,
-                fragmentOutputs,vertexLog+fragmentLog,reflected.reflection);
+                fragmentOutputs,vertexLog+fragmentLog,reflected.reflection,feedback==null?GlFeedbackLayout.NONE:feedback.layout);
     }
     private static Map<Integer,GlFragmentOutputReflection.Output> reflectOutputs(byte[] bytes) {
         try {return GlFragmentOutputReflection.reflect(bytes);}
@@ -415,6 +422,11 @@ final class GlProgramCompiler implements AutoCloseable {
     private static String translate(String source,StageDeclarations stage,String prefix,Map<String,Integer> varyings,
                                     List<GlShaderProgramStore.Input> inputs,boolean vertex,Map<String,Integer> descriptors,
                                     Map<String,Integer> outputLocations,Map<String,Integer> outputIndices) {
+        return translate(source,stage,prefix,varyings,inputs,vertex,descriptors,outputLocations,outputIndices,null);
+    }
+    private static String translate(String source,StageDeclarations stage,String prefix,Map<String,Integer> varyings,
+                                    List<GlShaderProgramStore.Input> inputs,boolean vertex,Map<String,Integer> descriptors,
+                                    Map<String,Integer> outputLocations,Map<String,Integer> outputIndices,Feedback feedback) {
         StringBuilder result=new StringBuilder();int cursor=0,output=0;
         for(var d:stage.ordinary()) {
             result.append(source,cursor,d.start);cursor=d.end;
@@ -456,6 +468,10 @@ final class GlProgramCompiler implements AutoCloseable {
         if(vertex&&GlUniformBlocks.word(body,"gl_ClipDistance"))clipDistances(body,state,preamble,epilogue);
         // Final translation only (outputIndices given): the active-output probe must see the author's own uses.
         if(!vertex&&outputIndices!=null)srgbOutputs(stage,outputLocations,outputIndices,state,epilogue);
+        if(feedback!=null) {
+            state.append(feedback.declarations);
+            epilogue.insert(0,feedback.copies); // GL captures what the shader wrote, before the point-size/clip fix-ups.
+        }
         if(epilogue.length()>0) {
             Matcher main=USER_MAIN.matcher(body);
             if(!main.find())throw new Failure("unsupported main signature");
@@ -463,6 +479,79 @@ final class GlProgramCompiler implements AutoCloseable {
                     +"\nvoid main(){\n"+preamble+"vulkanmod_user_main();\n"+epilogue+"}\n";
         }
         return "#version 450\n"+prefix+state+body;
+    }
+    /** Extra vertex outputs that carry the captured values, and the statements that fill them after the author's main. */
+    private record Feedback(GlFeedbackLayout layout,String declarations,String copies) { }
+    private static final Pattern FEEDBACK_NAME=Pattern.compile("([A-Za-z_]\\w*)(?:\\[(0|[1-9]\\d{0,5})])?");
+    /**
+     * Captured values get outputs of their own (scalars/vectors only, matrices and arrays split), so a varying may be an
+     * array element or a built-in and its regular output keeps its location for the fragment stage.
+     */
+    private static Feedback feedback(String source,List<Declaration> declarations,List<String> names,int mode,int firstLocation) {
+        boolean separate=mode==GlFeedbackLayout.SEPARATE_ATTRIBS;
+        if(separate&&names.size()>GlFeedbackLayout.MAX_SEPARATE_ATTRIBS)throw new Failure("too many separate transform feedback varyings");
+        List<GlFeedbackLayout.Varying> varyings=new ArrayList<>();List<GlFeedbackLayout.Target> targets=new ArrayList<>();
+        Set<String> captured=new HashSet<>();
+        record Piece(String reference,char base,int components,int offset) { }
+        List<Piece> pieces=new ArrayList<>();int offset=0;
+        for(String name:names) {
+            Matcher matcher=FEEDBACK_NAME.matcher(name);
+            if(!matcher.matches())throw new Failure("invalid transform feedback varying: "+name);
+            String base=matcher.group(1),type;int count=1;boolean array=false;
+            switch(base) {
+                case "gl_Position"->type="vec4";
+                case "gl_PointSize"->type="float";
+                case "gl_ClipDistance"->{
+                    if(!GlUniformBlocks.word(source,base))throw new Failure("transform feedback varying is not written: "+name);
+                    Matcher size=CLIP_REDECLARATION.matcher(source);
+                    type="float";array=true;count=size.find()?Integer.parseInt(size.group(1)):GlShaderSpecialization.maxClipDistances();
+                }
+                default->{
+                    var d=declarations.stream().filter(x->x.storage.equals("out")&&x.name.equals(base)).findFirst()
+                            .orElseThrow(()->new Failure("transform feedback varying is not a vertex output: "+name));
+                    type=d.type;count=d.count;array=d.array;
+                }
+            }
+            int first=0,size=count;
+            if(matcher.group(2)!=null) {
+                first=Integer.parseInt(matcher.group(2));size=1;
+                if(!array||first>=count)throw new Failure("transform feedback varying index out of range: "+name);
+            }
+            int start=offset,columns=columns(type),rows=rows(type);
+            char numeric=type.startsWith("i")?'i':type.startsWith("u")?'u':'f';
+            for(int element=first;element<first+size;element++) {
+                String reference=array?base+"["+element+"]":base;
+                if(!captured.add(reference))throw new Failure("transform feedback varying captured twice: "+name);
+                for(int column=0;column<Math.max(1,columns);column++) {
+                    pieces.add(new Piece(columns>0?reference+"["+column+"]":reference,numeric,rows,offset));
+                    offset+=rows*4;
+                }
+            }
+            int limit=separate?GlFeedbackLayout.MAX_SEPARATE_COMPONENTS:GlFeedbackLayout.MAX_INTERLEAVED_COMPONENTS;
+            if((offset-(separate?start:0))/4>limit)throw new Failure("transform feedback varyings exceed "+limit+" components");
+            varyings.add(new GlFeedbackLayout.Varying(name,size,GlProgramReflection.glType(type)));
+            if(separate)targets.add(new GlFeedbackLayout.Target(start,offset-start));
+        }
+        if(!separate)targets.add(new GlFeedbackLayout.Target(0,offset));
+        // Pack the pieces into as few locations as possible; one location holds one numeric type.
+        StringBuilder out=new StringBuilder(),copies=new StringBuilder();
+        List<Character> bases=new ArrayList<>();List<Integer> used=new ArrayList<>();
+        for(int i=0;i<pieces.size();i++) {
+            var piece=pieces.get(i);int location=0;
+            while(location<bases.size()&&(bases.get(location)!=piece.base||used.get(location)+piece.components>4))location++;
+            if(location==bases.size()){bases.add(piece.base);used.add(0);}
+            String prefix=piece.base=='f'?"":String.valueOf(piece.base);
+            String type=piece.components==1?piece.base=='f'?"float":piece.base=='i'?"int":"uint":prefix+"vec"+piece.components;
+            out.append("layout(location=").append(firstLocation+location).append(",component=").append(used.get(location))
+                    .append(",xfb_buffer=0,xfb_offset=").append(piece.offset).append(",xfb_stride=").append(offset)
+                    .append(") out ").append(type).append(" vulkanmod_xfb").append(i).append(";\n");
+            copies.append("vulkanmod_xfb").append(i).append('=').append(piece.reference).append(";\n");
+            used.set(location,used.get(location)+piece.components);
+        }
+        var properties=net.vulkanmod.vulkan.device.DeviceManager.deviceProperties;
+        if(properties!=null&&(firstLocation+bases.size())*4L>Integer.toUnsignedLong(properties.limits().maxVertexOutputComponents()))
+            throw new Failure("vertex outputs plus transform feedback varyings exceed the device's vertex output components");
+        return new Feedback(new GlFeedbackLayout(mode,varyings,targets,offset),out.toString(),copies.toString());
     }
     private static final Pattern RECT_TYPE=Pattern.compile("\\b([iu]?)sampler2DRect(Shadow)?\\b");
     private static final Pattern RECT_PARAMETER=Pattern.compile("\\b[iu]?sampler2DRect(?:Shadow)?\\s+([A-Za-z_]\\w*)");

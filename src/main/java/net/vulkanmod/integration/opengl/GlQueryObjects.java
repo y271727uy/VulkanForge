@@ -29,8 +29,8 @@ import static org.lwjgl.vulkan.VK10.*;
  *     and closed by {@link #onPassBegin}/{@link #onPassEnd} on the frame command buffer. Results are summed
  *     (ORed for ANY_SAMPLES_PASSED).</li>
  * <li>TIME_ELAPSED / TIMESTAMP: {@code vkCmdWriteTimestamp} at BOTTOM_OF_PIPE, converted to nanoseconds.</li>
- * <li>TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN: transform feedback is not implemented, so nothing is ever
- *     written and the exact result is 0.</li>
+ * <li>TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN: {@link GlTransformFeedback} knows on the CPU how many primitives each
+ *     draw writes; no Vulkan query is involved.</li>
  * </ul>
  * Slots are reset on the host (Vulkan 1.2 hostQueryReset) right before use and only reused once the GPU is
  * done with them. A segment recorded into a command buffer that never executes stays unavailable; after a
@@ -64,6 +64,7 @@ public final class GlQueryObjects {
         final List<Segment> segments = new ArrayList<>();
         int beginStamp = -1, endStamp = -1;   // timestamp slots; -1 = not written yet
         boolean beginPending, endPending;
+        long feedbackPrimitives; // TF_PRIMITIVES_WRITTEN only
         Long cached;
 
         Query(int name) { this.name = name; }
@@ -174,6 +175,7 @@ public final class GlQueryObjects {
         query.target = target;
         query.active = true;
         query.lost = false;
+        query.feedbackPrimitives = 0;
         ACTIVE.put(target, query);
         if (target == TIME_ELAPSED) {
             query.beginPending = true;
@@ -181,6 +183,11 @@ public final class GlQueryObjects {
         } else if (usesSegments(target) && passBuffer != null) {
             open(query, passBuffer);
         }
+    }
+
+    static void feedbackPrimitivesWritten(long primitives) {
+        Query query = ACTIVE.get(TF_PRIMITIVES_WRITTEN);
+        if (query != null) query.feedbackPrimitives += primitives;
     }
 
     public static void end(int target) {
@@ -428,7 +435,7 @@ public final class GlQueryObjects {
 
     /** Only draw segments can count as zero after sync. Timers always require actual GPU values. */
     private static Long read(Query query, boolean settled) {
-        if (query.target == TF_PRIMITIVES_WRITTEN) return 0L;
+        if (query.target == TF_PRIMITIVES_WRITTEN) return query.feedbackPrimitives;
         if (query.target == TIMESTAMP || query.target == TIME_ELAPSED) {
             Long end = query.endPending ? null : stampValue(query.endStamp);
             if (end == null) return null;

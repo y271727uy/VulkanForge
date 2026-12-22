@@ -186,7 +186,8 @@ public final class GlCompute {
             if (unit<0 || unit>=state.samplers().unitCount()) { error(GL_INVALID_OPERATION); return null; }
             var texture=VkGlTexture.getTexture(state.textureBinding(unit,sampler.target()));
             var image=texture==null ? null : texture.getVulkanImage();
-            if (image==null || texture.getTarget()!=sampler.target() || image.viewType!=sampler.typeInfo().viewType()) {
+            if (image==null || texture.getTarget()!=sampler.target() || image.viewType!=sampler.typeInfo().viewType()
+                    || !sampler.typeInfo().acceptsSamples(image.samples)) {
                 error(GL_INVALID_OPERATION); return null;
             }
             var effective=state.samplers().effectiveParameters(unit,texture.samplerParameters());

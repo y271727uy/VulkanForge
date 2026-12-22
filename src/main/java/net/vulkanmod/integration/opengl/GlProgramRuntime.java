@@ -143,7 +143,10 @@ public final class GlProgramRuntime {
         try { store().detachShader(program,shader);VRenderSystem.getCompatState().markDrawStateChanged(); }
         catch (GlShaderProgramStore.ApiException failure) { VRenderSystem.getCompatState().errors().record(failure.errorCode()); }
     }
-    public static void glLinkProgram(int program) { programMutation(() -> store().linkProgramChecked(program)); }
+    public static void glLinkProgram(int program) {
+        if (GlTransformFeedback.uses(program)) { VRenderSystem.getCompatState().errors().record(GlCompatErrors.GL_INVALID_OPERATION); return; }
+        programMutation(() -> store().linkProgramChecked(program));
+    }
     public static int glGetProgrami(int program, int pname) {
         Integer value=checkedParameterValue(true,program,pname);return value==null?0:value;
     }
@@ -153,6 +156,7 @@ public final class GlProgramRuntime {
         programMutation(() -> store().deleteProgramChecked(program));
     }
     public static void glUseProgram(int program) {
+        if (GlTransformFeedback.active()) { VRenderSystem.getCompatState().errors().record(GlCompatErrors.GL_INVALID_OPERATION); return; }
         // A program created through GlStateManager (e.g. a ShaderInstance's), selected with a raw GL call.
         if (program != 0 && net.vulkanmod.gl.VkGlProgram.getProgram(program) != null && !ownsProgram(program)) {
             minecraftShaderSelected();
@@ -219,8 +223,9 @@ public final class GlProgramRuntime {
             String component=input.columns()>1 ? "vec"+input.componentsPerColumn() : input.type();
             for(int column=0;column<input.locationWidth();column++) inputs.add(new GlVertexDraw.Input(input.location()+column,component));
         }
-        if(mode!=0 && mode!=1 && mode!=3 && mode!=4 && mode!=5 && mode!=6 && rejectedModes.add(mode))
+        if((mode<0 || mode>6) && rejectedModes.add(mode))
             net.vulkanmod.Initializer.LOGGER.warn("GL native draw rejects unsupported primitive mode {}",mode);
+        if(!GlTransformFeedback.acceptsMode(mode))return;
         int previousTopology=VRenderSystem.topology;
         try(var packet=GlVertexDraw.prepare(inputs,valid,mode,first,count,indexed,type,offset,instanceCount,baseVertex,baseInstance)) {
             if(packet==null || packet.empty())return;
@@ -231,10 +236,15 @@ public final class GlProgramRuntime {
             if(pipelines==null)pipelines=new GlProgramPipelines();
             VRenderSystem.restorePrimitiveTopology(packet.topology);
             if(pipelines.prepareNative(store(),executable,packet.layout)==null)return;
-            Renderer.getDrawer().drawExplicit(packet.vertices,packet.instances,packet.indices,
-                    packet.vertexCount,packet.firstVertex,packet.indexCount,packet.indexType,packet.instanceCount,
-                    packet.layout.bindings().stream().anyMatch(b->b.binding()==0),
-                    packet.layout.bindings().stream().anyMatch(b->b.binding()==1));
+            boolean captured=GlTransformFeedback.beginDraw(executable,packet);
+            try {
+                Renderer.getDrawer().drawExplicit(packet.vertices,packet.instances,packet.indices,
+                        packet.vertexCount,packet.firstVertex,packet.indexCount,packet.indexType,packet.instanceCount,
+                        packet.layout.bindings().stream().anyMatch(b->b.binding()==0),
+                        packet.layout.bindings().stream().anyMatch(b->b.binding()==1));
+            } finally {
+                if(captured)GlTransformFeedback.endDraw();
+            }
             draws++;
         } catch(OutOfMemoryError failure) {
             VRenderSystem.getCompatState().errors().record(0x505);
@@ -474,6 +484,33 @@ public final class GlProgramRuntime {
     public static void nglGetActiveUniformBlockName(int p,int i,int max,long length,long out){GlProgramLogs.log(()->checkedQuery(()->store().activeUniformBlockName(p,i)),max,length,out,programErrors());}
     public static void glGetActiveUniformBlockName(int p,int i,IntBuffer length,ByteBuffer out){GlProgramLogs.log(()->checkedQuery(()->store().activeUniformBlockName(p,i)),length,out,programErrors());}
     public static void glGetActiveUniformBlockName(int p,int i,int[] length,ByteBuffer out){GlProgramLogs.log(()->checkedQuery(()->store().activeUniformBlockName(p,i)),length,out,programErrors());}
+    // GL 3.0 transform feedback varyings (GlTransformFeedback captures them).
+    private static java.util.List<String> feedbackNames(CharSequence[] names) {
+        if(names==null)throw new GlShaderProgramStore.ApiException(0x501,"null transform feedback varyings");
+        var out=new java.util.ArrayList<String>(names.length);
+        for(var name:names){if(name==null)throw new GlShaderProgramStore.ApiException(0x501,"null transform feedback varying");out.add(name.toString());}
+        return out;
+    }
+    private static java.util.List<String> feedbackNames(int count,long names) {
+        if(count<0||count>0&&names==0)throw new GlShaderProgramStore.ApiException(0x501,"invalid transform feedback varyings");
+        var out=new java.util.ArrayList<String>(count);
+        for(int i=0;i<count;i++) {
+            long name=MemoryUtil.memGetAddress(names+(long)i*org.lwjgl.system.Pointer.POINTER_SIZE);
+            if(name==0)throw new GlShaderProgramStore.ApiException(0x501,"null transform feedback varying");
+            out.add(MemoryUtil.memUTF8(name));
+        }
+        return out;
+    }
+    public static void glTransformFeedbackVaryings(int p,CharSequence[] names,int mode){programCall(()->store().transformFeedbackVaryings(p,feedbackNames(names),mode));}
+    public static void nglTransformFeedbackVaryings(int p,int count,long names,int mode){programCall(()->store().transformFeedbackVaryings(p,feedbackNames(count,names),mode));}
+    private static GlProgramQueries.Variable feedbackVarying(int p,int index){
+        return checkedQuery(()->{var v=store().transformFeedbackVarying(p,index);return new GlProgramQueries.Variable(v.name(),v.size(),v.type());});
+    }
+    public static void nglGetTransformFeedbackVarying(int p,int i,int max,long length,long size,long type,long name){GlProgramQueries.active(()->feedbackVarying(p,i),max,length,size,type,name,programErrors());}
+    public static void glGetTransformFeedbackVarying(int p,int i,IntBuffer length,IntBuffer size,IntBuffer type,ByteBuffer name){GlProgramQueries.active(()->feedbackVarying(p,i),length,size,type,name,programErrors());}
+    public static void glGetTransformFeedbackVarying(int p,int i,int[] length,int[] size,int[] type,ByteBuffer name){GlProgramQueries.active(()->feedbackVarying(p,i),length,size,type,name,programErrors());}
+    public static String glGetTransformFeedbackVarying(int p,int i,int max,IntBuffer size,IntBuffer type){return GlProgramQueries.active(()->feedbackVarying(p,i),max,size,type,programErrors());}
+    public static String glGetTransformFeedbackVarying(int p,int i,IntBuffer size,IntBuffer type){var v=feedbackVarying(p,i);return v==null?null:GlProgramQueries.active(()->v,v.name().getBytes(StandardCharsets.UTF_8).length+1,size,type,programErrors());}
     public static void glGetIntegerv(int pname, IntBuffer target) {
         GlCompatQueries.glGetIntegerv(pname,target);
     }

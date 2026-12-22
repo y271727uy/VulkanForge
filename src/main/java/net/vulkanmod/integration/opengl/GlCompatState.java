@@ -35,6 +35,8 @@ public final class GlCompatState {
     private final int[] textureBindings1D = new int[MAX_TEXTURE_UNITS];
     private final int[] textureBindings1DArray = new int[MAX_TEXTURE_UNITS];
     private final int[] textureBindingsRectangle = new int[MAX_TEXTURE_UNITS];
+    private final int[] textureBindingsMultisample = new int[MAX_TEXTURE_UNITS];
+    private final int[] textureBindingsMultisampleArray = new int[MAX_TEXTURE_UNITS];
 
     public static final int MAX_DRAW_BUFFERS = 8;
     private int drawBufferLimit = MAX_DRAW_BUFFERS;
@@ -181,6 +183,8 @@ public final class GlCompatState {
         Arrays.fill(textureBindings1D, 0);
         Arrays.fill(textureBindings1DArray, 0);
         Arrays.fill(textureBindingsRectangle, 0);
+        Arrays.fill(textureBindingsMultisample, 0);
+        Arrays.fill(textureBindingsMultisampleArray, 0);
 
         blendEnabled = true;
         Arrays.fill(indexedBlend, true);
@@ -640,6 +644,8 @@ public final class GlCompatState {
             case 0x0DE0 -> textureBindings1D; // GL_TEXTURE_1D
             case 0x8C18 -> textureBindings1DArray; // GL_TEXTURE_1D_ARRAY
             case 0x84F5 -> textureBindingsRectangle; // GL_TEXTURE_RECTANGLE
+            case 0x9100 -> textureBindingsMultisample; // GL_TEXTURE_2D_MULTISAMPLE
+            case 0x9102 -> textureBindingsMultisampleArray; // GL_TEXTURE_2D_MULTISAMPLE_ARRAY
             default -> null;
         };
     }
@@ -670,7 +676,8 @@ public final class GlCompatState {
     }
 
     public void deleteTextureBindings(int texture) {
-        for (int[] bindings : new int[][] { textureBindings, textureBindingsArray, textureBindingsCube, textureBindings3D, textureBindingsBuffer, textureBindings1D, textureBindings1DArray, textureBindingsRectangle }) {
+        for (int[] bindings : new int[][] { textureBindings, textureBindingsArray, textureBindingsCube, textureBindings3D, textureBindingsBuffer, textureBindings1D, textureBindings1DArray, textureBindingsRectangle,
+                textureBindingsMultisample, textureBindingsMultisampleArray }) {
             for (int unit = 0; unit < bindings.length; unit++)
                 if (bindings[unit] == texture) { bindings[unit]=0;markDrawStateChanged(); }
         }
@@ -759,6 +766,8 @@ public final class GlCompatState {
             case 0x8068 -> textureBindings1D[activeTexture - GL13.GL_TEXTURE0]; // GL_TEXTURE_BINDING_1D
             case 0x8C1C -> textureBindings1DArray[activeTexture - GL13.GL_TEXTURE0]; // GL_TEXTURE_BINDING_1D_ARRAY
             case 0x84F6 -> textureBindingsRectangle[activeTexture - GL13.GL_TEXTURE0]; // GL_TEXTURE_BINDING_RECTANGLE
+            case 0x9104 -> textureBindingsMultisample[activeTexture - GL13.GL_TEXTURE0]; // GL_TEXTURE_BINDING_2D_MULTISAMPLE
+            case 0x9105 -> textureBindingsMultisampleArray[activeTexture - GL13.GL_TEXTURE0]; // GL_TEXTURE_BINDING_2D_MULTISAMPLE_ARRAY
             case GL15.GL_ARRAY_BUFFER_BINDING -> arrayBuffer;
             case GL15.GL_ELEMENT_ARRAY_BUFFER_BINDING -> elementArrayBuffer;
             case GL30.GL_VERTEX_ARRAY_BINDING -> vertexArray;

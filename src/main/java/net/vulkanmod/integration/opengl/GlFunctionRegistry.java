@@ -955,6 +955,29 @@ public final class GlFunctionRegistry {
                 (context, args, ret) -> GlQueryObjects.end(GlNativeCall.intArg(args, 0)));
         add("glQueryCounter", voidTwoInt, GlContractStatus.VULKAN_TRANSLATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlQueryObjects.counter(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1)));
+        add("glBeginConditionalRender", voidTwoInt, GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlQueryObjects.beginConditionalRender(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1)));
+        add("glEndConditionalRender", GlNativeSignature.of(GlNativeKind.VOID), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlQueryObjects.endConditionalRender());
+
+        // GL 3.0 transform feedback (GlTransformFeedback).
+        add("glBeginTransformFeedback", voidInt, GlContractStatus.VULKAN_TRANSLATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlTransformFeedback.begin(GlNativeCall.intArg(args, 0)));
+        add("glEndTransformFeedback", GlNativeSignature.of(GlNativeKind.VOID), GlContractStatus.VULKAN_TRANSLATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlTransformFeedback.end());
+        add("glTransformFeedbackVaryings", GlNativeSignature.of(GlNativeKind.VOID, I, I, P, I), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlProgramRuntime.nglTransformFeedbackVaryings(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1), GlNativeCall.pointerArg(args, 2), GlNativeCall.intArg(args, 3)));
+        add("glGetTransformFeedbackVarying", GlNativeSignature.of(GlNativeKind.VOID, I, I, I, P, P, P, P), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlProgramRuntime.nglGetTransformFeedbackVarying(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1), GlNativeCall.intArg(args, 2),
+                        GlNativeCall.pointerArg(args, 3), GlNativeCall.pointerArg(args, 4), GlNativeCall.pointerArg(args, 5), GlNativeCall.pointerArg(args, 6)));
+
+        // GL 3.2 multisample textures.
+        add("glTexImage2DMultisample", GlNativeSignature.of(GlNativeKind.VOID, I, I, I, I, I, GlNativeKind.UINT8), GlContractStatus.VULKAN_TRANSLATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> VkGlTexture.texImageMultisample(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1), GlNativeCall.intArg(args, 2),
+                        GlNativeCall.intArg(args, 3), GlNativeCall.intArg(args, 4), 1, GlNativeCall.booleanArg(args, 5), 2));
+        add("glTexImage3DMultisample", GlNativeSignature.of(GlNativeKind.VOID, I, I, I, I, I, I, GlNativeKind.UINT8), GlContractStatus.VULKAN_TRANSLATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> VkGlTexture.texImageMultisample(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1), GlNativeCall.intArg(args, 2),
+                        GlNativeCall.intArg(args, 3), GlNativeCall.intArg(args, 4), GlNativeCall.intArg(args, 5), GlNativeCall.booleanArg(args, 6), 3));
         GlNativeSignature queryGet = GlNativeSignature.of(GlNativeKind.VOID, I, I, P);
         add("glGetQueryiv", queryGet, GlContractStatus.VULKAN_TRANSLATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlQueryObjects.queryTarget(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1), GlNativeCall.pointerArg(args, 2)));

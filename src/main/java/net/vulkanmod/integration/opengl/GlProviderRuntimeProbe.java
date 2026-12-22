@@ -89,9 +89,8 @@ final class GlProviderRuntimeProbe {
             ByteBuffer name = stack.UTF8("glEnable");
             require(provider.getFunctionAddress(name) == provider.getFunctionAddress("glEnable"), "ByteBuffer lookup differs");
         }
-        // Families with no implementation (compute, image load/store, transform feedback, conditional render).
-        String[] forbidden = {"glDispatchCompute", "glBindImageTexture", "glMemoryBarrier",
-                "glBeginTransformFeedback", "glBeginConditionalRender", "glMultiDrawArraysIndirect"};
+        // Families with no implementation (compute, image load/store, indirect multi-draw).
+        String[] forbidden = {"glDispatchCompute", "glBindImageTexture", "glMemoryBarrier", "glMultiDrawArraysIndirect"};
         for (String name : forbidden) require(provider.getFunctionAddress(name) == 0L, "forbidden address is non-zero: " + name);
     }
 

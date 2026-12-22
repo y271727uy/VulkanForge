@@ -20,8 +20,11 @@ public final class GlVertexDraw {
         public final ByteBuffer vertices, instances, indices;
         public final VertexInputLayout layout;
         public final int vertexCount, firstVertex, indexCount, indexType, instanceCount, topology;
+        /** Indices were reordered to put GL's last (provoking) vertex first; see {@link GlPrimitiveRestart#emit}. */
+        final boolean rotated;
         Packet(ByteBuffer vertices, ByteBuffer instances, ByteBuffer indices, VertexInputLayout layout,
-               int vertexCount, int firstVertex, int indexCount, int indexType, int instanceCount, int topology) {
+               int vertexCount, int firstVertex, int indexCount, int indexType, int instanceCount, int topology, boolean rotated) {
+            this.rotated=rotated;
             this.vertices=vertices; this.instances=instances; this.indices=indices; this.layout=layout;
             this.vertexCount=vertexCount; this.firstVertex=firstVertex; this.indexCount=indexCount;
             this.indexType=indexType; this.instanceCount=instanceCount; this.topology=topology;
@@ -55,7 +58,7 @@ public final class GlVertexDraw {
             VkGlVertexArray vao=VkGlVertexArray.current(); require(vao!=null,0x502);
             int topology=switch(mode) {
                 case 0 -> VK_PRIMITIVE_TOPOLOGY_POINT_LIST;
-                case 1,3 -> VK_PRIMITIVE_TOPOLOGY_LINE_LIST;
+                case 1,2,3 -> VK_PRIMITIVE_TOPOLOGY_LINE_LIST;
                 case 4,5,6 -> VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
                 default -> throw new Invalid(0x500);
             };
@@ -66,7 +69,7 @@ public final class GlVertexDraw {
                 if(a.enabled) require(a.buffer!=null && !a.buffer.isMapped(),0x502);
             }
             if(indexed) require(VkGlVertexArray.elementBuffer()!=null && !VkGlVertexArray.elementBuffer().isMapped(),0x502);
-            if(count==0 || instanceCount==0) return result=new Packet(null,null,null,new VertexInputLayout(List.of(),List.of()),0,0,0,VK_INDEX_TYPE_UINT16,0,topology);
+            if(count==0 || instanceCount==0) return result=new Packet(null,null,null,new VertexInputLayout(List.of(),List.of()),0,0,0,VK_INDEX_TYPE_UINT16,0,topology,false);
             bytes((long)count*4);
             long max=indexed?-1:(long)first+count-1;
             require(max<Integer.MAX_VALUE,0x502);
@@ -90,7 +93,7 @@ public final class GlVertexDraw {
                 }
             }
             int outputCount=bytes(GlPrimitiveRestart.outputCount(source,count,mode)*4L)/4;
-            if(outputCount==0)return result=new Packet(null,null,null,new VertexInputLayout(List.of(),List.of()),0,0,0,VK_INDEX_TYPE_UINT16,instanceCount,topology);
+            if(outputCount==0)return result=new Packet(null,null,null,new VertexInputLayout(List.of(),List.of()),0,0,0,VK_INDEX_TYPE_UINT16,instanceCount,topology,false);
             int vertexTotal=(int)max+1;
             // Check every enabled array, including arrays not consumed by this shader, before allocating anything.
             for(int i=0;i<VkGlVertexArray.MAX_ATTRIBUTES;i++) {
@@ -140,8 +143,10 @@ public final class GlVertexDraw {
                 }
                 if(perInstance)iOffset+=16;else vOffset+=16;
             }
-            // Vulkan uses FIRST. GL3.3 table 2.14 selects the source vertex, including fan/strip exceptions.
+            // GL3.3 table 2.14 selects the source vertex, including fan/strip exceptions. GraphicsPipeline selects
+            // Vulkan's LAST mode where the device has it; otherwise Vulkan uses FIRST and the indices are rotated.
             boolean lastProvoking=VRenderSystem.getCompatState().provokingVertex()==0x8E4E;
+            boolean rotate=lastProvoking && mode!=0 && !net.vulkanmod.vulkan.device.DeviceManager.provokingVertexLastEnabled;
             boolean converted=mode!=0;
             int outputIndexType=max<=65535?VK_INDEX_TYPE_UINT16:VK_INDEX_TYPE_UINT32;
             if(indexed && indexType==0x1405)outputIndexType=VK_INDEX_TYPE_UINT32;
@@ -150,7 +155,7 @@ public final class GlVertexDraw {
                 bytes((long)vertices.remaining()+instances.remaining()+(long)outputCount*width);
                 indices=allocate((long)outputCount*width);
                 ByteBuffer output=indices;
-                GlPrimitiveRestart.emit(source,count,first,mode,lastProvoking,value->{
+                GlPrimitiveRestart.emit(source,count,first,mode,lastProvoking,rotate,value->{
                     if(width==2)output.putShort((short)value);else output.putInt(value);
                 });
                 indices.flip();
@@ -159,7 +164,7 @@ public final class GlVertexDraw {
             if(vertexStride>0)bindings.add(new VertexInputLayout.Binding(0,vertexStride,VK_VERTEX_INPUT_RATE_VERTEX));
             if(instanceStride>0)bindings.add(new VertexInputLayout.Binding(1,instanceStride,VK_VERTEX_INPUT_RATE_INSTANCE));
             return result=new Packet(vertices,instances,indices,new VertexInputLayout(bindings,attributes),
-                    indexed||converted?vertexTotal:count,indexed||converted?0:first,indices==null?0:outputCount,outputIndexType,instanceCount,topology);
+                    indexed||converted?vertexTotal:count,indexed||converted?0:first,indices==null?0:outputCount,outputIndexType,instanceCount,topology,rotate);
         } catch(Invalid failure) {
             VRenderSystem.getCompatState().errors().record(failure.code);
         } catch(OutOfMemoryError failure) {

@@ -141,7 +141,8 @@ public final class GlProgramPipelines {
                 }
                 var texture = VkGlTexture.getTexture(state.textureBinding(unit, sampler.target()));
                 var image = texture == null ? null : texture.getVulkanImage();
-                if (image == null || texture.getTarget() != sampler.target() || image.viewType != sampler.typeInfo().viewType())
+                if (image == null || texture.getTarget() != sampler.target() || image.viewType != sampler.typeInfo().viewType()
+                        || !sampler.typeInfo().acceptsSamples(image.samples))
                     return invalid("Sampler has no image of its linked target/view type: " + sampler.name());
                 var effective = state.samplers().effectiveParameters(unit, texture.samplerParameters());
                 if (effective == null || !texture.samplingComplete(effective)) return invalid("Sampler/texture combination is incomplete: " + sampler.name());
@@ -264,7 +265,8 @@ public final class GlProgramPipelines {
                 }
                 var texture = VkGlTexture.getTexture(state.textureBinding(unit,sampler.target()));
                 var image = texture == null ? null : texture.getVulkanImage();
-                if (image == null || texture.getTarget()!=sampler.target() || image.viewType!=sampler.typeInfo().viewType()) {
+                if (image == null || texture.getTarget()!=sampler.target() || image.viewType!=sampler.typeInfo().viewType()
+                        || !sampler.typeInfo().acceptsSamples(image.samples)) {
                     state.errors().record(GlCompatErrors.GL_INVALID_OPERATION); return null;
                 }
                 var effective=state.samplers().effectiveParameters(unit,texture.samplerParameters());

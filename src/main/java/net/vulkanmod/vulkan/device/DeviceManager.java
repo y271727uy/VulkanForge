@@ -433,11 +433,23 @@ public abstract class DeviceManager {
                 featureChainTail = provokingFeatures.address();
             }
 
+            // GL 3.0 transform feedback (GlTransformFeedback).
+            boolean transformFeedback = supportsTransformFeedback(physicalDevice, stack, availableExtensions);
+            if (transformFeedback) {
+                VkPhysicalDeviceTransformFeedbackFeaturesEXT feedbackFeatures =
+                        VkPhysicalDeviceTransformFeedbackFeaturesEXT.calloc(stack).sType$Default().transformFeedback(true);
+                org.lwjgl.vulkan.VkPhysicalDeviceVulkan12Features.npNext(featureChainTail, feedbackFeatures.address());
+                featureChainTail = feedbackFeatures.address();
+            }
+
             Set<String> enabledExtensions = new LinkedHashSet<>(
                     requirementPlan.mergeExtensions(Vulkan.REQUIRED_EXTENSION));
             enabledExtensions.addAll(diagnosticExtensions);
             if (depthClipControl) {
                 enabledExtensions.add(EXTDepthClipControl.VK_EXT_DEPTH_CLIP_CONTROL_EXTENSION_NAME);
+            }
+            if (transformFeedback) {
+                enabledExtensions.add(EXTTransformFeedback.VK_EXT_TRANSFORM_FEEDBACK_EXTENSION_NAME);
             }
             if (provokingVertex) {
                 enabledExtensions.add(EXTProvokingVertex.VK_EXT_PROVOKING_VERTEX_EXTENSION_NAME);
@@ -503,6 +515,24 @@ public abstract class DeviceManager {
         VK11.vkGetPhysicalDeviceFeatures2(physicalDevice, features);
         provokingVertexLastEnabled = query.provokingVertexLast();
         return provokingVertexLastEnabled;
+    }
+
+    /** True after device creation when vertex shaders may capture their outputs (GL transform feedback). */
+    public static boolean transformFeedbackEnabled;
+
+    private static boolean supportsTransformFeedback(VkPhysicalDevice physicalDevice, MemoryStack stack, Set<String> extensions) {
+        transformFeedbackEnabled = false;
+        if (Vulkan.isCompatibilityInstanceMode()) return false;
+        if (!extensions.contains(EXTTransformFeedback.VK_EXT_TRANSFORM_FEEDBACK_EXTENSION_NAME)) {
+            Initializer.LOGGER.warn("VK_EXT_transform_feedback unavailable: GL transform feedback is not supported.");
+            return false;
+        }
+        VkPhysicalDeviceTransformFeedbackFeaturesEXT query = VkPhysicalDeviceTransformFeedbackFeaturesEXT.calloc(stack).sType$Default();
+        VkPhysicalDeviceFeatures2 features = VkPhysicalDeviceFeatures2.calloc(stack).sType$Default();
+        features.pNext(query.address());
+        VK11.vkGetPhysicalDeviceFeatures2(physicalDevice, features);
+        transformFeedbackEnabled = query.transformFeedback();
+        return transformFeedbackEnabled;
     }
 
     /** True after device creation when pipelines may request GL's [-1, 1] clip-space depth. */

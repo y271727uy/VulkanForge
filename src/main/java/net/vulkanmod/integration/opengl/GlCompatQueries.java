@@ -4,6 +4,7 @@ import net.vulkanmod.vulkan.VRenderSystem;
 import net.vulkanmod.gl.*;
 import org.lwjgl.opengl.*;
 import org.lwjgl.system.MemoryUtil;
+import net.vulkanmod.integration.opengl.shader.GlFeedbackLayout;
 import java.nio.*;
 
 /** One typed state source shared by Java call sites and native providers. */
@@ -34,6 +35,7 @@ public final class GlCompatQueries {
             case 0x86A3:{int[] formats=VkGlTexture.compressedTextureFormats();long[] out=new long[formats.length];for(int i=0;i<out.length;i++)out[i]=formats[i];return ints(out);}
             case 0x86A2:return ints(VkGlTexture.compressedTextureFormats().length);
             case 0x8D57:{int n=VkGlRenderbuffer.maxSamples();return n<=0?null:ints(n);}
+            case 0x910E,0x910F,0x9110:return ints(VkGlTexture.maxTextureSamples(pname)); // GL_MAX_{COLOR_TEXTURE,DEPTH_TEXTURE,INTEGER}_SAMPLES
             case 0x84E8:{int n=VkGlRenderbuffer.maxRenderbufferSize();return n<=0?null:ints(n);}
             case 0x0C01:return ints(VkGlFramebuffer.getDrawBuffer(0));
             case 0x0C02:return ints(VkGlFramebuffer.getReadBuffer());
@@ -63,6 +65,10 @@ public final class GlCompatQueries {
             case 0x90DF:return ints(16);
             case 0x8F38:return ints(GlCompute.IMAGES);
             case 0x8A28:return ints(VkGlBuffer.getUniformBufferBinding());
+            case 0x8C8F:return ints(VkGlBuffer.getFeedbackBufferBinding()); // GL_TRANSFORM_FEEDBACK_BUFFER_BINDING
+            case 0x8C8A:return ints(GlFeedbackLayout.MAX_INTERLEAVED_COMPONENTS);
+            case 0x8C8B:return ints(GlFeedbackLayout.MAX_SEPARATE_ATTRIBS);
+            case 0x8C80:return ints(GlFeedbackLayout.MAX_SEPARATE_COMPONENTS);
             case 0x8A2F:return ints(VkGlBuffer.getUniformBufferBindingCount());
             case 0x8A34:return ints(GlBufferLimits.UNIFORM_BUFFER_OFFSET_ALIGNMENT);
             case 0x8A30:return ints(GlBufferLimits.MAX_UNIFORM_BLOCK_SIZE);
@@ -133,7 +139,7 @@ public final class GlCompatQueries {
     }
     private static boolean stateScalar(int pname){
         return switch(pname){
-            case 0x84E0,0x8068,0x8069,0x806A,0x8514,0x8C1D,0x8C1C,0x84F6,
+            case 0x84E0,0x8068,0x8069,0x806A,0x8514,0x8C1D,0x8C1C,0x84F6,0x9104,0x9105,
                  0x8894,0x8895,0x85B5,0x8CA6,0x8CAA,0x8CA7,0x8B8D,
                  0x0B74,0x0B72,0x80C9,0x80C8,0x80CB,0x80CA,0x8009,0x883D,
                  0x0B92,0x0B97,0x0B93,0x0B98,0x8800,0x8CA3,0x8CA4,0x8CA5,
@@ -164,7 +170,10 @@ public final class GlCompatQueries {
             case 0x8A28,0x8A29,0x8A2A:
                 var b=VkGlBuffer.getUniformBindingInfo(index);if(b==null)return null;
                 return ints(pname==0x8A28?Integer.toUnsignedLong(b.buffer()):pname==0x8A29?b.offset():b.size());
-            default:return invalid(); // TF deferred; indexed SAMPLER_BINDING is not GL3.3.
+            case 0x8C8F,0x8C84,0x8C85: // GL_TRANSFORM_FEEDBACK_BUFFER_BINDING, _START, _SIZE
+                var feedback=VkGlBuffer.getFeedbackBindingInfo(index);if(feedback==null)return null;
+                return ints(pname==0x8C8F?Integer.toUnsignedLong(feedback.buffer()):pname==0x8C84?feedback.offset():feedback.size());
+            default:return invalid(); // Indexed SAMPLER_BINDING is not GL3.3.
         }
     }
     public static int integerComponentCount(int pname){var v=values(pname);return v==null?0:v.count();}

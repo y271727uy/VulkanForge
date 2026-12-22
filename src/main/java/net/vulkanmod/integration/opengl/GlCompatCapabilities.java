@@ -7,8 +7,9 @@ import java.util.Set;
  * {@code GLCapabilities} flags for redirected classes. Mods choose their rendering path from these flags, so a flag is
  * only true when every entry point it promises is implemented: claiming more would steer a mod onto a path the layer
  * cannot execute. A version flag ({@code OpenGLxx}) may be added only when the regression suite proves that every
- * function of the matching LWJGL {@code GLxxC} class is mapped. OpenGL30 (transform feedback, conditional render)
- * and OpenGL32 (multisample textures) stay false until those entry points exist.
+ * function of the matching LWJGL {@code GLxxC} class is mapped. OpenGL30 additionally
+ * needs a device that can do transform feedback. OpenGL32 has all its entry points but stays false because it also
+ * promises geometry shaders, which the program linker does not accept.
  */
 public final class GlCompatCapabilities {
     static final Set<String> SUPPORTED = Set.of(
@@ -21,10 +22,7 @@ public final class GlCompatCapabilities {
     }
 
     public static boolean isSupported(String name) {
-        return SUPPORTED.contains(name);
-    }
-
-    public static Set<String> supported() {
-        return SUPPORTED;
+        return SUPPORTED.contains(name)
+                || "OpenGL30".equals(name) && net.vulkanmod.vulkan.device.DeviceManager.transformFeedbackEnabled;
     }
 }

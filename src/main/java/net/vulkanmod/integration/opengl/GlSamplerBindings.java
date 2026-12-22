@@ -45,6 +45,10 @@ public final class GlSamplerBindings {
         if(handle==0L)throw new RejectedDraw();
         return handle;
     }
+    private static final GlSamplerParameters MULTISAMPLE_FETCH=GlSamplerParameters.defaults()
+            .withScalar(GlSamplerParameters.MIN_FILTER,0x2600).withScalar(GlSamplerParameters.MAG_FILTER,0x2600)
+            .withScalar(GlSamplerParameters.WRAP_S,0x812F).withScalar(GlSamplerParameters.WRAP_T,0x812F)
+            .withScalar(GlSamplerParameters.WRAP_R,0x812F);
     private static long fail(IntConsumer errors) {errors.accept(GlCompatErrors.GL_INVALID_OPERATION);return 0L;}
 
     /** glUnit=-1 marks a descriptor with no GL-unit source. A zero GL sampler
@@ -75,9 +79,13 @@ public final class GlSamplerBindings {
                 (samplerType.target()==0x84F5 && (image.arrayLayers()!=1 || image.depth()!=1)) ||
                 (samplerType.target()==0x8C18 && image.depth()!=1) ||
                 (samplerType.target()==0x8C1A && image.depth()!=1) ||
+                (samplerType.target()==0x9100 && (image.arrayLayers()!=1 || image.depth()!=1)) ||
+                (samplerType.target()==0x9102 && image.depth()!=1) ||
                 (image.formatFeatures()&VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)==0)return fail(errors);
         int type=numericType(image.format());
         if(type!=samplerType.numericType())return fail(errors);
+        // texelFetch ignores sampler state, so a bound sampler object must neither reject nor alter the read.
+        if(samplerType.multisampled())return factory.create(MULTISAMPLE_FETCH,image);
         boolean compare=p.compareMode()==0x884E;
         if(samplerType.shadow()!=compare || samplerType.shadow()&&!isDepthFormat(image.format()))return fail(errors);
         boolean linear=p.magFilter()==0x2601 || p.minFilter()==0x2601 ||

@@ -142,7 +142,8 @@ public abstract class ImageUtil {
             return "Transfer has stale or absent physical images";
         if (DeviceManager.physicalDevice==null || DeviceManager.vkDevice==null) return "Vulkan device is unavailable";
         int sourceFeatures=0,destinationFeatures=0;
-        if (transfer.mode()==net.vulkanmod.integration.opengl.GlBlitPlan.Mode.BLIT) {
+        if (transfer.mode()==net.vulkanmod.integration.opengl.GlBlitPlan.Mode.BLIT
+                || transfer.mode()==net.vulkanmod.integration.opengl.GlBlitPlan.Mode.RESOLVE_BLIT) {
             try(MemoryStack stack=stackPush()) {
                 VkFormatProperties properties=VkFormatProperties.calloc(stack);
                 vkGetPhysicalDeviceFormatProperties(DeviceManager.physicalDevice,source.format,properties);
@@ -171,6 +172,10 @@ public abstract class ImageUtil {
         boolean sharedMip=source==destination && sourceMip==destinationMip;
         int sourceLayout=sharedMip?VK_IMAGE_LAYOUT_GENERAL:VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
         int destinationLayout=sharedMip?VK_IMAGE_LAYOUT_GENERAL:VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        VulkanImage intermediate=transfer.mode()!=net.vulkanmod.integration.opengl.GlBlitPlan.Mode.RESOLVE_BLIT?null
+                :new VulkanImage.Builder((int)transfer.from().width(),(int)transfer.from().height()).setFormat(source.format).setMipLevels(1)
+                .setUsage(VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT)
+                .setName("GlResolveIntermediate").createVulkanImage();
         CommandPool.CommandBuffer commands=null;
         boolean submitted=false,completed=false;
         try(MemoryStack stack=stackPush()) {
@@ -198,6 +203,16 @@ public abstract class ImageUtil {
                     if (!transfer.describeResolve(region.get(0))) throw new IllegalStateException("Resolve plan changed");
                     vkCmdResolveImage(handle,source.getId(),sourceLayout,destination.getId(),destinationLayout,region);
                 }
+                case RESOLVE_BLIT -> {
+                    VkImageResolve.Buffer resolve=VkImageResolve.calloc(1,stack);
+                    VkImageBlit.Buffer blit=VkImageBlit.calloc(1,stack);
+                    if (!transfer.describeIntermediateResolve(resolve.get(0)) || !transfer.describeIntermediateBlit(blit.get(0)))
+                        throw new IllegalStateException("Resolve plan changed");
+                    intermediate.transitionImageLayout(stack,handle,0,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+                    vkCmdResolveImage(handle,source.getId(),sourceLayout,intermediate.getId(),VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,resolve);
+                    intermediate.transitionImageLayout(stack,handle,0,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+                    vkCmdBlitImage(handle,intermediate.getId(),VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,destination.getId(),destinationLayout,blit,VK_FILTER_NEAREST);
+                }
             }
             VkMemoryBarrier.Buffer after=VkMemoryBarrier.calloc(1,stack);
             ImageTransferPlan.visibility(after.get(0),false);
@@ -214,6 +229,7 @@ public abstract class ImageUtil {
                 destination.setCurrentLayout(destinationMip,oldDestination);
             }
             if (!submitted || completed) recycle(commands);
+            if (intermediate!=null) intermediate.free();
         }
     }
 

@@ -16,7 +16,8 @@ import static net.vulkanmod.integration.opengl.GlFramebufferPlan.*;
 public final class GlBlitPlan {
     public static final int COLOR_BIT=0x4000,DEPTH_BIT=0x100,STENCIL_BIT=0x400;
     public static final int NEAREST=0x2600,LINEAR=0x2601;
-    public enum Mode { COPY, BLIT, RESOLVE }
+    /** RESOLVE_BLIT: resolve into an intermediate image, then blit; Vulkan resolves neither mirror nor convert. */
+    public enum Mode { COPY, BLIT, RESOLVE, RESOLVE_BLIT }
     public record Rect(int x0,int y0,int x1,int y1){
         public long width(){return Math.abs((long)x1-x0);}public long height(){return Math.abs((long)y1-y0);}
         public int left(){return Math.min(x0,x1);}public int bottom(){return Math.min(y0,y1);}
@@ -47,6 +48,25 @@ public final class GlBlitPlan {
             out.srcOffset().set(from.left(),from.bottom(),z(source));out.dstOffset().set(to.left(),to.bottom(),z(destination));
             out.extent().set((int)from.width(),(int)from.height(),1);return true;
         }
+        /** RESOLVE_BLIT, first half: the source rectangle to the origin of an intermediate image of its size. */
+        public boolean describeIntermediateResolve(VkImageResolve out){
+            if(mode!=Mode.RESOLVE_BLIT||out==null)return false;
+            sub(out.srcSubresource(),source,aspect);out.dstSubresource().aspectMask(aspect).mipLevel(0).baseArrayLayer(0).layerCount(1);
+            out.srcOffset().set(from.left(),from.bottom(),z(source));out.dstOffset().set(0,0,0);
+            out.extent().set((int)from.width(),(int)from.height(),1);return true;
+        }
+        /** RESOLVE_BLIT, second half: the intermediate image to the destination, keeping both rectangles' directions. */
+        public boolean describeIntermediateBlit(VkImageBlit out){
+            if(mode!=Mode.RESOLVE_BLIT||out==null)return false;
+            out.srcSubresource().aspectMask(aspect).mipLevel(0).baseArrayLayer(0).layerCount(1);sub(out.dstSubresource(),destination,aspect);
+            out.srcOffsets(0).set(from.x0-from.left(),from.y0-from.bottom(),0);out.srcOffsets(1).set(from.x1-from.left(),from.y1-from.bottom(),1);
+            out.dstOffsets(0).set(to.x0,to.y0,z(destination));out.dstOffsets(1).set(to.x1,to.y1,z(destination)+1);return true;
+        }
+    }
+    /** GL_RGBA8/GL_SRGB8_ALPHA8 storage may be RGBA or BGRA (the main target follows the swapchain); GL cannot tell. */
+    static boolean sameGlFormat(int a,int b){return canonical(a)==canonical(b);}
+    private static int canonical(int format){
+        return format==VK_FORMAT_B8G8R8A8_UNORM?VK_FORMAT_R8G8B8A8_UNORM:format==VK_FORMAT_B8G8R8A8_SRGB?VK_FORMAT_R8G8B8A8_SRGB:format;
     }
     public record Result(GlBlitPlan plan,int error,String limit){public boolean ok(){return plan!=null&&error==0&&limit==null;}}
     private final List<Transfer> transfers;
@@ -90,15 +110,14 @@ public final class GlBlitPlan {
         boolean multisample=source.samples()>0||destination.samples()>0;
         Mode mode;
         if(multisample){
-            if(!equalExtent||source.format()!=destination.format())return fail(INVALID_OPERATION,null);
+            if(!equalExtent||!sameGlFormat(source.format(),destination.format()))return fail(INVALID_OPERATION,null);
             if(source.samples()>0&&destination.samples()>0&&source.samples()!=destination.samples())return fail(INVALID_OPERATION,null);
             if(source.samples()==0&&destination.samples()>0)return fail(INVALID_OPERATION,"Single-to-multisample replication needs a real shader path");
             if(source.samples()>0&&destination.samples()==0){
                 if(!color)return fail(INVALID_OPERATION,"Core Vulkan image resolve cannot resolve depth/stencil; an enabled depth/stencil resolve path is required");
-                if(flipped)return fail(INVALID_OPERATION,"Flipped multisample resolve requires an intermediate resolve plus real blit");
-                mode=Mode.RESOLVE;
+                mode=flipped||source.format()!=destination.format()?Mode.RESOLVE_BLIT:Mode.RESOLVE;
             }else{
-                if(flipped)return fail(INVALID_OPERATION,"Flipped multisample copies need an explicit backend path");
+                if(flipped||source.format()!=destination.format())return fail(INVALID_OPERATION,"Flipped or converting multisample copies need an explicit backend path");
                 mode=Mode.COPY;
             }
         }else mode=source.format()==destination.format()&&equalExtent&&!flipped?Mode.COPY:Mode.BLIT;

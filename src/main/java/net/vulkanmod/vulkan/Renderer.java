@@ -235,7 +235,7 @@ public class Renderer {
 
     private Framebuffer boundFramebuffer;
     private final int[] scissorBox = new int[4];
-    private boolean invertedViewport;
+    private boolean invertedViewport,explicitlyInvertedViewport;
     private boolean smallViewportKnown;
     private float smallLineWidth=1.0f;
     private float smallViewportX,smallViewportY,smallViewportWidth,smallViewportHeight;
@@ -1179,6 +1179,7 @@ public class Renderer {
         }
         destroySyncObjects();
         // Final teardown only (not swap-chain recreation): GL query names must survive a resize.
+        net.vulkanmod.integration.opengl.GlTransformFeedback.destroy();
         net.vulkanmod.integration.opengl.GlQueryObjects.destroy();
         net.vulkanmod.integration.opengl.GlTexelBuffers.destroy();
 
@@ -1664,6 +1665,7 @@ public class Renderer {
         if (!INSTANCE.recordingCmds)
             return;
 
+        INSTANCE.explicitlyInvertedViewport = height < 0;
         // GL-row-order targets take the GL rectangle as is: the negated form yields a positive Vulkan viewport.
         if (height >= 0 && INSTANCE.boundFramebuffer != null && INSTANCE.boundFramebuffer.glRowOrder) {
             y += height;
@@ -1753,6 +1755,11 @@ public class Renderer {
             int y = scissor.framebuffer().glRowOrder ? scissor.y() : scissor.framebuffer().getHeight() - scissor.y() - scissor.height();
             setScissor(scissor.x(), y, scissor.width(), scissor.height());
         }
+    }
+
+    /** The caller asked for the flip (setInvertedViewport), as opposed to a GL-row-order target implying it. */
+    public static boolean hasExplicitlyInvertedViewport() {
+        return INSTANCE.explicitlyInvertedViewport;
     }
 
     public static boolean hasInvertedViewport() {

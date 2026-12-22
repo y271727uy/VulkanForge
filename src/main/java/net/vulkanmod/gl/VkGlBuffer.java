@@ -32,6 +32,11 @@ public class VkGlBuffer {
     private static VkGlBuffer parameterBound;
     private static VkGlBuffer storageBound;
     private static final UniformBinding[] storageBindings = new UniformBinding[16];
+    /** GL_TRANSFORM_FEEDBACK_BUFFER (GL 3.0). */
+    public static final int TRANSFORM_FEEDBACK_BUFFER = 0x8C8E;
+    private static VkGlBuffer feedbackBound;
+    private static final UniformBinding[] feedbackBindings =
+            new UniformBinding[net.vulkanmod.integration.opengl.shader.GlFeedbackLayout.MAX_SEPARATE_ATTRIBS];
     private static final UniformBinding[] uniformBindings = new UniformBinding[GlBufferLimits.UNIFORM_BUFFER_BINDINGS];
 
     final int id;
@@ -261,6 +266,7 @@ public class VkGlBuffer {
             case TEXTURE_BUFFER -> textureBufferBound = buffer;
             case PARAMETER_BUFFER -> parameterBound = buffer;
             case SHADER_STORAGE_BUFFER -> storageBound = buffer;
+            case TRANSFORM_FEEDBACK_BUFFER -> feedbackBound = buffer;
             case DRAW_INDIRECT_BUFFER -> drawIndirectBufferBound = buffer;
         }
     }
@@ -281,7 +287,9 @@ public class VkGlBuffer {
         if (buffer != 0 && object == null) return;
         // GL ignores offset/size when unbinding name zero.
         if (object != null && (offset < 0 || size <= 0
-                || offset % (target == SHADER_STORAGE_BUFFER ? 16 : GlBufferLimits.UNIFORM_BUFFER_OFFSET_ALIGNMENT) != 0
+                || offset % (target == TRANSFORM_FEEDBACK_BUFFER ? 4 : target == SHADER_STORAGE_BUFFER ? 16
+                        : GlBufferLimits.UNIFORM_BUFFER_OFFSET_ALIGNMENT) != 0
+                || target == TRANSFORM_FEEDBACK_BUFFER && size % 4 != 0
                 || !within(offset, size, object.size()))) {
             error(GlCompatErrors.GL_INVALID_VALUE); return;
         }
@@ -290,7 +298,7 @@ public class VkGlBuffer {
     }
 
     private static UniformBinding[] bindings(int target) {
-        return target == SHADER_STORAGE_BUFFER ? storageBindings : uniformBindings;
+        return target == SHADER_STORAGE_BUFFER ? storageBindings : target == TRANSFORM_FEEDBACK_BUFFER ? feedbackBindings : uniformBindings;
     }
     public static VkGlBuffer getParameterBuffer() { return parameterBound; }
     public static int getParameterBufferBinding() { return parameterBound == null ? 0 : parameterBound.id; }
@@ -298,8 +306,13 @@ public class VkGlBuffer {
     public static int storageBindingCount() { return storageBindings.length; }
 
     private static boolean validIndexedTarget(int target, int index) {
-        if (target != GL32.GL_UNIFORM_BUFFER && target != SHADER_STORAGE_BUFFER) { error(GlCompatErrors.GL_INVALID_ENUM); return false; }
+        if (target != GL32.GL_UNIFORM_BUFFER && target != SHADER_STORAGE_BUFFER && target != TRANSFORM_FEEDBACK_BUFFER) {
+            error(GlCompatErrors.GL_INVALID_ENUM); return false;
+        }
         if (index < 0 || index >= bindings(target).length) { error(GlCompatErrors.GL_INVALID_VALUE); return false; }
+        if (target == TRANSFORM_FEEDBACK_BUFFER && net.vulkanmod.integration.opengl.GlTransformFeedback.active()) {
+            error(GlCompatErrors.GL_INVALID_OPERATION); return false;
+        }
         return true;
     }
 
@@ -331,6 +344,33 @@ public class VkGlBuffer {
         if (binding == null) return new UniformBindingInfo(0, 0L, 0L);
         return new UniformBindingInfo(binding.buffer.id, binding.wholeStore ? 0L : binding.offset,
                 binding.wholeStore ? binding.buffer.size() : binding.size);
+    }
+
+    public static int getFeedbackBufferBinding() { return feedbackBound == null ? 0 : feedbackBound.id; }
+    /** Indexed query state: GL reports start and size 0 for a BindBufferBase binding. */
+    public static UniformBindingInfo getFeedbackBindingInfo(int index) {
+        if (index < 0 || index >= feedbackBindings.length) { error(GlCompatErrors.GL_INVALID_VALUE); return null; }
+        UniformBinding binding = feedbackBindings[index];
+        return binding == null ? new UniformBindingInfo(0, 0L, 0L)
+                : new UniformBindingInfo(binding.buffer.id, binding.offset, binding.size);
+    }
+    /** Where transform feedback writes; captured at BeginTransformFeedback. */
+    public record FeedbackRange(VkGlBuffer buffer, long offset, long size) { }
+    /** The range bound to a transform feedback binding point, or null when nothing is bound there. */
+    public static FeedbackRange feedbackRange(int index) {
+        UniformBinding binding = feedbackBindings[index];
+        if (binding == null) return null;
+        long store = binding.buffer.size();
+        return new FeedbackRange(binding.buffer, binding.offset,
+                binding.wholeStore ? store : Math.max(0, Math.min(binding.size, store - binding.offset)));
+    }
+    /** Stores captured vertices. The store may have been respecified or deleted since: write only what still fits. */
+    public static void writeFeedback(FeedbackRange range, ByteBuffer captured) {
+        VkGlBuffer buffer = range.buffer;
+        long length = Math.min(captured.remaining(), buffer.size() - range.offset);
+        if (buffer.deleted || buffer.data == null || length <= 0) return;
+        MemoryUtil.memCopy(MemoryUtil.memAddress(captured), buffer.address() + range.offset, length);
+        net.vulkanmod.integration.opengl.GlDrawStateVersion.resourceChanged();
     }
 
     /** Validates the current indexed binding; never captures a store/address across draws. */
@@ -1029,6 +1069,9 @@ public class VkGlBuffer {
         if (textureBufferBound == buffer) bind(TEXTURE_BUFFER, null);
         if (parameterBound == buffer) parameterBound = null;
         if (storageBound == buffer) storageBound = null;
+        if (feedbackBound == buffer) feedbackBound = null;
+        for (int i = 0; i < feedbackBindings.length; i++)
+            if (feedbackBindings[i] != null && feedbackBindings[i].buffer == buffer) feedbackBindings[i] = null;
         for (int i = 0; i < storageBindings.length; i++)
             if (storageBindings[i] != null && storageBindings[i].buffer == buffer) storageBindings[i] = null;
         if (drawIndirectBufferBound == buffer) bind(DRAW_INDIRECT_BUFFER, null);
@@ -1063,7 +1106,8 @@ public class VkGlBuffer {
                 || target == GL32.GL_PIXEL_PACK_BUFFER || target == GL32.GL_PIXEL_UNPACK_BUFFER
                 || target == GL32.GL_UNIFORM_BUFFER || target == GL32.GL_COPY_READ_BUFFER
                 || target == GL32.GL_COPY_WRITE_BUFFER || target == TEXTURE_BUFFER
-                || target == DRAW_INDIRECT_BUFFER || target == PARAMETER_BUFFER || target == SHADER_STORAGE_BUFFER) return true;
+                || target == DRAW_INDIRECT_BUFFER || target == PARAMETER_BUFFER || target == SHADER_STORAGE_BUFFER
+                || target == TRANSFORM_FEEDBACK_BUFFER) return true;
         error(GlCompatErrors.GL_INVALID_ENUM); return false;
     }
 
@@ -1085,6 +1129,7 @@ public class VkGlBuffer {
             case TEXTURE_BUFFER -> textureBufferBound;
             case PARAMETER_BUFFER -> parameterBound;
             case SHADER_STORAGE_BUFFER -> storageBound;
+            case TRANSFORM_FEEDBACK_BUFFER -> feedbackBound;
             case DRAW_INDIRECT_BUFFER -> drawIndirectBufferBound;
             case NAMED -> named;
             default -> null;

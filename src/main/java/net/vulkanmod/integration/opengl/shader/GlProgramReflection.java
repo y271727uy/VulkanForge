@@ -119,7 +119,9 @@ public final class GlProgramReflection {
             case "sampler1D"->0x8B5D;case "sampler1DShadow"->0x8B61;case "isampler1D"->0x8DC9;case "usampler1D"->0x8DD1;
             case "sampler1DArray"->0x8DC0;case "sampler1DArrayShadow"->0x8DC3;case "isampler1DArray"->0x8DCE;case "usampler1DArray"->0x8DD6;
             case "sampler2DRect"->0x8B63;case "sampler2DRectShadow"->0x8B64;case "isampler2DRect"->0x8DCD;case "usampler2DRect"->0x8DD5;
-            case "samplerBuffer"->0x8DC2;case "isamplerBuffer"->0x8DD0;case "usamplerBuffer"->0x8DD8;default->throw failure("unmapped sampler GL type "+type);};
+            case "samplerBuffer"->0x8DC2;case "isamplerBuffer"->0x8DD0;case "usamplerBuffer"->0x8DD8;
+            case "sampler2DMS"->0x9108;case "isampler2DMS"->0x9109;case "usampler2DMS"->0x910A;
+            case "sampler2DMSArray"->0x910B;case "isampler2DMSArray"->0x910C;case "usampler2DMSArray"->0x910D;default->throw failure("unmapped sampler GL type "+type);};
     }
     private int scalarWords(int id){Shape s=shape(id);return Math.multiplyExact(s.count,s.components);}
     private int[] constant(int id,Set<Integer> visiting) {

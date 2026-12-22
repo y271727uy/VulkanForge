@@ -3,7 +3,6 @@ package net.vulkanmod.integration.opengl;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.vulkanmod.gl.VkGlBuffer;
 import net.vulkanmod.gl.VkGlFramebuffer;
-import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.VRenderSystem;
 import net.vulkanmod.vulkan.texture.ImageUtil;
 import net.vulkanmod.vulkan.texture.VulkanImage;
@@ -88,9 +87,9 @@ public final class GlColorReadback {
         int x1 = (int) Math.min((long) x + width, image.width), y1 = (int) Math.min((long) y + height, image.height);
         if (x0 >= x1 || y0 >= y1) return;
         int readWidth = x1 - x0, readHeight = y1 - y0;
-        // A viewport left inverted means the target is drawn in GL row order (row 0 = bottom); the regular flipped
-        // viewport stores rows top-down, so GL row y lives at image row height - 1 - y.
-        boolean glRowOrder = Renderer.hasInvertedViewport();
+        // Mod FBOs store GL row order (row 0 = bottom), as does a target drawn through an explicitly inverted viewport.
+        // The regular flipped viewport stores rows top-down, so GL row y lives at image row height - 1 - y.
+        boolean glRowOrder = VkGlFramebuffer.readRowsGlOrder();
         int imageY = glRowOrder ? y0 : image.height - y1;
 
         ByteBuffer staging = MemoryUtil.memAlloc(Math.multiplyExact(Math.multiplyExact(readWidth, readHeight), 4));

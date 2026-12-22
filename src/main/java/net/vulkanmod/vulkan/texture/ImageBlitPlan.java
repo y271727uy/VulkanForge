@@ -43,6 +43,11 @@ public final class ImageBlitPlan {
                     source.type()!=VK_IMAGE_TYPE_2D || destination.type()!=VK_IMAGE_TYPE_2D || aspect!=VK_IMAGE_ASPECT_COLOR_BIT ||
                     sourceFormat!=destinationFormat || !equal || flipped ?
                     "Only equal-format/equal-extent multisample-to-single color resolve is implemented" : null;
+            case RESOLVE_BLIT -> source.samples()==VK_SAMPLE_COUNT_1_BIT || destination.samples()!=VK_SAMPLE_COUNT_1_BIT ||
+                    source.type()!=VK_IMAGE_TYPE_2D || destination.type()!=VK_IMAGE_TYPE_2D || aspect!=VK_IMAGE_ASPECT_COLOR_BIT || !equal ?
+                    "Only equal-extent multisample-to-single color resolve is implemented" :
+                    (sourceFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT)==0 || (destinationFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT)==0 ?
+                    "Device format lacks real blit support" : null;
             case BLIT -> {
                 if (source.samples()!=VK_SAMPLE_COUNT_1_BIT || destination.samples()!=VK_SAMPLE_COUNT_1_BIT)
                     yield "Vulkan blit requires single-sample images";

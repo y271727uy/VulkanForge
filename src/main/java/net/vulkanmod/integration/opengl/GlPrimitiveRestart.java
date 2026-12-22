@@ -15,6 +15,7 @@ public final class GlPrimitiveRestart {
         return switch(mode) {
             case 0->count;
             case 1->count/2L*2;
+            case 2->count<2?0:count*2L; // LINE_LOOP: as many segments as vertices, the last one closes the loop
             case 3->Math.max(0L,count-1L)*2;
             case 4->count/3L*3;
             case 5,6->Math.max(0L,count-2L)*3;
@@ -30,21 +31,31 @@ public final class GlPrimitiveRestart {
         }
         return total;
     }
-    /** Emit only complete list primitives, resetting fan anchors and strip parity at each marker. */
-    public static void emit(int[] source,int count,int first,int mode,boolean lastProvoking,IntConsumer output) {
-        if(source==null){emitSegment(null,0,count,first,mode,lastProvoking,output);return;}
+    /**
+     * Emit only complete list primitives, resetting fan anchors and strip parity at each marker.
+     * With {@code lastProvoking}, {@code rotate} moves GL's provoking (last) vertex to the front for pipelines that
+     * flat-shade from the first vertex; without it GL's own order is kept for pipelines that use the last one.
+     */
+    public static void emit(int[] source,int count,int first,int mode,boolean lastProvoking,boolean rotate,IntConsumer output) {
+        if(source==null){emitSegment(null,0,count,first,mode,lastProvoking,rotate,output);return;}
         int start=0;
         for(int i=0;i<=count;i++) {
             if(i==count||source[i]==MARKER) {
-                emitSegment(source,start,i-start,first,mode,lastProvoking,output);start=i+1;
+                emitSegment(source,start,i-start,first,mode,lastProvoking,rotate,output);start=i+1;
             }
         }
     }
-    private static void emitSegment(int[] source,int start,int count,int first,int mode,boolean last,IntConsumer output) {
+    /** Position in the rotated output of the vertex that GL's order has at {@code v}: lines (1,0), triangles (2,0,1). */
+    static long unrotated(long v,int size) {
+        return v/size*size+(v%size+1)%size;
+    }
+    private static void emitSegment(int[] source,int start,int count,int first,int mode,boolean last,boolean rotate,IntConsumer output) {
         long total=segmentCount(mode,count);
+        int size=mode==0?1:mode<4?2:3;
         for(long i=0;i<total;i++) {
-            int p=(int)i,local;
+            int p=(int)(last&&!rotate?unrotated(i,size):i),local;
             if(mode==1)local=p/2*2+(last?1-p%2:p%2);
+            else if(mode==2)local=(p/2+(last?1-p%2:p%2))%count;
             else if(mode==3)local=p/2+(last?1-p%2:p%2);
             else if(mode==4)local=p/3*3+(last?(p%3+2)%3:p%3);
             else if(mode==6)local=last?(p%3==0?p/3+2:p%3==1?0:p/3+1):(p%3==0?p/3+1:p%3==1?p/3+2:0);
