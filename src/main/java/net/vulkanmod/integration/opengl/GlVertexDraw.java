@@ -22,14 +22,23 @@ public final class GlVertexDraw {
         public final int vertexCount, firstVertex, indexCount, indexType, instanceCount, topology;
         /** Indices were reordered to put GL's last (provoking) vertex first; see {@link GlPrimitiveRestart#emit}. */
         final boolean rotated;
+        /** Set when the draw reads GL's buffers in place; vertices, instances and indices are null then. */
+        final GlDirectDraw.Streams direct;
         Packet(ByteBuffer vertices, ByteBuffer instances, ByteBuffer indices, VertexInputLayout layout,
                int vertexCount, int firstVertex, int indexCount, int indexType, int instanceCount, int topology, boolean rotated) {
-            this.rotated=rotated;
+            this.rotated=rotated; this.direct=null;
             this.vertices=vertices; this.instances=instances; this.indices=indices; this.layout=layout;
             this.vertexCount=vertexCount; this.firstVertex=firstVertex; this.indexCount=indexCount;
             this.indexType=indexType; this.instanceCount=instanceCount; this.topology=topology;
         }
-        public boolean empty() { return instanceCount==0 || (indices==null ? vertexCount==0 : indexCount==0); }
+        Packet(GlDirectDraw.Streams direct, VertexInputLayout layout, int count, int firstVertex, boolean indexed,
+               int indexType, int instanceCount, int topology) {
+            this.direct=direct; this.layout=layout; this.indexType=indexType; this.instanceCount=instanceCount;
+            this.topology=topology; this.rotated=false; this.vertices=null; this.instances=null; this.indices=null;
+            this.vertexCount=indexed?0:count; this.firstVertex=indexed?0:firstVertex; this.indexCount=indexed?count:0;
+        }
+        private boolean indexed() { return indices!=null || direct!=null && indexCount!=0; }
+        public boolean empty() { return instanceCount==0 || (!indexed() ? vertexCount==0 : indexCount==0); }
         /** Primitives the input assembler hands on, over all instances. */
         long primitives() {
             int size=switch(topology) {
@@ -39,9 +48,9 @@ public final class GlVertexDraw {
                 case VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST_WITH_ADJACENCY -> 6;
                 default -> 3;
             };
-            return (long)((indices==null ? vertexCount : indexCount)/size)*instanceCount;
+            return (long)((indexed() ? indexCount : vertexCount)/size)*instanceCount;
         }
-        @Override public void close() { MemoryUtil.memFree(vertices); MemoryUtil.memFree(instances); MemoryUtil.memFree(indices); }
+        @Override public void close() { MemoryUtil.memFree(vertices); MemoryUtil.memFree(instances); MemoryUtil.memFree(indices); if(direct!=null)MemoryUtil.memFree(direct.constants()); }
     }
     private static final class Invalid extends RuntimeException {
         final int code;
@@ -92,6 +101,8 @@ public final class GlVertexDraw {
             }
             if(indexed) require(VkGlVertexArray.elementBuffer()!=null && !VkGlVertexArray.elementBuffer().isMapped(),0x502);
             if(count==0 || instanceCount==0) return result=new Packet(null,null,null,new VertexInputLayout(List.of(),List.of()),0,0,0,VK_INDEX_TYPE_UINT16,0,topology,false);
+            result=GlDirectDraw.prepare(inputs,vao,mode,topology,first,count,indexed,indexType,offset,instanceCount,baseVertex,geometry);
+            if(result!=null)return result;
             bytes((long)count*4);
             long max=indexed?-1:(long)first+count-1;
             require(max<Integer.MAX_VALUE,0x502);
@@ -199,7 +210,7 @@ public final class GlVertexDraw {
         }
         return null;
     }
-    private static int category(String type) {
+    static int category(String type) {
         if(type.equals("float") || type.matches("vec[234]"))return 0;
         if(type.equals("int") || type.matches("ivec[234]"))return 1;
         if(type.equals("uint") || type.matches("uvec[234]"))return 2;

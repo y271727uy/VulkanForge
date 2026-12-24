@@ -23,6 +23,7 @@
     "compatibility.superresolution.SuperResolutionConfigScreenMixin",
     "compatibility.EmbeddiumVideoOptionsMixin",
     "compatibility.EmbeddiumAddonOptionsMixin",
+    "compatibility.shimmer.ShimmerChunkLayerMixin",
     "compatibility.shimmer.ShimmerFastBlitMixin",
     "compatibility.shimmer.ShimmerLightManagerMixin",
     "compatibility.shimmer.ShimmerPostProcessingMixin",

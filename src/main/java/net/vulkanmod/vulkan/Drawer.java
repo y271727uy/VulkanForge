@@ -234,6 +234,44 @@ public class Drawer {
         }
     }
 
+    /**
+     * Draws from buffers that already hold their data: {@code buffers[i]} is vertex binding {@code i}, and
+     * {@code constants} (may be null) is streamed into the binding after them. {@code indexBuffer} 0 draws without
+     * indices; {@code first} is the first vertex, or the value added to every index.
+     */
+    public void drawBound(long[] buffers, long[] offsets, ByteBuffer constants, long indexBuffer, long indexOffset,
+                          int indexType, int count, int first, int instanceCount) {
+        VkCommandBuffer commandBuffer = Renderer.getCommandBuffer();
+        int streams = buffers.length, bindings = streams + (constants == null ? 0 : 1);
+        if (bindings > 0) {
+            try (org.lwjgl.system.MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) {
+                java.nio.LongBuffer ids = stack.mallocLong(bindings), starts = stack.mallocLong(bindings);
+                ids.put(buffers);
+                starts.put(offsets);
+                if (constants != null) {
+                    VertexBuffer vertexBuffer = this.vertexBuffers[this.currentFrame];
+                    int alignedOffset = Math.toIntExact((vertexBuffer.getUsedBytes() + 15L) & ~15L);
+                    vertexBuffer.copyBuffer(constants, constants.remaining(), alignedOffset);
+                    ids.put(vertexBuffer.getId());
+                    starts.put(vertexBuffer.getOffset());
+                }
+                vkCmdBindVertexBuffers(commandBuffer, 0, ids.flip(), starts.flip());
+            }
+        }
+        if (indexBuffer != 0L) vkCmdBindIndexBuffer(commandBuffer, indexBuffer, indexOffset, indexType);
+        net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.DRAWS);
+        net.vulkanmod.dev.PerformanceProbe.Cpu drawScope = net.vulkanmod.dev.PerformanceProbe.drawScope();
+        long commandStart = net.vulkanmod.dev.PerformanceProbe.start(drawScope);
+        try {
+            if (Renderer.isDrawReady()) {
+                if (indexBuffer != 0L) vkCmdDrawIndexed(commandBuffer, count, instanceCount, 0, first, 0);
+                else vkCmdDraw(commandBuffer, count, instanceCount, first, 0);
+            }
+        } finally {
+            net.vulkanmod.dev.PerformanceProbe.stop(drawScope, commandStart);
+        }
+    }
+
     public void drawIndexed(Buffer vertexBuffer, IndexBuffer indexBuffer, int indexCount) {
        drawIndexed(vertexBuffer, indexBuffer, indexCount, indexBuffer.indexType.value);
     }

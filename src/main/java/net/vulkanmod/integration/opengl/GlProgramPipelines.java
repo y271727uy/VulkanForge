@@ -1,6 +1,7 @@
 package net.vulkanmod.integration.opengl;
 
 import com.mojang.blaze3d.vertex.VertexFormat;
+import net.vulkanmod.vulkan.shader.AttachmentFeedbackSnapshots;
 import net.vulkanmod.gl.VkGlFramebuffer;
 import net.vulkanmod.gl.VkGlTexture;
 import net.vulkanmod.gl.VkGlBuffer;
@@ -319,21 +320,49 @@ public final class GlProgramPipelines {
     /**
      * The main target stores its top row first. A pass that addresses such a source by gl_FragCoord must land on the
      * same stored row, whichever target it draws to, and its result then has the source's row order.
+     * A pass that also samples images in GL row order (e.g. Distant Horizons fading its own target into the main one)
+     * cannot use one order for all: it samples mirrored copies of the top-down sources and stays in GL order.
      */
     private static void resolveRowOrder(GlShaderProgramStore.Executable executable, GlCompatState state) {
         storedRows = false;
-        boolean fullScreen = !state.depthTestEnabled() && VkGlFramebuffer.drawsToGlRows();
-        if (executable.frameUniformOffset() < 0 && !fullScreen) return;
+        AttachmentFeedbackSnapshots.mirror(null);
+        boolean noDepthTest = !state.depthTestEnabled();
+        boolean fullScreen = noDepthTest && VkGlFramebuffer.drawsToGlRows();
+        if (executable.frameUniformOffset() < 0 && !noDepthTest) return;
         int order = -1;
+        boolean glRows = false;
+        List<net.vulkanmod.vulkan.texture.VulkanImage> topDown = null;
         for (var sampler : executable.samplers()) {
-            if (order == 1) break;
             if (sampler.typeInfo().buffer()) continue;
             var texture = VkGlTexture.getTexture(state.textureBinding(executable.samplerUnit(sampler.name()), sampler.target()));
             var image = texture == null ? null : texture.getVulkanImage();
-            if (image != null) order = Math.max(order, VkGlFramebuffer.sampledRowOrder(image));
+            if (image == null) continue;
+            int imageOrder = VkGlFramebuffer.sampledRowOrder(image);
+            order = Math.max(order, imageOrder);
+            glRows |= imageOrder == 0;
+            if (imageOrder == 1) {
+                if (topDown == null) topDown = new ArrayList<>(2);
+                topDown.add(image);
+            }
         }
-        storedRows = order == 1;
+        boolean mixed = noDepthTest && glRows && topDown != null;
+        if (mixed) AttachmentFeedbackSnapshots.mirror(topDown);
+        else if (executable.frameUniformOffset() < 0 && !fullScreen) return;
+        storedRows = order == 1 && !mixed;
         if (fullScreen && order >= 0) VkGlFramebuffer.inheritRowOrder(storedRows, state.depthWriteMask());
+    }
+
+    private static final Map<Integer, Boolean> VERTEX_FORMATS = new HashMap<>();
+    /** Whether the device can fetch vertex attributes of this Vulkan format. */
+    static boolean vertexFormatSupported(int format) {
+        if (DeviceManager.physicalDevice == null) return false;
+        return VERTEX_FORMATS.computeIfAbsent(format, key -> {
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                VkFormatProperties properties = VkFormatProperties.calloc(stack);
+                vkGetPhysicalDeviceFormatProperties(DeviceManager.physicalDevice, key, properties);
+                return (properties.bufferFeatures() & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) != 0;
+            }
+        });
     }
 
     private static boolean validVertexLayout(VertexInputLayout layout) {
@@ -345,14 +374,10 @@ public final class GlProgramPipelines {
                 && layout.attributes().size() <= limits.maxVertexInputAttributes();
         for (var binding : layout.bindings()) valid &= binding.binding() < limits.maxVertexInputBindings()
                 && binding.stride() <= limits.maxVertexInputBindingStride();
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkFormatProperties properties = VkFormatProperties.calloc(stack);
-            for (var attribute : layout.attributes()) {
-                valid &= attribute.location() < limits.maxVertexInputAttributes()
-                        && attribute.offset() <= limits.maxVertexInputAttributeOffset();
-                vkGetPhysicalDeviceFormatProperties(DeviceManager.physicalDevice, attribute.format(), properties);
-                valid &= (properties.bufferFeatures() & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) != 0;
-            }
+        for (var attribute : layout.attributes()) {
+            valid &= attribute.location() < limits.maxVertexInputAttributes()
+                    && attribute.offset() <= limits.maxVertexInputAttributeOffset()
+                    && vertexFormatSupported(attribute.format());
         }
         if (!valid) {
             VRenderSystem.getCompatState().errors().record(GlCompatErrors.GL_INVALID_OPERATION);

@@ -141,7 +141,9 @@ public final class GlFramebufferPlan {
             int slot=index(defaults,drawBuffers[i]);if(colors[slot]==null)return new Build(null,INCOMPLETE_DRAW_BUFFER,0,null);
             refs[i]=colorPhysical[slot];
         }
-        if(readBuffer!=NONE&&colors[index(defaults,read.buffers[0])]==null)return new Build(null,INCOMPLETE_READ_BUFFER,0,null);
+        // GL 4.1 / ARB_ES2_compatibility rule, which drivers apply to 3.3 contexts too: a read buffer without an image
+        // does not make the framebuffer (e.g. a depth-only one) incomplete; there is just no color to read.
+        int readSelection=readBuffer!=NONE&&colors[index(defaults,read.buffers[0])]==null?NONE:read.buffers[0];
         int w=Integer.MAX_VALUE,h=Integer.MAX_VALUE,s=all.get(0).samples,l=Integer.MAX_VALUE;
         boolean layered=all.get(0).layered,anyRb=false,anyVariable=false;
         Boolean textureFixed=null;Integer colorTarget=null;
@@ -160,7 +162,7 @@ public final class GlFramebufferPlan {
             colorTarget=c.textureTarget;
         }
         String limit=legacy&&depth!=null&&stencil!=null&&!shared?"Legacy Vulkan requires a shared depth/stencil image":null;
-        GlFramebufferPlan plan=new GlFramebufferPlan(defaults,colors,depth,stencil,drawBuffers,read.buffers[0],w,h,s,l,all,refs,di,si);
+        GlFramebufferPlan plan=new GlFramebufferPlan(defaults,colors,depth,stencil,drawBuffers,readSelection,w,h,s,l,all,refs,di,si);
         return new Build(plan,limit!=null&&legacy&&depth!=null&&stencil!=null&&!shared?UNSUPPORTED:COMPLETE,0,limit);
     }
     public static boolean sameImage(Attachment a,Attachment b){return a.identity==b.identity&&a.mip==b.mip&&a.layer==b.layer&&a.layered==b.layered;}

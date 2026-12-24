@@ -441,6 +441,13 @@ public class DescriptorSets {
 
         long view = imageDescriptor.getImageView(image);
         long sampler = imageDescriptor.getSampler(image);
+        // A copy taken for this draw by Renderer.uploadAndBindUBOs: the pre-draw contents of an attachment the shader
+        // also samples (GL feedback loop), or a mirrored source. The descriptor's own view still belongs to the original.
+        VulkanImage snapshot = imageDescriptor.isStorageImage() ? null : AttachmentFeedbackSnapshots.substitute(image);
+        if (snapshot != null) {
+            return new DescriptorImageBinding(snapshot, snapshot.getDepthSampleImageView(), sampler,
+                    imageDescriptor.getLayout(snapshot), true);
+        }
         int attachmentLayout = intendedFramebuffer != null
                 ? ImageDescriptor.intendedAttachmentLayout(intendedFramebuffer, image)
                 : Renderer.getInstance().getActiveAttachmentLayout(image);
@@ -450,12 +457,6 @@ public class DescriptorSets {
         ImageDescriptor.AttachmentBindingDecision decision = ImageDescriptor.attachmentBindingDecision(
                 attachmentLayout, descriptorUsed);
         if (decision == ImageDescriptor.AttachmentBindingDecision.REJECT_FEEDBACK_LOOP) {
-            // GL feedback loop: sample the pre-draw snapshot taken by Renderer.uploadAndBindUBOs instead.
-            VulkanImage snapshot = AttachmentFeedbackSnapshots.substitute(image);
-            if (snapshot != null) {
-                return new DescriptorImageBinding(snapshot, imageDescriptor.getImageView(snapshot), sampler,
-                        imageDescriptor.getLayout(snapshot), true);
-            }
             throw new IllegalStateException(
                     ("Unsupported shader descriptor attachment feedback loop: pipeline=%s name=%s image=%d "
                             + "activeAttachmentLayout=%d descriptorLayout=%d; a sampled/storage copy or alias is required")

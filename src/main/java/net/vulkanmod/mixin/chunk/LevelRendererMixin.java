@@ -102,15 +102,20 @@ public abstract class LevelRendererMixin {
         // queues were already rebuilt, producing a one-frame stale terrain queue.
     }
 
-    @WrapOperation(method = "renderLevel",
-            at = @At(value = "INVOKE",
-                    target = "Lnet/minecraft/client/renderer/LevelRenderer;renderChunkLayer(Lnet/minecraft/client/renderer/RenderType;Lcom/mojang/blaze3d/vertex/PoseStack;DDDLorg/joml/Matrix4f;)V"))
-    private void renderSectionLayer(LevelRenderer instance, RenderType renderType, PoseStack poseStack, double camX,
-                                    double camY, double camZ, Matrix4f projection, Operation<Void> original) {
+    /**
+     * Replace the vanilla layer body inside the method rather than at its call sites, so that other mods' HEAD
+     * injections (e.g. Distant Horizons' LOD passes) still run before the layer is drawn.
+     */
+    @Inject(method = "renderChunkLayer",
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/RenderType;setupRenderState()V", ordinal = 0),
+            cancellable = true)
+    private void vulkanmod$renderSectionLayer(RenderType renderType, PoseStack poseStack, double camX,
+                                              double camY, double camZ, Matrix4f projection, CallbackInfo ci) {
         TerrainRenderType terrainRenderType = TerrainRenderType.get(renderType);
         if (terrainRenderType != null) {
             this.worldRenderer.renderSectionLayer(terrainRenderType, camX, camY, camZ, poseStack.last().pose(), projection);
         }
+        ci.cancel();
     }
 
     @WrapOperation(method = "renderLevel",

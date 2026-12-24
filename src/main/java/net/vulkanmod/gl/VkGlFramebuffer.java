@@ -41,6 +41,15 @@ public class VkGlFramebuffer {
         catch(IllegalArgumentException|IllegalStateException failure){error(0x502);return false;}
         catch(OutOfMemoryError failure){error(0x505);return false;}
     }
+    /**
+     * Changes attachments or draw buffers between two halves of the current pass. Replaced framebuffers, passes and
+     * images retire with the frame that used them, so this needs no GPU wait (mods re-attach several times a frame).
+     */
+    private static void reconfigure(Runnable operation){
+        try{GlFrameSync.outsideRenderPass(()->{operation.run();drawResourceChanged();});}
+        catch(IllegalArgumentException|IllegalStateException failure){error(0x502);}
+        catch(OutOfMemoryError failure){error(0x505);}
+    }
     public static int genFramebufferId(){int name=genInternalFramebufferId();VkGlFramebuffer f=map.get(name);if(f!=null)f.glRowOrder=!vanillaTargetAllocation.getAsBoolean();return name;}
     /** True while a vanilla RenderTarget allocates its buffers; installed at client init. */
     public static java.util.function.BooleanSupplier vanillaTargetAllocation=()->false;
@@ -184,7 +193,9 @@ public class VkGlFramebuffer {
         if(previous==null){error(0x502);return;}replaceAttachment(a,previous.image(image));
     }
     private void replaceAttachment(int a,Ref replacement){
-        complete(()->{
+        if(a==DEPTH_STENCIL?java.util.Objects.equals(refs[8],replacement)&&java.util.Objects.equals(refs[9],replacement)
+                :java.util.Objects.equals(refs[slotIndex(a)],replacement))return;
+        reconfigure(()->{
             cleanUp(false);
             if(a==DEPTH_STENCIL){setSlot(8,replacement);setSlot(9,replacement);}else setSlot(slotIndex(a),replacement);
             needsUpdate=true;
@@ -213,7 +224,7 @@ public class VkGlFramebuffer {
         GlFramebufferPlan.Selection selection=GlFramebufferPlan.drawBuffers(f==null,colors,tokens);
         if(!selection.ok()){error(selection.error());return;}
         if(f==null){defaultDraw=selection.buffers();defaultDrawQuery=defaultDraw[0];drawResourceChanged();}
-        else complete(()->{f.cleanUp(false);f.drawBuffers=selection.buffers();f.needsUpdate=true;});
+        else if(!java.util.Arrays.equals(f.drawBuffers,selection.buffers()))reconfigure(()->{f.cleanUp(false);f.drawBuffers=selection.buffers();f.needsUpdate=true;});
     }
     public static void drawBuffers(IntBuffer tokens){if(tokens==null){error(0x501);return;}int[] a=new int[tokens.remaining()];for(int i=0;i<a.length;i++)a[i]=tokens.get(tokens.position()+i);drawBuffers(a);}
     public static void drawBuffers(int count,long tokens){if(count<0||count>VRenderSystem.getCompatState().maxDrawBuffers()||count>0&&tokens==0){error(0x501);return;}int[] a=new int[count];for(int i=0;i<count;i++)a[i]=MemoryUtil.memGetInt(tokens+4L*i);drawBuffers(a);}
@@ -221,7 +232,7 @@ public class VkGlFramebuffer {
         VkGlFramebuffer f=boundFramebuffer;var colors=f==null?defaultColors(false):f.descriptions(false);
         var selection=GlFramebufferPlan.drawBuffer(f==null,colors,token);if(!selection.ok()){error(selection.error());return;}
         if(f==null){defaultDraw=selection.buffers();defaultDrawQuery=token;drawResourceChanged();}
-        else complete(()->{f.cleanUp(false);f.drawBuffers=selection.buffers();f.needsUpdate=true;});
+        else if(!java.util.Arrays.equals(f.drawBuffers,selection.buffers()))reconfigure(()->{f.cleanUp(false);f.drawBuffers=selection.buffers();f.needsUpdate=true;});
     }
     public static void readBuffer(int token){
         VkGlFramebuffer f=readFramebuffer;var colors=f==null?defaultColors(false):f.descriptions(false);

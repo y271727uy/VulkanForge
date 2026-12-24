@@ -1183,6 +1183,7 @@ public class Renderer {
         net.vulkanmod.integration.opengl.GlTransformFeedback.destroy();
         net.vulkanmod.integration.opengl.GlQueryObjects.destroy();
         net.vulkanmod.integration.opengl.GlTexelBuffers.destroy();
+        net.vulkanmod.integration.opengl.GlStaticBuffer.destroy();
         net.vulkanmod.integration.opengl.GlIncompleteTexture.destroy();
         net.vulkanmod.vulkan.texture.RasterTransfer.destroy();
 

@@ -73,6 +73,7 @@ public class VkGlBuffer {
     /** Bumped by every path that can write the store (conservatively also by shared views), never by vertexView. */
     private long contentGeneration;
     private static long contentGenerations;
+    private net.vulkanmod.integration.opengl.GlStaticBuffer staticCopy;
 
     public VkGlBuffer(int id) { this.id = id; }
 
@@ -1172,6 +1173,11 @@ public class VkGlBuffer {
     }
     /** Writable store for pixel pack/unpack paths: counts as a write. */
     public ByteBuffer getData() { written(); return data; }
+    /** Device copy that draws bind while the contents stay unchanged. */
+    public net.vulkanmod.integration.opengl.GlStaticBuffer staticCopy() {
+        if (staticCopy == null) staticCopy = new net.vulkanmod.integration.opengl.GlStaticBuffer(this);
+        return staticCopy;
+    }
     void written() { contentGeneration = ++contentGenerations; }
     /** Changes whenever the store may have been written or replaced; equal values mean identical contents. */
     public long contentGeneration() {
@@ -1183,6 +1189,6 @@ public class VkGlBuffer {
         MemoryUtil.memFree(mapping); mapping = null; mapped = false; persistentMap = false;
         accessFlags = 0; mapOffset = 0; mapLength = 0;
     }
-    private void freeData() { net.vulkanmod.integration.opengl.GlDrawStateVersion.resourceChanged(); written(); endMapping(); MemoryUtil.memFree(data); data = null; }
+    private void freeData() { net.vulkanmod.integration.opengl.GlDrawStateVersion.resourceChanged(); written(); if (staticCopy != null) staticCopy.release(); endMapping(); MemoryUtil.memFree(data); data = null; }
     private static void error(int code) { VRenderSystem.getCompatState().errors().record(code); }
 }

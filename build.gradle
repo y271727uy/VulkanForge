@@ -324,6 +324,7 @@ dependencies {
     minecraftLibrary(computatio) { transitive = false }
 
     compileOnly 'com.github.bawnorton.mixinsquared:mixinsquared-common:0.3.7'
+    annotationProcessor 'com.github.bawnorton.mixinsquared:mixinsquared-common:0.3.7'
     implementation(jarJar('com.github.bawnorton.mixinsquared:mixinsquared-forge:0.3.7')) {
         jarJar.ranged(it, '[0.3.7,)')
     }
@@ -411,6 +412,9 @@ dependencies {
     developmentMods fg.deobf('blank:xaerolib-forge-1.20.1:1.7.3')
     developmentMods fg.deobf('blank:xaerominimap-forge-1.20.1:26.6.0:nojij')
     developmentMods fg.deobf('blank:xaeroworldmap-forge-1.20.1:1.47.0:nojij')
+    // Distant Horizons (multi-loader jar): its META-INF/jars are Fabric JiJ only, ignored by Forge.
+    compileOnly fg.deobf('blank:DistantHorizons-3.4.1-1.20.1:fabric-forge')
+    developmentMods fg.deobf('blank:DistantHorizons-3.4.1-1.20.1:fabric-forge')
     // SDM requires Architectury despite omitting it from its mod metadata; reuse the verified local jar.
     repositories.flatDir {
         dirs new File(gradle.gradleUserHomeDir, 'caches/modules-2/files-2.1/dev.architectury/architectury-forge/9.2.14/f48e657815d2e540d63bd162238631ed3c5633d3')

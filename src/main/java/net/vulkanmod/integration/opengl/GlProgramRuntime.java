@@ -240,7 +240,12 @@ public final class GlProgramRuntime {
             if(geometry!=null)GlQueryObjects.geometryDraw(packet.primitives());
             boolean captured=GlTransformFeedback.beginDraw(executable,packet);
             try {
-                Renderer.getDrawer().drawExplicit(packet.vertices,packet.instances,packet.indices,
+                var direct=packet.direct;
+                if(direct!=null)Renderer.getDrawer().drawBound(direct.buffers(),direct.offsets(),direct.constants(),
+                        direct.indexBuffer(),direct.indexOffset(),packet.indexType,
+                        packet.indexCount!=0?packet.indexCount:packet.vertexCount,
+                        packet.indexCount!=0?direct.baseVertex():packet.firstVertex,packet.instanceCount);
+                else Renderer.getDrawer().drawExplicit(packet.vertices,packet.instances,packet.indices,
                         packet.vertexCount,packet.firstVertex,packet.indexCount,packet.indexType,packet.instanceCount,
                         packet.layout.bindings().stream().anyMatch(b->b.binding()==0),
                         packet.layout.bindings().stream().anyMatch(b->b.binding()==1));
