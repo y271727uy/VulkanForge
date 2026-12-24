@@ -34,11 +34,18 @@ public final class GlShaderProgramStore implements AutoCloseable {
     public record Input(int location,String name,String type,int count,boolean array) {
         public Input(int location,String name,String type) { this(location,name,type,1,false); }
         public Input(int location,String name,String type,int count) { this(location,name,type,count,count>1); }
-        public int columns() { return type.matches("mat[234](?:x[234])?")?type.charAt(3)-'0':1; }
-        public int componentsPerColumn() {
-            if(type.matches("mat[234](?:x[234])?"))return type.charAt(type.length()-1)-'0';
-            return type.matches("[iu]?vec[234]")?type.charAt(type.length()-1)-'0':1;
+        /** Columns and components per column by type name: every draw asks, and a type's shape never changes. */
+        private static final Map<String,int[]> SHAPES=new java.util.concurrent.ConcurrentHashMap<>();
+        private static int[] shape(String type) {
+            int[] known=SHAPES.get(type);
+            return known!=null?known:SHAPES.computeIfAbsent(type,name->{
+                boolean matrix=name.matches("mat[234](?:x[234])?");
+                return new int[]{matrix?name.charAt(3)-'0':1,
+                        matrix||name.matches("[iu]?vec[234]")?name.charAt(name.length()-1)-'0':1};
+            });
         }
+        public int columns() { return shape(type)[0]; }
+        public int componentsPerColumn() { return shape(type)[1]; }
         public int locationWidth() { return columns()*count; }
     }
     public record Sampler(int binding,int slot,String name,GlSamplerType typeInfo,

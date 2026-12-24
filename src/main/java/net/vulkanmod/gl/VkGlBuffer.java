@@ -1173,6 +1173,8 @@ public class VkGlBuffer {
     }
     /** Writable store for pixel pack/unpack paths: counts as a write. */
     public ByteBuffer getData() { written(); return data; }
+    /** The store was specified as written once and drawn many times. */
+    public boolean staticDraw() { return immutable ? (storageFlags & (DYNAMIC_STORAGE_BIT | GL32.GL_MAP_WRITE_BIT)) == 0 : usage == GL32.GL_STATIC_DRAW; }
     /** Device copy that draws bind while the contents stay unchanged. */
     public net.vulkanmod.integration.opengl.GlStaticBuffer staticCopy() {
         if (staticCopy == null) staticCopy = new net.vulkanmod.integration.opengl.GlStaticBuffer(this);

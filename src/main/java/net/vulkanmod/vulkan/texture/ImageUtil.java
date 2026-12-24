@@ -191,11 +191,6 @@ public abstract class ImageUtil {
         if (transfer.mode()==net.vulkanmod.integration.opengl.GlBlitPlan.Mode.RASTER) {RasterTransfer.blit(transfer,source,destination);return;}
         int sourceMip=transfer.source().mip(),destinationMip=transfer.destination().mip();
         int oldSource=source.getCurrentLayout(sourceMip),oldDestination=destination.getCurrentLayout(destinationMip);
-        int restoreSource=oldSource==VK_IMAGE_LAYOUT_UNDEFINED?sampledLayout(source):oldSource;
-        int restoreDestination=oldDestination==VK_IMAGE_LAYOUT_UNDEFINED?sampledLayout(destination):oldDestination;
-        boolean sharedMip=source==destination && sourceMip==destinationMip;
-        int sourceLayout=sharedMip?VK_IMAGE_LAYOUT_GENERAL:VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-        int destinationLayout=sharedMip?VK_IMAGE_LAYOUT_GENERAL:VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
         VulkanImage intermediate=transfer.mode()!=net.vulkanmod.integration.opengl.GlBlitPlan.Mode.RESOLVE_BLIT?null
                 :new VulkanImage.Builder((int)transfer.from().width(),(int)transfer.from().height()).setFormat(source.format).setMipLevels(1)
                 .setUsage(VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT)
@@ -205,45 +200,7 @@ public abstract class ImageUtil {
         try(MemoryStack stack=stackPush()) {
             commands=DeviceManager.getGraphicsQueue().beginCommands();
             VkCommandBuffer handle=commands.getHandle();
-            source.transitionImageLayout(stack,handle,sourceMip,sourceLayout);
-            if (!sharedMip) destination.transitionImageLayout(stack,handle,destinationMip,destinationLayout);
-            VkMemoryBarrier.Buffer before=VkMemoryBarrier.calloc(1,stack);
-            ImageTransferPlan.visibility(before.get(0),true);
-            vkCmdPipelineBarrier(handle,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,before,null,null);
-            switch(transfer.mode()) {
-                case RASTER -> throw new IllegalStateException("Drawn above");
-                case COPY -> {
-                    VkImageCopy.Buffer region=VkImageCopy.calloc(1,stack);
-                    if (!transfer.describeCopy(region.get(0))) throw new IllegalStateException("Copy plan changed");
-                    vkCmdCopyImage(handle,source.getId(),sourceLayout,destination.getId(),destinationLayout,region);
-                }
-                case BLIT -> {
-                    VkImageBlit.Buffer region=VkImageBlit.calloc(1,stack);
-                    if (!transfer.describeBlit(region.get(0))) throw new IllegalStateException("Blit plan changed");
-                    int filter=ImageBlitPlan.vkFilter(transfer.filter());
-                    vkCmdBlitImage(handle,source.getId(),sourceLayout,destination.getId(),destinationLayout,region,filter);
-                }
-                case RESOLVE -> {
-                    VkImageResolve.Buffer region=VkImageResolve.calloc(1,stack);
-                    if (!transfer.describeResolve(region.get(0))) throw new IllegalStateException("Resolve plan changed");
-                    vkCmdResolveImage(handle,source.getId(),sourceLayout,destination.getId(),destinationLayout,region);
-                }
-                case RESOLVE_BLIT -> {
-                    VkImageResolve.Buffer resolve=VkImageResolve.calloc(1,stack);
-                    VkImageBlit.Buffer blit=VkImageBlit.calloc(1,stack);
-                    if (!transfer.describeIntermediateResolve(resolve.get(0)) || !transfer.describeIntermediateBlit(blit.get(0)))
-                        throw new IllegalStateException("Resolve plan changed");
-                    intermediate.transitionImageLayout(stack,handle,0,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-                    vkCmdResolveImage(handle,source.getId(),sourceLayout,intermediate.getId(),VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,resolve);
-                    intermediate.transitionImageLayout(stack,handle,0,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-                    vkCmdBlitImage(handle,intermediate.getId(),VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,destination.getId(),destinationLayout,blit,VK_FILTER_NEAREST);
-                }
-            }
-            VkMemoryBarrier.Buffer after=VkMemoryBarrier.calloc(1,stack);
-            ImageTransferPlan.visibility(after.get(0),false);
-            vkCmdPipelineBarrier(handle,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,after,null,null);
-            source.transitionImageLayout(stack,handle,sourceMip,restoreSource);
-            if (!sharedMip) destination.transitionImageLayout(stack,handle,destinationMip,restoreDestination);
+            recordFramebufferBlit(stack,handle,transfer,source,destination,intermediate);
             submitChecked(stack,commands);
             submitted=true;
             checkDepthResult(vkWaitForFences(DeviceManager.vkDevice,commands.getFence(),true,VUtil.UINT64_MAX),"wait framebuffer transfer");
@@ -256,6 +213,69 @@ public abstract class ImageUtil {
             if (!submitted || completed) recycle(commands);
             if (intermediate!=null) intermediate.free();
         }
+    }
+
+    /** Whether {@link #recordFramebufferBlit(VkCommandBuffer, net.vulkanmod.integration.opengl.GlBlitPlan.Transfer, VulkanImage, VulkanImage)} can do this transfer: a single copy or blit command. */
+    public static boolean recordableFramebufferBlit(net.vulkanmod.integration.opengl.GlBlitPlan.Transfer transfer) {
+        return transfer.mode()==net.vulkanmod.integration.opengl.GlBlitPlan.Mode.COPY || transfer.mode()==net.vulkanmod.integration.opengl.GlBlitPlan.Mode.BLIT;
+    }
+
+    /** Records a copy or blit after the commands already in {@code handle}, outside a render pass. Nothing is submitted or waited for. */
+    public static void recordFramebufferBlit(VkCommandBuffer handle,net.vulkanmod.integration.opengl.GlBlitPlan.Transfer transfer,
+                                             VulkanImage source,VulkanImage destination) {
+        String limitation=framebufferBlitLimitation(transfer,source,destination);
+        if (limitation!=null || !recordableFramebufferBlit(transfer)) throw new IllegalArgumentException(limitation==null?"Transfer needs its own submission":limitation);
+        try(MemoryStack stack=stackPush()) {recordFramebufferBlit(stack,handle,transfer,source,destination,null);}
+    }
+
+    private static void recordFramebufferBlit(MemoryStack stack,VkCommandBuffer handle,net.vulkanmod.integration.opengl.GlBlitPlan.Transfer transfer,
+                                              VulkanImage source,VulkanImage destination,VulkanImage intermediate) {
+        int sourceMip=transfer.source().mip(),destinationMip=transfer.destination().mip();
+        int oldSource=source.getCurrentLayout(sourceMip),oldDestination=destination.getCurrentLayout(destinationMip);
+        int restoreSource=oldSource==VK_IMAGE_LAYOUT_UNDEFINED?sampledLayout(source):oldSource;
+        int restoreDestination=oldDestination==VK_IMAGE_LAYOUT_UNDEFINED?sampledLayout(destination):oldDestination;
+        boolean sharedMip=source==destination && sourceMip==destinationMip;
+        int sourceLayout=sharedMip?VK_IMAGE_LAYOUT_GENERAL:VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        int destinationLayout=sharedMip?VK_IMAGE_LAYOUT_GENERAL:VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        source.transitionImageLayout(stack,handle,sourceMip,sourceLayout);
+        if (!sharedMip) destination.transitionImageLayout(stack,handle,destinationMip,destinationLayout);
+        VkMemoryBarrier.Buffer before=VkMemoryBarrier.calloc(1,stack);
+        ImageTransferPlan.visibility(before.get(0),true);
+        vkCmdPipelineBarrier(handle,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,before,null,null);
+        switch(transfer.mode()) {
+            case RASTER -> throw new IllegalStateException("Drawn above");
+            case COPY -> {
+                VkImageCopy.Buffer region=VkImageCopy.calloc(1,stack);
+                if (!transfer.describeCopy(region.get(0))) throw new IllegalStateException("Copy plan changed");
+                vkCmdCopyImage(handle,source.getId(),sourceLayout,destination.getId(),destinationLayout,region);
+            }
+            case BLIT -> {
+                VkImageBlit.Buffer region=VkImageBlit.calloc(1,stack);
+                if (!transfer.describeBlit(region.get(0))) throw new IllegalStateException("Blit plan changed");
+                int filter=ImageBlitPlan.vkFilter(transfer.filter());
+                vkCmdBlitImage(handle,source.getId(),sourceLayout,destination.getId(),destinationLayout,region,filter);
+            }
+            case RESOLVE -> {
+                VkImageResolve.Buffer region=VkImageResolve.calloc(1,stack);
+                if (!transfer.describeResolve(region.get(0))) throw new IllegalStateException("Resolve plan changed");
+                vkCmdResolveImage(handle,source.getId(),sourceLayout,destination.getId(),destinationLayout,region);
+            }
+            case RESOLVE_BLIT -> {
+                VkImageResolve.Buffer resolve=VkImageResolve.calloc(1,stack);
+                VkImageBlit.Buffer blit=VkImageBlit.calloc(1,stack);
+                if (!transfer.describeIntermediateResolve(resolve.get(0)) || !transfer.describeIntermediateBlit(blit.get(0)))
+                    throw new IllegalStateException("Resolve plan changed");
+                intermediate.transitionImageLayout(stack,handle,0,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+                vkCmdResolveImage(handle,source.getId(),sourceLayout,intermediate.getId(),VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,resolve);
+                intermediate.transitionImageLayout(stack,handle,0,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+                vkCmdBlitImage(handle,intermediate.getId(),VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,destination.getId(),destinationLayout,blit,VK_FILTER_NEAREST);
+            }
+        }
+        VkMemoryBarrier.Buffer after=VkMemoryBarrier.calloc(1,stack);
+        ImageTransferPlan.visibility(after.get(0),false);
+        vkCmdPipelineBarrier(handle,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,after,null,null);
+        source.transitionImageLayout(stack,handle,sourceMip,restoreSource);
+        if (!sharedMip) destination.transitionImageLayout(stack,handle,destinationMip,restoreDestination);
     }
 
     /** Fills a new image with (0, 0, 0, 1), or depth 0, and leaves it sampleable. Own submission: valid during a render pass. */

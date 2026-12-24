@@ -1082,13 +1082,14 @@ public class VkGlTexture {
         ByteBuffer nativeInput=MemoryUtil.memAlloc(pixels.remaining());
         try{nativeInput.put(pixels.duplicate()).flip();texSubImage(target,level,x,y,z,w,h,d,format,type,MemoryUtil.memAddress(nativeInput),dims);}finally{MemoryUtil.memFree(nativeInput);}
     }
-    private static void copyTexSubImageAfterCompletion(int target,int level,int xOffset,int yOffset,int zOffset,int x,int y,int w,int h,int dims) {
-        VkGlTexture t=editable(target);if(t==null)return;
-        if(!GlTextureObjectState.imageTarget(target,dims)){compatError(0x500);return;}
-        if(!t.objectState.subImage(target,level,xOffset,yOffset,zOffset,w,h,1))return;
-        if(t.vulkanImage==null||t.objectState.level(target,level).compressed()){compatError(0x502);return;}
+    /** {@code inFrame}: record into the frame's commands; false, with nothing done, when the copy has to run after completion. */
+    private static boolean copyTexSubImage(int target,int level,int xOffset,int yOffset,int zOffset,int x,int y,int w,int h,int dims,boolean inFrame) {
+        VkGlTexture t=editable(target);if(t==null)return true;
+        if(!GlTextureObjectState.imageTarget(target,dims)){compatError(0x500);return true;}
+        if(!t.objectState.subImage(target,level,xOffset,yOffset,zOffset,w,h,1))return true;
+        if(t.vulkanImage==null||t.objectState.level(target,level).compressed()){compatError(0x502);return true;}
         ReadSource source=readSource(t.vulkanImage.format);
-        if(source!=null)t.copyFrom(source,target,level,xOffset,yOffset,zOffset,x,y,w,h);
+        return source==null||t.copyFrom(source,target,level,xOffset,yOffset,zOffset,x,y,w,h,inFrame);
     }
 
     public static void textureParameter(int target,int pname,float value) {
@@ -1529,30 +1530,52 @@ public class VkGlTexture {
      * Copies a region of the read framebuffer, in GL coordinates, into this texture, whose row 0 is GL's first. Pixels outside
      * the framebuffer are undefined in GL and left alone.
      */
-    private void copyFrom(ReadSource source,int target,int level,int dx,int dy,int dz,int x,int y,int w,int h) {
+    private boolean copyFrom(ReadSource source,int target,int level,int dx,int dy,int dz,int x,int y,int w,int h,boolean inFrame) {
         var from=source.attachment();
         int left=Math.max(x,0),bottom=Math.max(y,0);
         int right=(int)Math.min((long)x+w,from.width()),top=(int)Math.min((long)y+h,from.height());
-        if(left>=right||bottom>=top)return;
+        if(left>=right||bottom>=top)return true;
         dx+=left-x;dy+=bottom-y;w=right-left;h=top-bottom;
         int storedY=source.glRowOrder()?bottom:from.height()-top;
         boolean depth=VulkanImage.isDepthOrStencilFormat(vulkanImage.format);
         int[] aspects=!depth?new int[]{VK_IMAGE_ASPECT_COLOR_BIT}:source.stencil()?new int[]{VK_IMAGE_ASPECT_DEPTH_BIT,VK_IMAGE_ASPECT_STENCIL_BIT}:new int[]{VK_IMAGE_ASPECT_DEPTH_BIT};
+        if(inFrame) {
+            var transfers=new java.util.ArrayList<net.vulkanmod.integration.opengl.GlBlitPlan.Transfer>();
+            for(int aspect:aspects) {
+                var transfer=deviceCopy(source,aspect,target,level,dx,dy,dz,left,storedY,w,h);
+                if(transfer==null||!ImageUtil.recordableFramebufferBlit(transfer))return false;
+                transfers.add(transfer);
+            }
+            net.vulkanmod.integration.opengl.GlFrameSync.outsideRenderPass(()->{
+                for(var transfer:transfers)ImageUtil.recordFramebufferBlit(net.vulkanmod.vulkan.Renderer.getCommandBuffer(),transfer,source.image(),vulkanImage);
+            });
+            drawResourceChanged();
+            return true;
+        }
         for(int aspect:aspects)
             if(!copyOnDevice(source,aspect,target,level,dx,dy,dz,left,storedY,w,h))copyThroughHost(source,aspect,target,level,dx,dy,dz,left,storedY,w,h);
         drawResourceChanged();
+        return true;
     }
 
     /** False when no Vulkan command does this copy: another channel meaning, sRGB on one side only, 1D images, missing blit support. */
     private boolean copyOnDevice(ReadSource source,int aspect,int target,int level,int dx,int dy,int dz,int x,int storedY,int w,int h) {
+        var transfer=deviceCopy(source,aspect,target,level,dx,dy,dz,x,storedY,w,h);
+        if(transfer==null)return false;
+        ImageUtil.executeFramebufferBlit(transfer,source.image(),vulkanImage);
+        return true;
+    }
+
+    /** The Vulkan transfer that does this copy, or null when there is none. */
+    private net.vulkanmod.integration.opengl.GlBlitPlan.Transfer deviceCopy(ReadSource source,int aspect,int target,int level,int dx,int dy,int dz,int x,int storedY,int w,int h) {
         var from=source.attachment();
         VulkanImage image=source.image();
         int[] channels=storedChannels();
         if(aspect==VK_IMAGE_ASPECT_COLOR_BIT) {
-            if(srgb(image.format)!=srgb(vulkanImage.format))return false;
-            for(int i=0;i<channels.length;i++)if(channels[i]<0?!vulkanImage.opaque:channels[i]!=i)return false;
+            if(srgb(image.format)!=srgb(vulkanImage.format))return null;
+            for(int i=0;i<channels.length;i++)if(channels[i]<0?!vulkanImage.opaque:channels[i]!=i)return null;
         }
-        if(oneDimensional(image)||oneDimensional(vulkanImage))return false;
+        if(oneDimensional(image)||oneDimensional(vulkanImage))return null;
         int layer=GlTextureObjectState.cubeFace(target)?GlTextureObjectState.face(target):getTarget()==0x8C1A||getTarget()==0x806F?dz:0;
 long view=(vulkanImage.usage&(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))==0?0:
                 vulkanImage.getSubresourceView(VK_IMAGE_VIEW_TYPE_2D,vulkanImage.aspect,level,1,layer,1,VK_COMPONENT_SWIZZLE_IDENTITY,VK_COMPONENT_SWIZZLE_IDENTITY,VK_COMPONENT_SWIZZLE_IDENTITY,VK_COMPONENT_SWIZZLE_IDENTITY);
@@ -1563,9 +1586,8 @@ long view=(vulkanImage.usage&(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE
         var mode=source.glRowOrder()&&image.format==vulkanImage.format?net.vulkanmod.integration.opengl.GlBlitPlan.Mode.COPY:net.vulkanmod.integration.opengl.GlBlitPlan.Mode.BLIT;
         var transfer=new net.vulkanmod.integration.opengl.GlBlitPlan.Transfer(mode,from,to,aspect,read,written,GL11.GL_NEAREST,written);
         if(!ImageUtil.canExecuteFramebufferBlit(transfer,image,vulkanImage))transfer=transfer.drawn();
-        if(!ImageUtil.canExecuteFramebufferBlit(transfer,image,vulkanImage))return false;
-        ImageUtil.executeFramebufferBlit(transfer,image,vulkanImage);
-        return true;
+        if(!ImageUtil.canExecuteFramebufferBlit(transfer,image,vulkanImage))return null;
+        return transfer;
     }
 
     private void copyThroughHost(ReadSource source,int aspect,int target,int level,int dx,int dy,int dz,int x,int storedY,int w,int h) {
@@ -1602,7 +1624,7 @@ long view=(vulkanImage.usage&(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE
         if(!t.allocateGeneric(target,level,w,h,1,format,wanted.opaque(format)))return;
         t.storage=wanted;
         t.objectState.define(target,level,new GlTextureObjectState.Level(w,h,1,internal,false,0));t.takeParameters();
-        if(w!=0&&h!=0)t.copyFrom(source,target,level,0,0,0,x,y,w,h);
+        if(w!=0&&h!=0)t.copyFrom(source,target,level,0,0,0,x,y,w,h,false);
     }
     private static void generateTextureMipmapAfterCompletion(int target) {
         if(!GlTextureObjectState.supportedTarget(target)||target==GlTextureObjectState.TEXTURE_RECTANGLE
@@ -1642,8 +1664,39 @@ long view=(vulkanImage.usage&(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE
         if(proxyBase(target)!=0){proxyImage(target,level,internal,w,h,d,border,format,type,dims);return;}
         completeTransfer(() -> { texImageAfterCompletion(target,level,internal,w,h,d,border,format,type,pixels,dims);return null; },null);
     }
-    public static void texSubImage(int target,int level,int x,int y,int z,int w,int h,int d,int format,int type,long pixels,int dims) { completeTransfer(() -> { texSubImageAfterCompletion(target,level,x,y,z,w,h,d,format,type,pixels,dims);return null; },null); }
-    public static void copyTexSubImage(int target,int level,int xOffset,int yOffset,int zOffset,int x,int y,int w,int h,int dims) { completeTransfer(() -> { copyTexSubImageAfterCompletion(target,level,xOffset,yOffset,zOffset,x,y,w,h,dims);return null; },null); }
+    public static void texSubImage(int target,int level,int x,int y,int z,int w,int h,int d,int format,int type,long pixels,int dims) {
+        try{if(texSubImageInFrame(target,level,x,y,z,w,h,d,format,type,pixels,dims))return;}
+        catch(IllegalArgumentException|IllegalStateException failure){compatError(0x502);return;}
+        catch(OutOfMemoryError failure){compatError(0x505);return;}
+        completeTransfer(() -> { texSubImageAfterCompletion(target,level,x,y,z,w,h,d,format,type,pixels,dims);return null; },null);
+    }
+    /** Updates a plain 2D color texture within the frame's commands. False, with nothing done, for any other upload. */
+    private static boolean texSubImageInFrame(int target,int level,int x,int y,int z,int w,int h,int d,int format,int type,long pixels,int dims) {
+        if(target!=0x0DE1||dims!=2||d!=1||net.vulkanmod.vulkan.Renderer.getInstance()==null||!net.vulkanmod.vulkan.Renderer.isRecording())return false;
+        VkGlTexture t=getBoundTexture(target);
+        if(t==null||t.vulkanImage==null||t.vulkanImage.aspect!=VK_IMAGE_ASPECT_COLOR_BIT||t.vulkanImage.blockInfo!=null
+                ||level<0||level>=t.vulkanImage.mipLevels||t.vulkanImage.getCurrentLayout(level)!=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)return false;
+        if(!t.objectState.subImage(target,level,x,y,z,w,h,d)||w==0||h==0)return true;
+        if(t.objectState.level(target,level).compressed()){compatError(0x502);return true;}
+        if(!uploadable(format,type,t.vulkanImage.format))return true;
+        ByteBuffer packed=packPixels(w,h,d,format,type,pixels,false);if(packed==null)return true;
+        ByteBuffer texels=null;
+        try {
+            int count=Math.multiplyExact(w,h);
+            texels=MemoryUtil.memAlloc(Math.multiplyExact(count,t.vulkanImage.formatSize));
+            net.vulkanmod.integration.opengl.GlPixelTransfer.upload(packed.order(java.nio.ByteOrder.nativeOrder()),count,format,type,texels,t.vulkanImage.format,t.storedChannels());
+            ByteBuffer data=texels;
+            net.vulkanmod.integration.opengl.GlFrameSync.outsideRenderPass(()->
+                    t.vulkanImage.recordUpload(net.vulkanmod.vulkan.Renderer.getCommandBuffer(),level,x,y,w,h,data));
+            drawResourceChanged();
+        } finally {MemoryUtil.memFree(packed);MemoryUtil.memFree(texels);}
+        return true;
+    }
+    public static void copyTexSubImage(int target,int level,int xOffset,int yOffset,int zOffset,int x,int y,int w,int h,int dims) {
+        try{if(net.vulkanmod.vulkan.Renderer.getInstance()!=null&&net.vulkanmod.vulkan.Renderer.isRecording()&&copyTexSubImage(target,level,xOffset,yOffset,zOffset,x,y,w,h,dims,true))return;}
+        catch(IllegalArgumentException|IllegalStateException failure){compatError(0x502);return;}
+        completeTransfer(() -> copyTexSubImage(target,level,xOffset,yOffset,zOffset,x,y,w,h,dims,false),false);
+    }
     public static void compressedTexImage(int target,int level,int internal,int w,int h,int d,int border,int imageSize,long data,int dims) { completeTransfer(() -> { compressedTexImageAfterCompletion(target,level,internal,w,h,d,border,imageSize,data,dims);return null; },null); }
     public static void compressedTexSubImage(int target,int level,int x,int y,int z,int w,int h,int d,int format,int imageSize,long data,int dims) { completeTransfer(() -> { compressedTexSubImageAfterCompletion(target,level,x,y,z,w,h,d,format,imageSize,data,dims);return null; },null); }
     public static boolean getCompressedTexImage(int target,int level,long destination) {

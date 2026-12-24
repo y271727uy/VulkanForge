@@ -101,7 +101,7 @@ public final class GlVertexDraw {
             }
             if(indexed) require(VkGlVertexArray.elementBuffer()!=null && !VkGlVertexArray.elementBuffer().isMapped(),0x502);
             if(count==0 || instanceCount==0) return result=new Packet(null,null,null,new VertexInputLayout(List.of(),List.of()),0,0,0,VK_INDEX_TYPE_UINT16,0,topology,false);
-            result=GlDirectDraw.prepare(inputs,vao,mode,topology,first,count,indexed,indexType,offset,instanceCount,baseVertex,geometry);
+            result=GlDirectDraw.prepare(inputs,vao,mode,topology,first,count,indexed,indexType,offset,instanceCount,baseVertex,baseInstance,geometry);
             if(result!=null)return result;
             bytes((long)count*4);
             long max=indexed?-1:(long)first+count-1;
@@ -159,19 +159,28 @@ public final class GlVertexDraw {
                 int total=perInstance?instanceCount:vertexTotal, stride=perInstance?instanceStride:vertexStride;
                 int attrOffset=perInstance?iOffset:vOffset; ByteBuffer out=perInstance?instances:vertices;
                 ByteBuffer data=a.enabled?a.buffer.vertexView(0,a.buffer.byteSize()):null;
+                int category=category(input.type),componentBytes=a.enabled?VkGlVertexArray.componentBytes(a.type):0;
+                // 32-bit components keep their bits: no conversion. The ranges were checked above.
+                boolean raw=a.enabled && (a.type==0x1406 || a.integer && componentBytes==4);
+                long from=raw?MemoryUtil.memAddress0(data):0,to=raw?MemoryUtil.memAddress0(out):0;
                 for(int i=0;i<total;i++) {
                     long record=perInstance?Integer.toUnsignedLong(baseInstance)+i/Integer.toUnsignedLong(a.divisor):i;
                     long address=a.offset+record*(long)a.stride;
+                    if(raw) {
+                        long target=to+(long)i*stride+attrOffset;
+                        for(int c=0;c<4;c++)MemoryUtil.memPutInt(target+c*4L,c<a.size?MemoryUtil.memGetInt(from+address+c*4L):c<3?0:category==0?0x3F800000:1);
+                        continue;
+                    }
                     for(int c=0;c<4;c++) {
                         int position=i*stride+attrOffset+c*4;
                         if(!a.enabled) {
                             var constants=VRenderSystem.getCompatState().vertexAttributes();
-                            if(category(input.type)==0)out.putFloat(position,constants.floatValue(input.location,c));
-                            else out.putInt(position,constants.integerValue(input.location,c,category(input.type)==2));
+                            if(category==0)out.putFloat(position,constants.floatValue(input.location,c));
+                            else out.putInt(position,constants.integerValue(input.location,c,category==2));
                         } else if(c>=a.size) {
-                            if(category(input.type)==0)out.putFloat(position,c==3?1:0);else out.putInt(position,c==3?1:0);
-                        } else if(a.integer)out.putInt(position,(int)integer(data,(int)address+c*VkGlVertexArray.componentBytes(a.type),a.type));
-                        else out.putFloat(position,(float)number(data,(int)address+c*VkGlVertexArray.componentBytes(a.type),a.type,a.normalized));
+                            if(category==0)out.putFloat(position,c==3?1:0);else out.putInt(position,c==3?1:0);
+                        } else if(a.integer)out.putInt(position,(int)integer(data,(int)address+c*componentBytes,a.type));
+                        else out.putFloat(position,(float)number(data,(int)address+c*componentBytes,a.type,a.normalized));
                     }
                 }
                 if(perInstance)iOffset+=16;else vOffset+=16;
@@ -211,10 +220,12 @@ public final class GlVertexDraw {
         return null;
     }
     static int category(String type) {
-        if(type.equals("float") || type.matches("vec[234]"))return 0;
-        if(type.equals("int") || type.matches("ivec[234]"))return 1;
-        if(type.equals("uint") || type.matches("uvec[234]"))return 2;
-        throw new Invalid(0x502);
+        return switch(type) {
+            case "float","vec2","vec3","vec4"->0;
+            case "int","ivec2","ivec3","ivec4"->1;
+            case "uint","uvec2","uvec3","uvec4"->2;
+            default->throw new Invalid(0x502);
+        };
     }
     private static boolean unsigned(int type) { return type==0x1401 || type==0x1403 || type==0x1405; }
     private static long integer(ByteBuffer data,int offset,int type) {

@@ -33,15 +33,18 @@ final class GlDirectDraw {
     private static final class Stream {
         final VkGlBuffer buffer;
         final int stride;
+        final boolean instanced;
         long base;
-        Stream(VkGlBuffer buffer, int stride, long base) { this.buffer = buffer; this.stride = stride; this.base = base; }
+        Stream(VkGlBuffer buffer, int stride, boolean instanced, long base) {
+            this.buffer = buffer; this.stride = stride; this.instanced = instanced; this.base = base;
+        }
     }
 
     private GlDirectDraw() { }
 
     static GlVertexDraw.Packet prepare(List<GlVertexDraw.Input> inputs, VkGlVertexArray vao, int mode, int topology,
                                        int first, int count, boolean indexed, int indexType, long offset,
-                                       int instanceCount, int baseVertex, GlGeometryLayout geometry) {
+                                       int instanceCount, int baseVertex, int baseInstance, GlGeometryLayout geometry) {
         if (mode != 0 && mode != 1 && mode != 4 || Renderer.getInstance() == null || !Renderer.isRecording()) return null;
         var state = VRenderSystem.getCompatState();
         // Without Vulkan's last-vertex convention the general path has to reorder the vertices of each primitive.
@@ -75,20 +78,22 @@ final class GlDirectDraw {
                 constants++;
                 continue;
             }
-            if (a.divisor != 0 || a.integer != (category != 0) || a.stride < 0 || a.stride > MAX_STRIDE) return null;
+            // Core Vulkan advances instanced streams by one element per instance only.
+            boolean instanced = a.divisor != 0;
+            if (instanced && a.divisor != 1 || a.integer != (category != 0) || a.stride < 0 || a.stride > MAX_STRIDE) return null;
             int component = VkGlVertexArray.componentBytes(a.type);
             formats[i] = format(a, category);
             if (formats[i] == 0 || a.offset % component != 0 || a.stride % component != 0
                     || !GlProgramPipelines.vertexFormatSupported(formats[i])) return null;
             for (Stream stream : streams) {
-                if (stream.buffer == a.buffer && stream.stride == a.stride
+                if (stream.buffer == a.buffer && stream.stride == a.stride && stream.instanced == instanced
                         && (stream.base == a.offset || Math.abs(stream.base - a.offset) < a.stride)) {
                     stream.base = Math.min(stream.base, a.offset);
                     sources[i] = stream;
                     break;
                 }
             }
-            if (sources[i] == null) streams.add(sources[i] = new Stream(a.buffer, a.stride, a.offset));
+            if (sources[i] == null) streams.add(sources[i] = new Stream(a.buffer, a.stride, instanced, a.offset));
         }
         int bindingCount = streams.size() + (constants > 0 ? 1 : 0);
         if (bindingCount > MAX_BINDINGS) return null;
@@ -108,8 +113,9 @@ final class GlDirectDraw {
         for (int i = 0; i < VkGlVertexArray.MAX_ATTRIBUTES; i++) {
             var a = vao.attribute(i);
             if (!a.enabled) continue;
-            long end = a.offset + max * a.stride + (long) VkGlVertexArray.componentBytes(a.type) * a.size;
-            if (a.divisor != 0 || a.offset < 0 || end < a.offset || end > a.buffer.byteSize()) return null;
+            long last = a.divisor == 0 ? max : Integer.toUnsignedLong(baseInstance) + (instanceCount - 1L) / Integer.toUnsignedLong(a.divisor);
+            long end = a.offset + last * a.stride + (long) VkGlVertexArray.componentBytes(a.type) * a.size;
+            if (a.offset < 0 || end < a.offset || end > a.buffer.byteSize()) return null;
         }
 
         List<VertexInputLayout.Attribute> attributes = new ArrayList<>(size);
@@ -123,9 +129,11 @@ final class GlDirectDraw {
         long[] buffers = new long[streams.size()], offsets = new long[streams.size()];
         for (int i = 0; i < buffers.length; i++) {
             Stream stream = streams.get(i);
-            bindings.add(new VertexInputLayout.Binding(i, stream.stride, VK_VERTEX_INPUT_RATE_VERTEX));
+            bindings.add(new VertexInputLayout.Binding(i, stream.stride,
+                    stream.instanced ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX));
             buffers[i] = stream.buffer.staticCopy().device().getId();
-            offsets[i] = stream.base;
+            // baseInstance moves instanced fetches only; gl_InstanceID still starts at zero.
+            offsets[i] = stream.base + (stream.instanced ? Integer.toUnsignedLong(baseInstance) * stream.stride : 0L);
         }
         long indexBuffer = indexed ? element.staticCopy().device().getId() : 0L;
         VertexInputLayout layout;

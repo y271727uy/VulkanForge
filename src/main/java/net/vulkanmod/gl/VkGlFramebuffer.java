@@ -42,7 +42,7 @@ public class VkGlFramebuffer {
         catch(OutOfMemoryError failure){error(0x505);return false;}
     }
     /**
-     * Changes attachments or draw buffers between two halves of the current pass. Replaced framebuffers, passes and
+     * Copies images, or changes attachments or draw buffers, between two halves of the current pass. Replaced framebuffers, passes and
      * images retire with the frame that used them, so this needs no GPU wait (mods re-attach several times a frame).
      */
     private static void reconfigure(Runnable operation){
@@ -448,7 +448,11 @@ public class VkGlFramebuffer {
             if(!ImageUtil.canExecuteFramebufferBlit(operation,from,to)){error(0x502);return;}
             transfers.add(operation);
         }
-        if(!transfers.isEmpty())complete(()->{for(var operation:transfers)ImageUtil.executeFramebufferBlit(operation,(VulkanImage)operation.source().identity(),(VulkanImage)operation.destination().identity());});
+        // Plain copies and blits go into the frame's own commands, in order; the rest needs its own submission.
+        if(!transfers.isEmpty()&&Renderer.isRecording()&&transfers.stream().allMatch(ImageUtil::recordableFramebufferBlit))reconfigure(()->{
+            for(var operation:transfers)ImageUtil.recordFramebufferBlit(Renderer.getCommandBuffer(),operation,(VulkanImage)operation.source().identity(),(VulkanImage)operation.destination().identity());
+        });
+        else if(!transfers.isEmpty())complete(()->{for(var operation:transfers)ImageUtil.executeFramebufferBlit(operation,(VulkanImage)operation.source().identity(),(VulkanImage)operation.destination().identity());});
     }
     public static void clearBufferiv(int buffer,int drawbuffer,int[] values){if(clearComponents(buffer,drawbuffer,false,false)==0)return;clear(buffer,drawbuffer,GlClearPlan.Value.signed(values));}
     public static void clearBufferuiv(int buffer,int drawbuffer,int[] values){if(clearComponents(buffer,drawbuffer,false,true)==0)return;clear(buffer,drawbuffer,GlClearPlan.Value.unsigned(values));}

@@ -5,6 +5,8 @@ import net.vulkanmod.render.texture.ImageUploadHelper;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.Vulkan;
 import net.vulkanmod.vulkan.memory.MemoryManager;
+import net.vulkanmod.vulkan.memory.MemoryTypes;
+import net.vulkanmod.vulkan.memory.buffer.Buffer;
 import net.vulkanmod.vulkan.memory.buffer.StagingBuffer;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
@@ -459,6 +461,40 @@ public class VulkanImage {
                 ImageUploadHelper.INSTANCE.recordUpload(this);
             }
         } finally { if (owned != null) MemoryUtil.memFree(owned); }
+    }
+
+    /**
+     * Records an upload of tightly packed color bytes after the commands already in {@code commands}, outside a render
+     * pass: earlier draws keep the old contents and later ones see the new. The image must be sampleable, so that no
+     * separately submitted upload is pending. Nothing is submitted or waited for.
+     */
+    public void recordUpload(VkCommandBuffer commands, int mip, int x, int y, int width, int height, ByteBuffer bytes) {
+        description().requireHostTransfer();
+        int layout = getCurrentLayout(mip);
+        if (layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL || aspect != VK_IMAGE_ASPECT_COLOR_BIT || blockInfo != null
+                || (usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0)
+            throw new IllegalArgumentException("In-frame upload requires a sampleable color image");
+        ImageTransferPlan region = new ImageTransferPlan(mip,0,1,x,y,0,width,height,1);
+        region.validate(description(), blockInfo);
+        int length = Math.toIntExact(region.byteSize(formatSize, blockInfo));
+        if (bytes.remaining() < length) throw new IllegalArgumentException("Insufficient tightly packed source bytes");
+        // Not the shared staging buffer: that one is reused before this frame's commands have run.
+        Buffer source = new Buffer(VK_BUFFER_USAGE_TRANSFER_SRC_BIT, MemoryTypes.HOST_MEM);
+        source.createBuffer(length);
+        source.scheduleFree();
+        MemoryUtil.memCopy(MemoryUtil.memAddress(bytes), source.getDataPtr(), length);
+        try (MemoryStack stack = stackPush()) {
+            VkMemoryBarrier.Buffer visibility = VkMemoryBarrier.calloc(1,stack);
+            ImageTransferPlan.visibility(visibility.get(0),true);
+            vkCmdPipelineBarrier(commands,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,visibility,null,null);
+            transitionImageLayout(stack,commands,mip,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            VkBufferImageCopy.Buffer copy = VkBufferImageCopy.calloc(1,stack);
+            region.describe(copy.get(0),aspect,0);
+            vkCmdCopyBufferToImage(commands,source.getId(),id,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,copy);
+            transitionImageLayout(stack,commands,mip,layout);
+            ImageTransferPlan.visibility(visibility.get(0),false);
+            vkCmdPipelineBarrier(commands,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,visibility,null,null);
+        }
     }
 
     /** Immutable cached view. Owned by this image and destroyed only with its deferred image retirement. */
