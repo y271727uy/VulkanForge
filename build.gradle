@@ -1,3 +1,5 @@
+import java.time.Duration
+
 plugins {
     id 'eclipse'
     id 'idea'
@@ -282,7 +284,166 @@ repositories.flatDir {
     }
 }
 
+// Automatically package jars placed under jarjar/ as JiJ entries preserving their exact original filenames,
+// expose their classes in the dev environment (compile + IDE + tests), and load them into the dev client.
+def localJarJarDir = file('jarjar')
+def localJarJarDeobfDir = layout.buildDirectory.dir('local-jarjar-deobf').get().asFile
+def localJarJarFiles = localJarJarDir.isDirectory()
+        ? (localJarJarDir.listFiles()?.findAll { it.isFile() && it.name.toLowerCase(Locale.ROOT).endsWith('.jar') }?.sort { it.name } ?: [])
+        : []
+def sanitizeMavenCoord = { String value, String fallback ->
+    def cleaned = (value ?: '').trim().replaceAll(/[^A-Za-z0-9._+-]/, '-')
+            .replaceAll(/-+/, '-')
+            .replaceAll(/^-+|-+$/, '')
+    return cleaned ? cleaned : fallback
+}
+def sanitizeMavenVersion = { String value ->
+    def cleaned = (value ?: '').trim().replaceAll(/[\s\[\](),]/, '')
+    return cleaned ?: '1.0.0'
+}
+def usedLocalJarJarIds = [] as Set
+def localJarJarEntries = localJarJarFiles.collect { File jarFile ->
+    String fileName = jarFile.name
+    String baseName = fileName.substring(0, fileName.length() - 4)
+    boolean hasModsToml = false
+    String fmlModType = null
+    boolean hasSrgRefs = false
+    String pomGroup = null
+    String pomArtifact = null
+    String pomVersion = null
+    String manifestVersion = null
+    String autoModuleName = null
+    String modsTomlVersion = null
+    Map<String, Integer> packageCounts = [:].withDefault { 0 }
+
+    new java.util.zip.ZipFile(jarFile).withCloseable { zip ->
+        def mfEntry = zip.getEntry('META-INF/MANIFEST.MF')
+        if (mfEntry != null) {
+            def manifest = zip.getInputStream(mfEntry).withCloseable { new java.util.jar.Manifest(it) }
+            def attrs = manifest.mainAttributes
+            fmlModType = attrs.getValue('FMLModType')?.trim() ?: null
+            manifestVersion = attrs.getValue('Implementation-Version')?.trim() ?: null
+            autoModuleName = attrs.getValue('Automatic-Module-Name')?.trim() ?: null
+        }
+
+        def tomlEntry = zip.getEntry('META-INF/mods.toml')
+        if (tomlEntry != null) {
+            hasModsToml = true
+            String tomlText = zip.getInputStream(tomlEntry).withCloseable { it.getText('UTF-8') }
+            def modsIdx = tomlText.indexOf('[[mods]]')
+            def modsSection = modsIdx >= 0 ? tomlText.substring(modsIdx) : tomlText
+            def verMatch = (modsSection =~ /(?m)^\s*version\s*=\s*["']([^"']+)["']/)
+            if (verMatch.find()) {
+                def candidate = verMatch.group(1).trim()
+                if (candidate && !candidate.contains('${') && candidate != '0.0NONE') {
+                    modsTomlVersion = candidate
+                }
+            }
+        }
+
+        zip.entries().each { entry ->
+            if (entry.directory) return
+            String name = entry.name
+            if (pomGroup == null && name.startsWith('META-INF/maven/') && name.endsWith('/pom.properties')) {
+                def props = new Properties()
+                zip.getInputStream(entry).withCloseable { props.load(it) }
+                pomGroup = props.getProperty('groupId')?.trim() ?: null
+                pomArtifact = props.getProperty('artifactId')?.trim() ?: null
+                pomVersion = props.getProperty('version')?.trim() ?: null
+            } else if (name.endsWith('.class') && !name.startsWith('META-INF/')) {
+                int slash = name.lastIndexOf('/')
+                if (slash > 0) {
+                    def segs = name.substring(0, slash).split('/')
+                    if (segs.length >= 2) {
+                        def prefix = "${segs[0]}.${segs[1]}"
+                        packageCounts[prefix] = packageCounts[prefix] + 1
+                    }
+                }
+                if ((hasModsToml || fmlModType == 'GAMELIBRARY') && !hasSrgRefs) {
+                    def text = zip.getInputStream(entry).withCloseable {
+                        new String(it.bytes, java.nio.charset.StandardCharsets.ISO_8859_1)
+                    }
+                    if ((text =~ /(?:^|[^A-Za-z0-9_])(?:m|f)_\d+_/).find()) {
+                        hasSrgRefs = true
+                    }
+                }
+            }
+        }
+    }
+
+    String parsedName = baseName
+    String parsedVersion = null
+    def nameMatcher = (baseName =~ /^(.+?)-v?(\d+(?:\.\d+)*(?:[+-][A-Za-z0-9._+-]+)?)$/)
+    if (nameMatcher.matches()) {
+        parsedName = nameMatcher.group(1)
+        parsedVersion = nameMatcher.group(2)
+    }
+
+    String topPackage = packageCounts.isEmpty() ? null : packageCounts.max { it.value }.key
+    String groupVal = sanitizeMavenCoord(pomGroup ?: topPackage ?: autoModuleName, 'net.vulkanmod.jarjar')
+    String artifactVal = sanitizeMavenCoord(pomArtifact ?: parsedName, baseName)
+    String rawVersion = [pomVersion, modsTomlVersion,
+                         (manifestVersion && !manifestVersion.contains('${') && (manifestVersion =~ /\d/).find()) ? manifestVersion : null,
+                         parsedVersion].find { it != null && !it.trim().isEmpty() } ?: '1.0.0'
+    String versionVal = sanitizeMavenVersion(rawVersion)
+
+    String uniqueArtifact = artifactVal
+    int suffix = 2
+    while (!usedLocalJarJarIds.add("${groupVal}:${uniqueArtifact}")) {
+        uniqueArtifact = "${artifactVal}-${suffix++}"
+    }
+
+    String deobfNotation = null
+    if (hasSrgRefs) {
+        String digest = jarFile.withInputStream { stream ->
+            java.security.MessageDigest.getInstance('SHA-256').digest(stream.bytes).encodeHex().toString().substring(0, 12)
+        }
+        String stagedVersion = "${versionVal}-${digest}"
+        File stagedFile = new File(localJarJarDeobfDir, "${uniqueArtifact}-${stagedVersion}.jar")
+        if (!stagedFile.isFile()) {
+            localJarJarDeobfDir.mkdirs()
+            jarFile.withInputStream { input ->
+                stagedFile.withOutputStream { it << input }
+            }
+        }
+        deobfNotation = "localjarjar:${uniqueArtifact}:${stagedVersion}"
+    }
+
+    return [
+            file           : jarFile,
+            fileName       : fileName,
+            path           : "META-INF/jarjar/${fileName}",
+            group          : groupVal,
+            artifact       : uniqueArtifact,
+            artifactVersion: versionVal,
+            range          : "[${versionVal},)",
+            hasModsToml    : hasModsToml,
+            fmlModType     : fmlModType,
+            deobfNotation  : deobfNotation
+    ]
+}
+if (localJarJarEntries.any { it.deobfNotation != null }) {
+    repositories.flatDir {
+        dirs localJarJarDeobfDir
+        content { includeGroup 'localjarjar' }
+    }
+}
+
 dependencies {
+    localJarJarEntries.each { entry ->
+        if (entry.hasModsToml || entry.fmlModType != null) {
+            // Forge mods and FML-typed jars are discovered by userdev classpath on runtimeClasspath.
+            if (entry.deobfNotation != null) {
+                implementation(fg.deobf(entry.deobfNotation)) { transitive = false }
+            } else {
+                implementation files(entry.file)
+            }
+        } else {
+            // Plain libraries need both implementation (compile/IDE/runtime) and minecraftLibrary (dev runClient).
+            implementation files(entry.file)
+            minecraftLibrary files(entry.file)
+        }
+    }
     // Use deobfuscated Constancy modules for compile/dev and nest the original FFAPI jars below.
     constancyFfapiVersions.each { name, version ->
         compileOnly(fg.deobf("localconstancy:${name}:${version}")) { transitive = false }
@@ -629,6 +790,62 @@ tasks.named('jarJar', net.minecraftforge.gradle.userdev.tasks.JarJar).configure 
     }) {
         exclude 'META-INF/**'
     }
+    inputs.files(localJarJarFiles)
+    inputs.property('localJarJarMetadata', localJarJarEntries.collect {
+        "${it.group}:${it.artifact}:${it.artifactVersion}:${it.path}"
+    })
+    if (localJarJarDir.isDirectory()) {
+        from(localJarJarDir) {
+            include '*.jar'
+            into 'META-INF/jarjar'
+        }
+    }
+    doLast {
+        if (localJarJarEntries.isEmpty()) {
+            return
+        }
+        def archive = archiveFile.get().asFile
+        java.nio.file.FileSystems.newFileSystem(archive.toPath(), (ClassLoader) null).withCloseable { fs ->
+            def metadataPath = fs.getPath('/META-INF/jarjar/metadata.json')
+            java.nio.file.Files.createDirectories(metadataPath.parent)
+            def metadata = java.nio.file.Files.exists(metadataPath)
+                    ? new groovy.json.JsonSlurper().parseText(
+                            java.nio.file.Files.readString(metadataPath, java.nio.charset.StandardCharsets.UTF_8))
+                    : [jars: []]
+            if (!(metadata.jars instanceof List)) {
+                metadata.jars = []
+            }
+            def existingPaths = metadata.jars.collect { it.path }.toSet()
+            def existingIds = metadata.jars.collect { "${it.identifier.group}:${it.identifier.artifact}" }.toSet()
+            localJarJarEntries.each { entry ->
+                if (existingPaths.contains(entry.path)) {
+                    return
+                }
+                String artifact = entry.artifact
+                int suffix = 2
+                while (!existingIds.add("${entry.group}:${artifact}")) {
+                    artifact = "${entry.artifact}-${suffix++}"
+                }
+                metadata.jars.add([
+                        identifier  : [
+                                group   : entry.group,
+                                artifact: artifact
+                        ],
+                        version     : [
+                                range          : entry.range,
+                                artifactVersion: entry.artifactVersion
+                        ],
+                        path        : entry.path,
+                        isObfuscated: false
+                ])
+                existingPaths.add(entry.path)
+            }
+            java.nio.file.Files.writeString(
+                    metadataPath,
+                    groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(metadata)) + '\n',
+                    java.nio.charset.StandardCharsets.UTF_8)
+        }
+    }
 }
 
 tasks.register('publishReobfuscatedForgeArtifact', Copy) {
@@ -746,6 +963,22 @@ tasks.register('verifyReleaseJar') {
                             mod.entries().any { it.name.startsWith('META-INF/jarjar/fastutil-') })
                         throw new GradleException('Expected one Computatio JarJar dependency without bundled fastutil')
                     logger.lifecycle("Verified nested Computatio ${computatio[0].version.artifactVersion}")
+                    localJarJarEntries.each { localEntry ->
+                        def jarEntry = mod.getEntry(localEntry.path)
+                        if (jarEntry == null) {
+                            throw new GradleException("Missing local jarjar entry in embedded mod: ${localEntry.path}")
+                        }
+                        if (!Arrays.equals(mod.getInputStream(jarEntry).withCloseable { it.bytes }, localEntry.file.bytes)) {
+                            throw new GradleException("Local jarjar entry content mismatch: ${localEntry.path}")
+                        }
+                        def metaMatches = metadata.jars.findAll { it.path == localEntry.path }
+                        if (metaMatches.size() != 1) {
+                            throw new GradleException("Expected exactly one metadata.json record for ${localEntry.path}, found ${metaMatches.size()}")
+                        }
+                    }
+                    if (!localJarJarEntries.isEmpty()) {
+                        logger.lifecycle("Verified ${localJarJarEntries.size()} local jarjar entries: ${localJarJarEntries*.fileName.join(', ')}")
+                    }
                     def exclusions = 'glredirect/vulkanmod_gl_redirect_exclusions.json'
                     if (!zip.getEntry(exclusions) || !mod.getEntry(exclusions) ||
                             !Arrays.equals(zip.getInputStream(zip.getEntry(exclusions)).bytes,
@@ -928,6 +1161,45 @@ tasks.named('check').configure {
 tasks.register('pruneRuntimeJar', Delete) {
     delete layout.buildDirectory.file("libs/${project.archives_base_name}-${project.mod_version}.jar")
 }
+
+// Run the compiled dispatcher with stand-ins for native builder allocations and upload results.
+def dispatcherTests = tasks.register('compileChunkDispatcherTests', JavaCompile) {
+    dependsOn tasks.named('classes')
+    source = fileTree('tests/chunk') { include '**/*.java' }
+    classpath = sourceSets.main.output + sourceSets.main.compileClasspath
+    destinationDirectory = layout.buildDirectory.dir('chunk-dispatcher-tests/classes')
+    options.compilerArgs += ['-proc:none']
+    options.release = 17
+}
+tasks.register('verifyChunkDispatcher', JavaExec) {
+    group = 'verification'
+    dependsOn dispatcherTests
+    classpath = files(dispatcherTests.flatMap { it.destinationDirectory }) + sourceSets.main.output + sourceSets.main.compileClasspath
+    mainClass = 'net.vulkanmod.render.chunk.build.task.TaskDispatcherTest'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
+    timeout = Duration.ofSeconds(60)
+}
+tasks.named('check').configure { dependsOn tasks.named('verifyChunkDispatcher') }
+
+// Exercise real section versions and draw publication with a controllable transfer queue.
+def meshTests = tasks.register('compileSectionMeshTests', JavaCompile) {
+    dependsOn tasks.named('classes')
+    source = fileTree('tests/mesh') { include '**/*.java' } +
+            files('tests/chunk/BuilderResources.java', 'tests/chunk/ThreadBuilderPack.java')
+    classpath = sourceSets.main.output + sourceSets.main.compileClasspath
+    destinationDirectory = layout.buildDirectory.dir('section-mesh-tests/classes')
+    options.compilerArgs += ['-proc:none']
+    options.release = 17
+}
+tasks.register('verifySectionMesh', JavaExec) {
+    group = 'verification'
+    dependsOn meshTests
+    classpath = files(meshTests.flatMap { it.destinationDirectory }) + sourceSets.main.runtimeClasspath
+    mainClass = 'net.vulkanmod.render.chunk.build.task.SectionMeshTest'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
+    timeout = Duration.ofSeconds(60)
+}
+tasks.named('check').configure { dependsOn tasks.named('verifySectionMesh') }
 
 // Isolated fixtures are deliberately outside sourceSets: never package fake optional-mod classes.
 tasks.register('analyzeMixinCompat', JavaExec) {

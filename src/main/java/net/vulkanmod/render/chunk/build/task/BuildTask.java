@@ -15,7 +15,6 @@ import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.Vec3;
 import net.vulkanmod.Initializer;
 import net.vulkanmod.render.chunk.RenderSection;
-import net.vulkanmod.render.chunk.WorldRenderer;
 import net.vulkanmod.render.chunk.build.renderer.BlockRenderer;
 import net.vulkanmod.render.chunk.build.renderer.FluidRenderer;
 import net.vulkanmod.render.chunk.build.RenderRegion;
@@ -43,6 +42,7 @@ public class BuildTask extends ChunkTask {
     private boolean hasBloom;
     @Nullable private final RenderChunk vanillaChunk;
 
+    private final SectionSnapshot snapshot;
     private final SceneSectionKey sceneKey;
     private final long sceneGeneration;
     private final TerrainSurfaceSectionKey terrainSurfaceKey;
@@ -52,6 +52,7 @@ public class BuildTask extends ChunkTask {
                      SceneSectionKey sceneKey, long sceneGeneration,
                      TerrainSurfaceSectionKey terrainSurfaceKey, long terrainSurfaceGeneration) {
         super(renderSection);
+        this.snapshot = new SectionSnapshot(this);
         this.region = renderRegion;
         ViewArea view = Minecraft.getInstance().levelRenderer.viewArea;
         this.vanillaChunk = view == null ? null : view.getRenderChunkAt(
@@ -75,26 +76,23 @@ public class BuildTask extends ChunkTask {
             return Result.CANCELLED;
         }
 
-        Vec3 vec3 = WorldRenderer.getCameraPos();
-        float x = (float) vec3.x;
-        float y = (float) vec3.y;
-        float z = (float) vec3.z;
-        CompileResult compileResult = this.compile(x, y, z, builderResources);
+        CompileResult compileResult = this.compile(builderResources);
+        boolean published = false;
+        try {
+            if (this.cancelled.get()) return Result.CANCELLED;
+            CompiledSection compiledSection = new CompiledSection();
+            compiledSection.blockEntities.addAll(compileResult.blockEntities);
+            compiledSection.transparencyState = compileResult.transparencyState;
+            compiledSection.isCompletelyEmpty = !compileResult.hasTerrainGeometry();
+            compiledSection.pointLights = this.pointLights;
+            compiledSection.hasBloom = this.hasBloom;
+            compileResult.compiledSection = compiledSection;
 
-        CompiledSection compiledSection = new CompiledSection();
-        compiledSection.blockEntities.addAll(compileResult.blockEntities);
-        compiledSection.transparencyState = compileResult.transparencyState;
-        compiledSection.isCompletelyEmpty = !compileResult.hasTerrainGeometry();
-        compiledSection.pointLights = this.pointLights;
-        compiledSection.hasBloom = this.hasBloom;
-        compileResult.compiledSection = compiledSection;
-
-        if (this.cancelled.get()) {
-            compileResult.renderedLayers.values().forEach(UploadBuffer::release);
-            return Result.CANCELLED;
+            taskDispatcher.scheduleSectionUpdate(compileResult);
+            published = true;
+        } finally {
+            if (!published) compileResult.release();
         }
-
-        taskDispatcher.scheduleSectionUpdate(compileResult);
 
         if (collectBuildStats) {
             float buildTime = (System.nanoTime() - startTime) * 0.000001f;
@@ -104,8 +102,9 @@ public class BuildTask extends ChunkTask {
         return Result.SUCCESSFUL;
     }
 
-    private CompileResult compile(float camX, float camY, float camZ, BuilderResources builderResources) {
-        if (net.vulkanmod.dev.Phase4Chunks.ENABLED) net.vulkanmod.dev.Phase4Chunks.begin(section.xOffset(), section.yOffset(), section.zOffset(), false);
+    private CompileResult compile(BuilderResources builderResources) {
+        if (net.vulkanmod.dev.Phase4Chunks.ENABLED) net.vulkanmod.dev.Phase4Chunks.begin(snapshot.x, snapshot.y, snapshot.z, false);
+        CompileResult compileResult = null;
         try {
         long perfBuildStart = net.vulkanmod.dev.PerformanceProbe.ENABLED ? System.nanoTime() : 0;
         String perfBuildScene = net.vulkanmod.dev.PerformanceChunks.scene;
@@ -116,10 +115,10 @@ public class BuildTask extends ChunkTask {
                 ? System.nanoTime() : 0L;
         TerrainSectionCapture terrainSurfaceCapture = captureSurface
                 ? new TerrainSectionCapture(this.terrainSurfaceKey) : null;
-        CompileResult compileResult = new CompileResult(this.section, true, this.sceneKey, this.sceneGeneration,
+        compileResult = new CompileResult(snapshot, true, this.sceneKey, this.sceneGeneration,
                 this.terrainSurfaceKey, this.terrainSurfaceGeneration, terrainSurfaceCapture);
 
-        BlockPos startBlockPos = new BlockPos(section.xOffset(), section.yOffset(), section.zOffset()).immutable();
+        BlockPos startBlockPos = new BlockPos(snapshot.x, snapshot.y, snapshot.z).immutable();
         VisGraph visGraph = new VisGraph();
 
         if (this.region == null) {
@@ -129,7 +128,7 @@ public class BuildTask extends ChunkTask {
                         System.nanoTime() - captureStart, terrainSurfaceCapture.retainedBytes());
             }
             if (net.vulkanmod.dev.PerformanceProbe.ENABLED) net.vulkanmod.dev.PerformanceChunks.record(perfBuildScene, false, perfBuildStart, compileResult.renderedLayers.values());
-        return compileResult;
+            return compileResult;
         }
 
         Vector3f pos = new Vector3f();
@@ -139,7 +138,7 @@ public class BuildTask extends ChunkTask {
         this.region.loadBlockStates();
         this.region.initTintCache(builderResources.tintCache);
 
-        builderResources.update(this.region, this.section);
+        builderResources.update(this.region, snapshot.x, snapshot.y, snapshot.z);
 
         BlockRenderer blockRenderer = builderResources.blockRenderer;
 
@@ -155,7 +154,7 @@ public class BuildTask extends ChunkTask {
         for (int y = 0; y < 16; ++y) {
             for (int z = 0; z < 16; ++z) {
                 for (int x = 0; x < 16; ++x) {
-                    blockPos.set(section.xOffset() + x, section.yOffset() + y, section.zOffset() + z);
+                    blockPos.set(snapshot.x + x, snapshot.y + y, snapshot.z + z);
 
                     BlockState blockState = this.region.getBlockState(blockPos);
                     if (net.vulkanmod.dev.Phase4Chunks.ENABLED) net.vulkanmod.dev.Phase4Chunks.blockState(net.minecraft.world.level.block.Block.getId(blockState));
@@ -227,11 +226,13 @@ public class BuildTask extends ChunkTask {
             }
         }
 
-        TerrainBuilder trasnlucentTerrainBuilder = bufferBuilders.builder(TerrainRenderType.TRANSLUCENT);
-        if (trasnlucentTerrainBuilder.getBufferBuilder(QuadFacing.UNDEFINED.ordinal()).getVertices() > 0) {
-            trasnlucentTerrainBuilder.setupQuadSortingPoints();
-            trasnlucentTerrainBuilder.setupQuadSorting(camX - (float) startBlockPos.getX(), camY - (float) startBlockPos.getY(), camZ - (float) startBlockPos.getZ());
-            compileResult.transparencyState = trasnlucentTerrainBuilder.getSortState();
+        TerrainBuilder translucentTerrainBuilder = bufferBuilders.builder(TerrainRenderType.TRANSLUCENT);
+        if (translucentTerrainBuilder.getBufferBuilder(QuadFacing.UNDEFINED.ordinal()).getVertices() > 0) {
+            translucentTerrainBuilder.setupQuadSortingPoints();
+            Vec3 camera = snapshot.camera;
+            translucentTerrainBuilder.setupQuadSorting((float) (camera.x - snapshot.x),
+                    (float) (camera.y - snapshot.y), (float) (camera.z - snapshot.z));
+            compileResult.transparencyState = translucentTerrainBuilder.getSortState();
         }
 
         for (TerrainRenderType renderType : TerrainRenderType.VALUES) {
@@ -245,11 +246,16 @@ public class BuildTask extends ChunkTask {
         }
 
         compileResult.visibilitySet = visGraph.resolve();
-        this.region = null;
         if (net.vulkanmod.dev.PerformanceProbe.ENABLED) net.vulkanmod.dev.PerformanceChunks.record(perfBuildScene, false, perfBuildStart, compileResult.renderedLayers.values());
         return compileResult;
     
-        } finally { net.vulkanmod.dev.Phase4Chunks.end(); }
+        } catch (RuntimeException | Error failure) {
+            if (compileResult != null) compileResult.release();
+            throw failure;
+        } finally {
+            this.region = null;
+            net.vulkanmod.dev.Phase4Chunks.end();
+        }
     }
 
     // Use vanilla's cancellable collection hook without scheduling a second mesh build.

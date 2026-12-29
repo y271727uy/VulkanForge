@@ -449,7 +449,7 @@ public abstract class Options {
                                         0, (Runtime.getRuntime().availableProcessors() - 1), 1,
                                         value -> {
                                             SharedRenderSettings.setBuilderThreads(value);
-                                            WorldRenderer.getInstance().getTaskDispatcher().createThreads(value);
+                                            WorldRenderer.getInstance().getTaskDispatcher().resizeThreads(value);
                                         },
                                         SharedRenderSettings::builderThreads)
                                 .setTranslator(value -> {

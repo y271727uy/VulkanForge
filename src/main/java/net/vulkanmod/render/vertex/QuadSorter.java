@@ -18,9 +18,6 @@ public class QuadSorter {
     private int vertexCount;
     private int indexCount;
 
-    private float[] distances;
-    private int[] sortingPointsIndices;
-
     public void setQuadSortOrigin(float x, float y, float z) {
         this.sortX = x;
         this.sortY = y;
@@ -28,14 +25,12 @@ public class QuadSorter {
     }
 
     public SortState getSortState() {
-        return new SortState(this.vertexCount, this.sortingPoints, this.distances, this.sortingPointsIndices);
+        return new SortState(this.vertexCount, this.sortingPoints);
     }
 
     public void restoreSortState(QuadSorter.SortState sortState) {
         this.vertexCount = sortState.vertexCount;
         this.sortingPoints = sortState.sortingPoints;
-        this.distances = sortState.distances;
-        this.sortingPointsIndices = sortState.sortingPointsIndices;
 
         this.indexOnly = true;
     }
@@ -87,43 +82,18 @@ public class QuadSorter {
         }
 
         this.sortingPoints = sortingPoints;
-        this.distances = new float[pointCount];
-        this.sortingPointsIndices = new int[pointCount];
     }
 
     public void putSortedQuadIndices(TerrainBufferBuilder bufferBuilder, VertexFormat.IndexType indexType) {
-        float[] distances = this.distances;
-        int[] sortingPointsIndices = this.sortingPointsIndices;
-
-        for (int i = 0; i < this.sortingPoints.length; sortingPointsIndices[i] = i++) {
-            float dx = this.sortingPoints[i].x() - this.sortX;
-            float dy = this.sortingPoints[i].y() - this.sortY;
-            float dz = this.sortingPoints[i].z() - this.sortZ;
-            distances[i] = dx * dx + dy * dy + dz * dz;
-        }
-
-        SortUtil.mergeSort(sortingPointsIndices, distances);
-
-        long ptr = bufferBuilder.getPtr();
-
-        final int size = indexType.bytes;
-        final int stride = 4; // 4 vertices in a quad
-        for (int i = 0; i < sortingPointsIndices.length; ++i) {
-            final int quadIndex = sortingPointsIndices[i];
-            final int baseVertex = quadIndex * stride;
-
-            putIndex(ptr + (size * 0L), indexType, baseVertex + 0);
-            putIndex(ptr + (size * 1L), indexType, baseVertex + 1);
-            putIndex(ptr + (size * 2L), indexType, baseVertex + 2);
-            putIndex(ptr + (size * 3L), indexType, baseVertex + 2);
-            putIndex(ptr + (size * 4L), indexType, baseVertex + 3);
-            putIndex(ptr + (size * 5L), indexType, baseVertex + 0);
-
-            ptr += size * 6L;
-        }
+        putSortedQuadIndices(bufferBuilder.getPtr(), indexType);
     }
 
     public void putSortedQuadIndices(TerrainBuilder bufferBuilder, VertexFormat.IndexType indexType) {
+        putSortedQuadIndices(bufferBuilder.indexBufferPtr, indexType);
+    }
+
+    // Only the read-only quad centers are shared. Concurrent sorts have independent scratch arrays.
+    private void putSortedQuadIndices(long ptr, VertexFormat.IndexType indexType) {
         float[] distances = new float[this.sortingPoints.length];
         int[] sortingPoints = new int[this.sortingPoints.length];
 
@@ -135,8 +105,6 @@ public class QuadSorter {
         }
 
         SortUtil.mergeSort(sortingPoints, distances);
-
-        long ptr = bufferBuilder.indexBufferPtr;
 
         final int size = indexType.bytes;
         final int stride = 4; // 4 vertices in a quad
@@ -174,17 +142,13 @@ public class QuadSorter {
         return indexCount;
     }
 
-    public static class SortState {
-        final int vertexCount;
-        final Vector3f[] sortingPoints;
-        final float[] distances;
-        final int[] sortingPointsIndices;
+    public static final class SortState {
+        private final int vertexCount;
+        private final Vector3f[] sortingPoints;
 
-        SortState(int vertexCount, Vector3f[] sortingPoints, float[] distances, int[] sortingPointsIndices) {
+        private SortState(int vertexCount, Vector3f[] sortingPoints) {
             this.vertexCount = vertexCount;
             this.sortingPoints = sortingPoints;
-            this.distances = distances;
-            this.sortingPointsIndices = sortingPointsIndices;
         }
     }
 }

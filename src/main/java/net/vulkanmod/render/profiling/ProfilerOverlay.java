@@ -165,6 +165,6 @@ public class ProfilerOverlay {
         }
 
         return String.format("Builders time: %dms avg %dms (%d builds)",
-                totalTime, totalTime / resourcesArray.length, buildCount);
+                totalTime, totalTime / Math.max(1, resourcesArray.length), buildCount);
     }
 }

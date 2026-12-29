@@ -2,11 +2,10 @@ package net.vulkanmod.render.chunk.buffer;
 
 import net.minecraft.world.phys.Vec3;
 import net.vulkanmod.Initializer;
-import net.vulkanmod.render.PipelineManager;
-import net.vulkanmod.render.chunk.ChunkArea;
 import net.vulkanmod.render.chunk.ChunkAreaManager;
 import net.vulkanmod.render.chunk.RenderSection;
 import net.vulkanmod.render.chunk.build.UploadBuffer;
+import net.vulkanmod.render.chunk.build.task.CompileResult;
 import net.vulkanmod.render.chunk.cull.QuadFacing;
 import net.vulkanmod.render.chunk.cull.TerrainOcclusion;
 import net.vulkanmod.render.chunk.util.StaticQueue;
@@ -61,123 +60,145 @@ public class DrawBuffers {
         this.minHeight = minHeight;
     }
 
-    public void upload(RenderSection section, UploadBuffer buffer, TerrainRenderType renderType) {
-        if (net.vulkanmod.dev.IceWaterProbe.ACTIVE) {
-            net.vulkanmod.dev.IceWaterProbe.upload(section, buffer, renderType);
-        }
-        var vertexBuffers = buffer.getVertexBuffers();
+    private long generation;
 
-        if (buffer.indexOnly) {
-            DrawParameters drawParameters = section.getDrawParameters(renderType, UNDEFINED_FACING_IDX);
-
-            int oldOffset = drawParameters.firstIndex > 0 ? drawParameters.firstIndex : -1;
-            AreaBuffer.Segment segment = this.indexBuffer.upload(buffer.getIndexBuffer(), oldOffset, drawParameters);
-            int committedFirstIndex = segment.offset / INDEX_SIZE;
-            SectionUploadState uploadState = SectionUploadState.capture(section);
-            UploadManager.INSTANCE.addCompletionCallback(() -> {
-                if (uploadState.matches(section)) {
-                    drawParameters.firstIndex = committedFirstIndex;
-                }
-            });
-
-            buffer.release();
-            return;
-        }
-
-        int oldOffset = -1;
-        int totalSize = 0;
-        for (int i = 0; i < QuadFacing.COUNT; i++) {
-            DrawParameters drawParameters = section.getDrawParameters(renderType, i);
-            if (oldOffset == -1 && drawParameters.vertexOffset != -1) {
-                oldOffset = drawParameters.vertexOffset;
-            }
-
-            var vertexBuffer = vertexBuffers[i];
-            if (vertexBuffer != null) {
-                totalSize += vertexBuffer.remaining();
-            }
-        }
-
-        if (totalSize == 0 && buffer.autoIndices) {
-            AreaBuffer existingBuffer = this.getAreaBuffer(renderType);
-            if (existingBuffer != null && oldOffset != -1) {
-                existingBuffer.freeSegment(oldOffset);
-            }
-
-            for (int i = 0; i < QuadFacing.COUNT; i++) {
-                section.getDrawParameters(renderType, i).set(0, -1, -1, 0);
-            }
-            section.setGeometryBounds(renderType, null);
-
-            buffer.release();
-            return;
-        }
-
-        AreaBuffer areaBuffer = null;
-        AreaBuffer.Segment sharedSegment = null;
-        if (totalSize > 0) {
-            areaBuffer = this.getAreaBufferOrAlloc(renderType);
-            areaBuffer.freeSegment(oldOffset);
-            sharedSegment = areaBuffer.allocateSegment(totalSize);
-            // Adjacent facings are drawn as one command, so the shared quad indices must cover the whole segment.
-            Renderer.getDrawer().getQuadsIndexBuffer().checkCapacity(totalSize / vertexSize());
-        }
-
-        int uploadOffset = 0;
-
-        short[] bounds = buffer.bounds();
-        SectionUploadState boundsState = SectionUploadState.capture(section);
-        UploadManager.INSTANCE.addCompletionCallback(() -> {
-            if (boundsState.matches(section)) {
-                section.setGeometryBounds(renderType, bounds);
-            }
-        });
-
-        for (int i = 0; i < QuadFacing.COUNT; i++) {
-            DrawParameters drawParameters = section.getDrawParameters(renderType, i);
-            int vertexOffset = -1;
-            int firstIndex = -1;
-            int indexCount = 0;
-
-            var vertexBuffer = vertexBuffers[i];
-
-            if (vertexBuffer != null) {
-                areaBuffer.upload(sharedSegment, vertexBuffer, uploadOffset);
-                vertexOffset = (sharedSegment.offset + uploadOffset) / vertexSize();
-                uploadOffset += vertexBuffer.remaining();
-
-                indexCount = vertexBuffer.limit() / vertexSize() * 6 / 4;
-            }
-
-            if (i == UNDEFINED_FACING_IDX && !buffer.autoIndices) {
-                if (this.indexBuffer == null) {
-                    this.indexBuffer = new AreaBuffer(AreaBuffer.Usage.INDEX, 60000, INDEX_SIZE);
-                }
-
-                int oldIndexOffset = drawParameters.firstIndex > 0 ? drawParameters.firstIndex : -1;
-                AreaBuffer.Segment segment = this.indexBuffer.upload(buffer.getIndexBuffer(), oldIndexOffset, drawParameters);
-                firstIndex = segment.offset / INDEX_SIZE;
-            }
-
-            int committedFirstIndex = firstIndex;
-            int committedVertexOffset = vertexOffset;
-            int committedIndexCount = indexCount;
-            int committedFacing = i;
-            int committedBaseInstance = vertexBuffer != null
-                    ? encodeSectionOffset(section.xOffset(), section.yOffset(), section.zOffset())
-                    : 0;
-            SectionUploadState uploadState = SectionUploadState.capture(section);
-            UploadManager.INSTANCE.addCompletionCallback(() -> {
-                if (uploadState.matches(section)) {
-                    drawParameters.set(committedIndexCount, committedFirstIndex, committedVertexOffset, committedBaseInstance);
-                }
-            });
-        }
-
-        buffer.release();
+    /** An area can be recycled in place, keeping the same area object and index. */
+    public long generation() {
+        return generation;
     }
 
-    private AreaBuffer getAreaBufferOrAlloc(TerrainRenderType renderType) {
+    /**
+     * Record all copies before registering a single completion. A full staging buffer can flush
+     * halfway through recording a section, so per-facing callbacks would expose a partial mesh.
+     * The old segments stay owned by the visible mesh until a successful commit.
+     */
+    public PendingUpload stage(CompileResult result) {
+        PendingUpload pending = new PendingUpload(result.renderSection, result.fullUpdate);
+        try {
+            for (var entry : result.renderedLayers.entrySet()) {
+                UploadBuffer buffer = entry.getValue();
+                TerrainRenderType type = entry.getKey();
+                if (net.vulkanmod.dev.IceWaterProbe.ACTIVE) {
+                    net.vulkanmod.dev.IceWaterProbe.upload(result.renderSection, buffer, type);
+                }
+                if (!buffer.hasGeometry()) continue;
+                LayerUpload layer = new LayerUpload();
+                pending.layers[type.ordinal()] = layer;
+                layer.record(type, buffer);
+            }
+            return pending;
+        } catch (RuntimeException | Error failure) {
+            pending.discard();
+            throw failure;
+        }
+    }
+
+    public final class PendingUpload {
+        private final RenderSection section;
+        private final boolean full;
+        private final LayerUpload[] layers = new LayerUpload[TerrainRenderType.VALUES.length];
+
+        private PendingUpload(RenderSection section, boolean full) {
+            this.section = section;
+            this.full = full;
+        }
+
+        public void discard() {
+            for (LayerUpload layer : layers) {
+                if (layer != null) layer.discard();
+            }
+        }
+
+        public void commit() {
+            if (!full) {
+                TerrainRenderType type = TerrainRenderType.TRANSLUCENT;
+                LayerUpload layer = layers[type.ordinal()];
+                if (layer == null) return;
+                DrawParameters draw = section.getDrawParameters(type, UNDEFINED_FACING_IDX);
+                indexBuffer.freeSegment(draw.firstIndex);
+                draw.firstIndex = layer.firstIndex;
+                return;
+            }
+
+            int baseInstance = encodeSectionOffset(section.xOffset(), section.yOffset(), section.zOffset());
+            for (TerrainRenderType type : TerrainRenderType.VALUES) {
+                resetLayer(section, type);
+                LayerUpload layer = layers[type.ordinal()];
+                if (layer == null) continue;
+                section.setGeometryBounds(type, layer.bounds);
+                int offset = layer.vertexOffset;
+                for (int i = 0; i < QuadFacing.COUNT; i++) {
+                    int count = layer.vertexCounts[i];
+                    if (count == 0) continue;
+                    int first = i == UNDEFINED_FACING_IDX ? layer.firstIndex : -1;
+                    section.getDrawParameters(type, i).set(count / 4 * 6, first, offset, baseInstance);
+                    offset += count;
+                }
+            }
+        }
+    }
+
+    /** Retains only offsets and bounds after the CPU upload buffers are released. */
+    private final class LayerUpload {
+        private AreaBuffer vertices, indices;
+        private int vertexOffset = -1, firstIndex = -1;
+        private int[] vertexCounts;
+        private short[] bounds;
+
+        void record(TerrainRenderType type, UploadBuffer buffer) {
+            if (!buffer.indexOnly) {
+                int stride = buffer.vertexSize();
+                ByteBuffer[] sources = buffer.getVertexBuffers();
+                vertexCounts = new int[QuadFacing.COUNT];
+                bounds = buffer.bounds();
+                int bytes = 0;
+                for (ByteBuffer source : sources) {
+                    if (source != null) bytes += source.remaining();
+                }
+                vertices = getAreaBufferOrAlloc(type, stride);
+                AreaBuffer.Segment segment = vertices.allocateSegment(bytes);
+                vertexOffset = segment.offset / stride;
+                Renderer.getDrawer().getQuadsIndexBuffer().checkCapacity(bytes / stride);
+                int offset = 0;
+                for (int i = 0; i < sources.length; i++) {
+                    ByteBuffer source = sources[i];
+                    if (source == null) continue;
+                    vertexCounts[i] = source.remaining() / stride;
+                    vertices.upload(segment, source, offset);
+                    offset += source.remaining();
+                }
+            }
+            if (!buffer.autoIndices) {
+                if (indexBuffer == null) indexBuffer = new AreaBuffer(AreaBuffer.Usage.INDEX, 60000, INDEX_SIZE);
+                indices = indexBuffer;
+                ByteBuffer source = buffer.getIndexBuffer();
+                AreaBuffer.Segment segment = indices.allocateSegment(source.remaining());
+                firstIndex = segment.offset / INDEX_SIZE;
+                indices.upload(segment, source, 0);
+            }
+        }
+
+        void discard() {
+            if (vertexOffset != -1) vertices.freeSegment(vertexOffset);
+            if (firstIndex != -1) indices.freeSegment(firstIndex);
+        }
+    }
+
+    /** The first nonempty facing owns the single contiguous vertex allocation for this layer. */
+    public void resetLayer(RenderSection section, TerrainRenderType type) {
+        int base = -1;
+        for (int i = 0; i < QuadFacing.COUNT; i++) {
+            DrawParameters draw = section.getDrawParameters(type, i);
+            if (base == -1) base = draw.vertexOffset;
+            if (draw.firstIndex != -1 && indexBuffer != null) indexBuffer.freeSegment(draw.firstIndex);
+            draw.set(0, -1, -1, 0);
+        }
+        AreaBuffer vertices = getAreaBuffer(type);
+        if (base != -1 && vertices != null) vertices.freeSegment(base);
+        section.setGeometryBounds(type, null);
+    }
+
+    private AreaBuffer getAreaBufferOrAlloc(TerrainRenderType renderType, int stride) {
         this.allocated = true;
 
         int initialSize = switch (renderType) {
@@ -187,7 +208,7 @@ public class DrawBuffers {
         };
 
         return this.vertexBuffers.computeIfAbsent(
-                renderType, key -> new AreaBuffer(AreaBuffer.Usage.VERTEX, initialSize, vertexSize())
+                renderType, key -> new AreaBuffer(AreaBuffer.Usage.VERTEX, initialSize, stride)
         );
     }
 
@@ -400,10 +421,6 @@ public class DrawBuffers {
         return drawCount;
     }
 
-    private static int vertexSize() {
-        return PipelineManager.terrainVertexFormat.getVertexSize();
-    }
-
     private int getMask(Vec3 camera, RenderSection section) {
         final int secX = section.xOffset;
         final int secY = section.yOffset;
@@ -448,6 +465,7 @@ public class DrawBuffers {
     }
 
     public void releaseBuffers() {
+        generation++;
         if (!this.allocated) {
             return;
         }
@@ -506,41 +524,6 @@ public class DrawBuffers {
             this.firstIndex = firstIndex;
             this.vertexOffset = vertexOffset;
             this.baseInstance = baseInstance;
-        }
-
-        public void reset(ChunkArea chunkArea, TerrainRenderType renderType) {
-            AreaBuffer areaBuffer = chunkArea.getDrawBuffers().getAreaBuffer(renderType);
-            if (areaBuffer != null && this.vertexOffset != -1) {
-                areaBuffer.freeSegment(this.vertexOffset);
-            }
-
-            this.indexCount = 0;
-            this.firstIndex = -1;
-            this.vertexOffset = -1;
-            this.baseInstance = 0;
-        }
-    }
-
-    private record SectionUploadState(int x, int y, int z, short inAreaIndex, int chunkAreaIndex) {
-        static SectionUploadState capture(RenderSection section) {
-            ChunkArea chunkArea = section.getChunkArea();
-            return new SectionUploadState(
-                    section.xOffset(),
-                    section.yOffset(),
-                    section.zOffset(),
-                    section.inAreaIndex,
-                    chunkArea != null ? chunkArea.index : -1
-            );
-        }
-
-        boolean matches(RenderSection section) {
-            ChunkArea chunkArea = section.getChunkArea();
-            return section.xOffset() == this.x
-                    && section.yOffset() == this.y
-                    && section.zOffset() == this.z
-                    && section.inAreaIndex == this.inAreaIndex
-                    && chunkArea != null
-                    && chunkArea.index == this.chunkAreaIndex;
         }
     }
 }

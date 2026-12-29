@@ -246,7 +246,7 @@ public class WorldRenderer {
                 this.graphNeedsUpdate = true;
             }
         } catch (Exception e) {
-            Initializer.LOGGER.error(e.getMessage());
+            Initializer.LOGGER.error("Chunk update failed, rebuilding the section grid", e);
             allChanged();
         }
 
@@ -264,10 +264,10 @@ public class WorldRenderer {
 
     public void allChanged() {
         if (this.level != null) {
+            this.taskDispatcher.stopThreads();
             this.level.clearTintCaches();
 
             this.renderRegionCache.clear();
-            this.taskDispatcher.createThreads(net.vulkanmod.config.SharedRenderSettings.builderThreads());
 
             this.graphNeedsUpdate = true;
 
@@ -280,7 +280,6 @@ public class WorldRenderer {
             }
 
             TerrainOcclusion.INSTANCE.forgetSections();
-            this.taskDispatcher.clearBatchQueue();
             synchronized (this.globalBlockEntities) {
                 this.globalBlockEntities.clear();
             }
@@ -288,6 +287,7 @@ public class WorldRenderer {
             this.sectionGrid = new SectionGrid(this.level, this.renderDistance);
             this.sectionGraph = new SectionGraph(this.level, this.sectionGrid, this.taskDispatcher);
 
+            this.taskDispatcher.createThreads(net.vulkanmod.config.SharedRenderSettings.builderThreads());
             this.onAllChangedCallbacks.forEach(Runnable::run);
 
             Entity entity = this.minecraft.getCameraEntity();
@@ -310,6 +310,7 @@ public class WorldRenderer {
     }
 
     public void setLevel(@Nullable ClientLevel level) {
+        this.taskDispatcher.stopThreads();
         if (level != null) net.vulkanmod.integration.flywheel.FlywheelCompatAdapter.onLevelChanged();
         this.lastCameraX = Float.MIN_VALUE;
         this.lastCameraY = Float.MIN_VALUE;
@@ -341,8 +342,6 @@ public class WorldRenderer {
             }
 
             TerrainOcclusion.INSTANCE.forgetSections();
-            this.taskDispatcher.stopThreads();
-
             this.graphNeedsUpdate = true;
         }
 
@@ -894,6 +893,7 @@ public class WorldRenderer {
     }
 
     public void cleanUp() {
+        this.taskDispatcher.close();
         TerrainSurfaceSmokeHarness.shutdown();
         TerrainSurfaceManager.INSTANCE.resetWorld();
         SceneManager.INSTANCE.resetWorld();

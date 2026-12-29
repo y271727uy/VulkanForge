@@ -1,7 +1,6 @@
 package net.vulkanmod.render.chunk.build.thread;
 
 import net.vulkanmod.Initializer;
-import net.vulkanmod.render.chunk.RenderSection;
 import net.vulkanmod.render.chunk.build.renderer.BlockRenderer;
 import net.vulkanmod.render.chunk.build.renderer.FluidRenderer;
 import net.vulkanmod.render.chunk.build.RenderRegion;
@@ -46,11 +45,11 @@ public class BuilderResources {
         this.fluidRenderer.setResources(this);
     }
 
-    public void update(RenderRegion region, RenderSection renderSection) {
+    public void update(RenderRegion region, int x, int y, int z) {
         this.region = region;
         this.blockRenderer.prepareForWorld(region, true);
 
-        this.lightDataCache.reset(region, renderSection.xOffset(), renderSection.yOffset(), renderSection.zOffset());
+        this.lightDataCache.reset(region, x, y, z);
     }
 
     public void free() {

@@ -16,6 +16,7 @@ import java.util.EnumMap;
 import java.util.List;
 
 public class CompileResult {
+    private final SectionSnapshot snapshot;
     public final RenderSection renderSection;
     public final boolean fullUpdate;
     public final int xOffset;
@@ -37,22 +38,29 @@ public class CompileResult {
     QuadSorter.SortState transparencyState;
     CompiledSection compiledSection;
 
-    CompileResult(RenderSection renderSection, boolean fullUpdate,
+    CompileResult(SectionSnapshot snapshot, boolean fullUpdate,
                   SceneSectionKey sceneKey, long sceneGeneration,
                   TerrainSurfaceSectionKey terrainSurfaceKey, long terrainSurfaceGeneration,
                   TerrainSectionCapture terrainSurfaceCapture) {
-        this.renderSection = renderSection;
+        this.snapshot = snapshot;
+        this.renderSection = snapshot.section;
         this.fullUpdate = fullUpdate;
-        this.xOffset = renderSection.xOffset();
-        this.yOffset = renderSection.yOffset();
-        this.zOffset = renderSection.zOffset();
-        this.inAreaIndex = renderSection.inAreaIndex;
-        this.chunkAreaIndex = renderSection.getChunkArea() != null ? renderSection.getChunkArea().index : -1;
+        this.xOffset = snapshot.x;
+        this.yOffset = snapshot.y;
+        this.zOffset = snapshot.z;
+        this.inAreaIndex = snapshot.slot;
+        this.chunkAreaIndex = snapshot.area.index;
         this.sceneKey = sceneKey;
         this.sceneGeneration = sceneGeneration;
         this.terrainSurfaceKey = terrainSurfaceKey;
         this.terrainSurfaceGeneration = terrainSurfaceGeneration;
         this.terrainSurfaceCapture = terrainSurfaceCapture;
+    }
+
+    /** Owns the cloned native buffers until the entire result is uploaded or discarded. */
+    void release() {
+        renderedLayers.values().forEach(UploadBuffer::release);
+        renderedLayers.clear();
     }
 
     public boolean isSceneStateValid() {
@@ -61,18 +69,7 @@ public class CompileResult {
     }
 
     public boolean isSectionStateValid() {
-        if (this.renderSection.xOffset() != this.xOffset
-                || this.renderSection.yOffset() != this.yOffset
-                || this.renderSection.zOffset() != this.zOffset) {
-            return false;
-        }
-
-        if (this.renderSection.inAreaIndex != this.inAreaIndex) {
-            return false;
-        }
-
-        return this.renderSection.getChunkArea() != null
-                && this.renderSection.getChunkArea().index == this.chunkAreaIndex;
+        return snapshot.isCurrent();
     }
 
     public boolean isTerrainSurfaceStateValid() {
@@ -89,6 +86,10 @@ public class CompileResult {
         }
 
         return false;
+    }
+
+    boolean needsResort() {
+        return compiledSection.hasTransparencyState() && snapshot.needsResort();
     }
 
     public void updateSection() {

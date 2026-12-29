@@ -243,8 +243,7 @@ public class RenderSection {
             return false;
         } else {
             this.compileStatus.sortTask = new SortTransparencyTask(this);
-            taskDispatcher.schedule(this.compileStatus.sortTask);
-            return true;
+            return taskDispatcher.trySchedule(this.compileStatus.sortTask);
         }
     }
 
@@ -254,8 +253,7 @@ public class RenderSection {
         if (chunkCompileTask == null)
             return false;
 
-        dispatcher.schedule(chunkCompileTask);
-        return true;
+        return dispatcher.trySchedule(chunkCompileTask);
     }
 
     // NOTE: synchronous rebuild path is still pending
@@ -347,7 +345,7 @@ public class RenderSection {
                 && TerrainSurfaceManager.INSTANCE.isCurrentWorld(key);
     }
 
-    /** Monotonic diagnostic generation for the last published compiled section. */
+    /** Monotonic generation of the mesh currently visible to draws and transparency sorts. */
     public long buildGeneration() {
         return this.buildGeneration;
     }
@@ -373,6 +371,14 @@ public class RenderSection {
         }
 
         return flag;
+    }
+
+    /** Render thread only. Retry once per section, never resurrect a superseded build. */
+    public void retryFailedBuild(BuildTask failed) {
+        if (compileStatus.buildTask == failed && !compileStatus.retried) {
+            compileStatus.retried = true;
+            setDirty(false);
+        }
     }
 
     public void setNotDirty() {
@@ -401,9 +407,7 @@ public class RenderSection {
     }
 
     public void resetDrawParameters(TerrainRenderType renderType) {
-        for (int i = 0; i < QuadFacing.COUNT; ++i) {
-            this.drawParametersArray[renderType.ordinal() * QuadFacing.COUNT + i].reset(this.chunkArea, renderType);
-        }
+        this.chunkArea.getDrawBuffers().resetLayer(this, renderType);
     }
 
     public void setGeometryBounds(TerrainRenderType renderType, short[] bounds) {
@@ -503,6 +507,7 @@ public class RenderSection {
 
     private void reset() {
         this.cancelTasks();
+        this.compileStatus.retried = false;
         this.compileStatus.compiledSection = CompiledSection.UNCOMPILED;
         this.dirty = true;
         this.visibility = OPEN_VISIBILITY;
@@ -517,9 +522,7 @@ public class RenderSection {
             return;
 
         for (TerrainRenderType renderType : TerrainRenderType.VALUES) {
-            for (QuadFacing facing : QuadFacing.VALUES) {
-                this.getDrawParameters(renderType, facing.ordinal()).reset(this.chunkArea, renderType);
-            }
+            resetDrawParameters(renderType);
         }
     }
 
@@ -530,6 +533,12 @@ public class RenderSection {
     }
 
     public void setCompiledSection(CompiledSection compiledSection) {
+        // A camera move may have scheduled another sort while the replacement was building.
+        if (compileStatus.sortTask != null) {
+            compileStatus.sortTask.cancel();
+            compileStatus.sortTask = null;
+        }
+        this.compileStatus.retried = false;
         this.compileStatus.compiledSection = compiledSection;
         this.buildGeneration++;
     }
@@ -559,6 +568,7 @@ public class RenderSection {
     static class CompileStatus {
         CompiledSection compiledSection = CompiledSection.UNCOMPILED;
         Set<BlockEntity> globalBlockEntities = new ObjectOpenHashSet<>();
+        boolean retried;
         BuildTask buildTask;
         SortTransparencyTask sortTask;
     }
